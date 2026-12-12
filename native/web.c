@@ -19,6 +19,7 @@ static GtkWidget *window, *address, *view;
 static void *wk;
 #define LOAD(name, ret, args) static ret(*name) args
 LOAD(webkit_web_context_new_ephemeral, void *, (void));
+LOAD(webkit_web_context_set_cache_model, void, (void *, int));
 LOAD(webkit_web_view_new_with_context, GtkWidget *, (void *));
 LOAD(webkit_web_view_load_uri, void, (void *, const char *));
 LOAD(webkit_web_view_load_html, void, (void *, const char *, const char *));
@@ -35,6 +36,7 @@ static gboolean runtime(void) {
   if (!wk)
     return FALSE;
   RESOLVE(webkit_web_context_new_ephemeral);
+  RESOLVE(webkit_web_context_set_cache_model);
   RESOLVE(webkit_web_view_new_with_context);
   RESOLVE(webkit_web_view_load_uri);
   RESOLVE(webkit_web_view_load_html);
@@ -51,6 +53,11 @@ static void info(const char *msg) {
                              GTK_MESSAGE_INFO, GTK_BUTTONS_CLOSE, "%s", msg);
   gtk_dialog_run(GTK_DIALOG(d));
   gtk_widget_destroy(d);
+}
+static void terminated(GtkWidget *w, int reason, gpointer data) {
+  fprintf(stderr, "Browser renderer terminated (%d).\n", reason);
+  info("The page stopped. Close other apps, then reload. For device sign-in, "
+       "you can use the link and code on another browser.");
 }
 static void load_url(GtkWidget *w, gpointer data) {
   const char *text = gtk_entry_get_text(GTK_ENTRY(address));
@@ -139,6 +146,8 @@ int main(int argc, char **argv) {
   setenv("WEBKIT_DISABLE_COMPOSITING_MODE", "1", 1);
   setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 1);
   setenv("NO_AT_BRIDGE", "1", 1);
+  setenv("JSC_useJIT", "false", 1);
+  setenv("JSC_useConcurrentGC", "false", 1);
   gtk_init(NULL, NULL);
   window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_title(GTK_WINDOW(window), "Vela Web");
@@ -167,7 +176,10 @@ int main(int argc, char **argv) {
   gtk_container_add(GTK_CONTAINER(window), pane);
   gtk_box_pack_start(GTK_BOX(pane), bar, FALSE, FALSE, 0);
   void *context = webkit_web_context_new_ephemeral();
+  // WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER keeps no back-forward page cache.
+  webkit_web_context_set_cache_model(context, 0);
   view = webkit_web_view_new_with_context(context);
+  g_signal_connect(view, "web-process-terminated", G_CALLBACK(terminated), NULL);
   g_object_unref(context);
   gtk_box_pack_start(GTK_BOX(pane), view, TRUE, TRUE, 0);
   g_signal_connect(view, "notify::uri", G_CALLBACK(updated), NULL);

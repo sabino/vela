@@ -11,7 +11,7 @@ struct frame {
 };
 struct win {
   struct zwlr_foreign_toplevel_handle_v1 *top;
-  bool minimized;
+  bool minimized, browser;
   struct win *next;
 };
 static struct win *wins;
@@ -62,7 +62,22 @@ static void visibility(void) {
   }
   covered = v;
 }
+static void wtitle(void *d, Top *t, const char *s) {
+  ((struct win *)d)->browser = s && !strcmp(s, "Vela Web");
+}
 static void wstr(void *d, Top *t, const char *s) {}
+static bool show_browser(void) {
+  if (!seat)
+    return false;
+  for (struct win *p = wins; p; p = p->next) {
+    if (p->browser) {
+      zwlr_foreign_toplevel_handle_v1_unset_minimized(p->top);
+      zwlr_foreign_toplevel_handle_v1_activate(p->top, seat);
+      return true;
+    }
+  }
+  return false;
+}
 static void wout(void *d, Top *t, struct wl_output *o) {}
 static void wstate(void *d, Top *t, struct wl_array *st) {
   struct win *w = d;
@@ -87,7 +102,7 @@ static void wclose(void *d, Top *t) {
 }
 static void wparent(void *d, Top *t, Top *parent) {}
 static const struct zwlr_foreign_toplevel_handle_v1_listener wl_win = {
-    wstr, wstr, wout, wout, wstate, wdone, wclose, wparent};
+    wtitle, wstr, wout, wout, wstate, wdone, wclose, wparent};
 static void newwin(void *d, Manager *m, Top *t) {
   struct win *p = g_new0(struct win, 1);
   p->top = t;

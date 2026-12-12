@@ -14,32 +14,58 @@ if [ "$cmd" = new ]; then
     exit
 fi
 if [ ! -f "$app/main.c" ]; then
-    echo 'Usage: sdk/vela new NAME | preview DIR [tap_id ...] | test DIR | build DIR'
+    echo 'Usage: sdk/vela new NAME | preview DIR [tap_id ...] | test DIR | run DIR | build DIR'
     test "$cmd" = help; exit
 fi
 shift 2
 name=$(basename "$app")
 case "$cmd" in
-  preview|test)
+  preview|test|run)
     test "$(id -u)" != 0 || { echo 'Use an unprivileged developer account.' >&2; exit 2; }
     work=$(mktemp -d)
     trap 'rm -r "$work"' EXIT
     if [ ! -s "$host/hashes.inc" ]; then env -u CROSS "$client/build.sh"; fi
     cc -I"$sdk" -shared -fPIC -O2 -Wall -Werror "$app/main.c" -lm -o "$work/app.so"
-    cc -I"$host" -O2 "$sdk/preview.c" "$host"/{layer-shell,foreign,xdg-shell}.c -o "$work/player" \
-       $(pkg-config --libs --cflags pangocairo fontconfig wayland-client xkbcommon json-c libcurl) -lm -ldl
+    src=preview
+    extra=()
+    if [ "$cmd" = run ]; then
+      pkg-config --exists sdl2 || { echo 'Install SDL2 development files for live previews.' >&2; exit 1; }
+      src=player
+      extra=(sdl2)
+    fi
+    cc -I"$host" -O2 "$sdk/$src.c" "$host"/{layer-shell,foreign,xdg-shell}.c -o "$work/player" \
+       $(pkg-config --libs --cflags pangocairo fontconfig wayland-client xkbcommon json-c libcurl "${extra[@]}") -lm -ldl
     export MINI_ART="$root/assets"
+    if [ "$cmd" = run ]; then
+      "$work/player" "$work/app.so" "$app" "$name"
+      exit
+    fi
     "$work/player" "$work/app.so" "$app/preview.png" 1024 728 "$name" "$@"
     "$work/player" "$work/app.so" "$app/portrait.png" 768 984 "$name" "$@";;
   build)
-    cc=${CROSS:-cc}
-    "$cc" -I"$sdk" -fPIC -Os -shared -Wall -Werror -s "$app/main.c" -o "$app/$name.pkg"
-    if ! readelf -h "$app/$name.pkg" |grep -q 'Machine:.*ARM'; then
-      echo "Host build only. Set CROSS to an ARMv7 hard-float compiler for the iPad." >&2;exit 1
+    export LC_ALL=C
+    if [ -n "${CROSS:-}" ]; then
+      compiler=("$CROSS")
+    elif command -v zig >/dev/null; then
+      compiler=(zig cc -target arm-linux-musleabihf -mcpu=cortex_a9)
+    elif [ "$(uname -m)" = armv7l ] && [ -f /etc/alpine-release ]; then
+      compiler=(cc)
+    else
+      echo "Install Zig or set CROSS to your Alpine ARMv7 compiler." >&2
+      exit 2
     fi
-    readelf -A "$app/$name.pkg" | grep -q "Tag_CPU_arch: v7$"
-    readelf -A "$app/$name.pkg" | grep -q "Tag_ABI_VFP_args: VFP registers"
-    readelf -Ws "$app/$name.pkg" |grep -q ' GLOBAL .* run$'
+    file=$(mktemp "$app/.module.XXXXXX")
+    trap 'rm -f "$file"' EXIT
+    "${compiler[@]}" -I"$sdk" -fPIC -Os -shared -Wall -Werror -s "$app/main.c" -o "$file"
+    size=$(wc -c <"$file")
+    if ((size > 262144)); then echo "Module exceeds the 256 KiB limit" >&2;exit 1;fi
+    readelf -h "$file" | grep -q 'Machine:.*ARM' || { echo "Expected ARM" >&2;exit 1; }
+    readelf -A "$file" | grep -q "Tag_CPU_arch: v7$"
+    readelf -A "$file" | grep -q "Tag_ABI_VFP_args: VFP registers"
+    readelf --dyn-syms --wide "$file" | awk '$4=="FUNC" && $5=="GLOBAL" && $7!="UND" && $8=="run" {ok=1} END{exit !ok}' || {
+      echo "Missing exported function run" >&2;exit 1;
+    }
+    mv "$file" "$app/$name.pkg"
     sha256sum "$app/$name.pkg";;
   *) exit 2;;
 esac

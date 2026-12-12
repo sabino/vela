@@ -12,8 +12,8 @@ import tarfile
 import tempfile
 import urllib.request
 
-SHA = "ad1d79a8f0b14a0debc16f8e17744f2dba68ad3f617ca85bfa48abfba152912a"
-URL = "https://github.com/sabino/vela/releases/download/v1.0.0/vela-armv7.tar.gz"
+SHA = "33f0029b32d62857685e0e0c180b64ec0ee9bcb74722d1198f71d898bfe6b3c2"
+URL = "https://github.com/sabino/vela/releases/download/v1.0.1/vela-armv7.tar.gz"
 CHECK = r"""
 set -eu
 test "$(id -u)" = 0 && test -f /etc/alpine-release &&
@@ -27,7 +27,7 @@ work=$(mktemp -d /root/vela-stage.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 cat > bundle
-echo 'ad1d79a8f0b14a0debc16f8e17744f2dba68ad3f617ca85bfa48abfba152912a  bundle' | sha256sum -c -
+echo '33f0029b32d62857685e0e0c180b64ec0ee9bcb74722d1198f71d898bfe6b3c2  bundle' | sha256sum -c -
 tar -xzf bundle
 sh ./install
 """
@@ -46,7 +46,7 @@ def verify(path):
             sha, name = line.decode().strip().split(None, 1)
             if hashlib.sha256(tar.extractfile("./" + name).read()).hexdigest() != sha:
                 sys.exit("Invalid bundle member " + name)
-    print("Verified Vela 1.0.0 and its file manifest.", flush=True)
+    print("Verified Vela 1.0.1 and its file manifest.", flush=True)
 
 
 def main():

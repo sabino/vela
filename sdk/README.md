@@ -1,0 +1,17 @@
+# Vela SDK 1
+
+Run the following from the root of the SDK archive or repository as a regular Linux user.
+
+```sh
+sdk/vela new counter
+sdk/vela test counter 920 920 920
+sdk/vela preview counter 920 921
+sdk/vela run counter
+sdk/vela build counter
+```
+
+The first test counts three taps. The preview then demonstrates a reset. Look for preview.png and portrait.png in the project directory. The optional live player uses SDL2 on your development machine. Press R to rotate the preview, S to save the current frame and Escape to quit. Mouse clicks and touch dispatch through the same hit targets. The build writes counter.pkg for the iPad's ARMv7 hard-float ABI. Zig supplies the cross compiler automatically. If preferred, set CROSS to the path of an Alpine musleabihf compiler. The SDK checks architecture, VFP arguments, size and the exported run function. It leaves the previous output intact on a failed build.
+
+The build needs Bash, Zig or an ARM compiler, and GNU binutils. The local player needs a C compiler, pkg-config, Wayland scanner and protocols, plus development files for Wayland client, Pango, Cairo, Fontconfig, GLib, xkbcommon, libcurl and json-c. The player runs native code as your own user. Only load trusted code.
+
+See [the SDK guide](https://sabino.pro/vela/sdk.html) for the C API, touch targets and review process. The store permits only reviewed modules pinned into a desktop release. This archive includes the player sources, C ABI, six sample apps, Inter and its license. It does not include an OS installer or private credentials.

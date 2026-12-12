@@ -28,7 +28,7 @@ Run the following with a full upstream Git checkout containing commit `c277add24
 kernel/apply.sh /path/to/Project-Cascadia /tmp/vela-p105-source
 ```
 
-The eight patches apply together to this export. The upstream build picks up both 0008 patch files by glob. These are build inputs. The desktop installer leaves the boot image, storage drivers, kernel and Mesa untouched. Rebuild the affected kernel, Mesa and initramfs components together following the exported tree's A5 instructions. Confirm the microphone and mixer configuration on real hardware before relying on voice. No hardware or complete image build is claimed here.
+The eight patches apply together to this export. The Vela configuration also enables [Landlock](https://docs.kernel.org/6.12/userspace-api/landlock.html) and seccomp. The upstream P105 configuration lacked CONFIG_SECURITY, so the default Codex 0.106 filesystem sandbox was unavailable. The desktop installer does not change a running kernel. Test it with mini-check. After configuring a new kernel, run kernel/check.sh against its .config to verify that the required options and Landlock LSM survived olddefconfig. The upstream build picks up both 0008 patch files by glob. These are build inputs. The desktop installer leaves the boot image, storage drivers, kernel and Mesa untouched. Rebuild the affected kernel, Mesa and initramfs components together following the exported tree's A5 instructions. Confirm the microphone and mixer configuration on real hardware before relying on voice. The ARM kernel and device tree [compiled successfully](kernel/BUILD.md). A complete boot image and tablet tests are pending.
 
 | Proposal | Author | Source snapshot |
 |---|---|---|

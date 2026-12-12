@@ -12,3 +12,4 @@ for pr in 100 115 92 93 106 131 74 119; do
     git apply --whitespace=nowarn --exclude='*.md' "$here/series/$pr.patch"
     echo "Applied #$pr"
 done
+cat "$here/vela.config" >> devices/a5/config/p105ap.config

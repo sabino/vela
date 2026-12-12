@@ -118,7 +118,7 @@ static void server_hello(void) {
   J *p = obj(), *client = obj();
   put_s(client, "name", "vela");
   put_s(client, "title", "Vela");
-  put_s(client, "version", "1.0.0");
+  put_s(client, "version", "1.0.1");
   json_object_object_add(p, "clientInfo", client);
   request(1, "initialize", p);
 }

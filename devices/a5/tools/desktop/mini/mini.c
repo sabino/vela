@@ -478,6 +478,18 @@ static void set_brightness(double px) {
       return;
     }
 }
+static bool show_browser(void);
+static void open_browser(const char *mode) {
+  if (offline)
+    return;
+  if (show_browser()) {
+    if (mode)
+      launch("vela-web",mode);
+    return;
+  }
+  message("Opening Vela Web…");
+  launch("vela-web", mode);
+}
 #include "chat.h"
 static void go(int id) {
   if (id != CODEX)
@@ -577,7 +589,7 @@ static void action(int id) {
     launch("shutdown-menu", NULL);
     break;
   case WEB:
-    launch("vela-web", NULL);
+    open_browser(NULL);
     break;
   case APPTAB:
   case GAMETAB:

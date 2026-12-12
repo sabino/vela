@@ -171,11 +171,11 @@ static void chat_action(int id) {
     return;
   }
   if (id == DEVICE_URL) {
-    launch("vela-web", "login");
+    open_browser("login");
     return;
   }
   if (id == PREVIEW) {
-    launch("vela-web", "preview");
+    open_browser("preview");
     return;
   }
   if (id == WRITE_CHAT || (id >= START_BUILD && id <= START_MAP)) {

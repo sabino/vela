@@ -1,5 +1,11 @@
 #!/bin/sh
 set -eu
+# One renderer tree at a time on the 512 MiB target.
+exec 9>/run/vela-web-launch.lock
+if ! flock -n 9; then
+    printf 'OK\n' | fuzzel --dmenu --lines 1 --prompt 'Close Vela Web before opening another page.  ' >/dev/null || :
+    exit 0
+fi
 if [ ! -r /usr/lib/libwebkit2gtk-4.1.so.0 ]; then
     choice=$(printf '%s\n' 'Cancel' 'Install WebKit and dependencies' |
         fuzzel --dmenu --index --lines 2 --prompt 'Browser setup  ') || exit 0

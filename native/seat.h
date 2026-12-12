@@ -3,7 +3,7 @@
 // All relaying runs after setuid, using a small fixed set of preconnected fds.
 #include <poll.h>
 #include <sys/prctl.h>
-#define SPARES 3
+#define SPARES 16
 static int relay_once(int from, int to) {
   char data[8192];
   union {
