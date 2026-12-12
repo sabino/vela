@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+out=$(realpath "${1:-$here/../../../build/mini/host}")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+export MINI_ART="$out"
+cc -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -I"$out" -I"$here" "$here/test.c" "$out/layer-shell.c" "$out/foreign.c" "$out/xdg-shell.c" $(pkg-config --cflags --libs pangocairo wayland-client fontconfig xkbcommon) -lm -o tests
+./tests
+cc -std=gnu11 -O1 -Wall -Wextra -Werror -I"$out" -I"$here" "$here/lock-test.c" "$out/layer-shell.c" "$out/xdg-shell.c" $(pkg-config --cflags --libs pangocairo wayland-client fontconfig) -lm -o lock-tests
+./lock-tests

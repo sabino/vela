@@ -1,0 +1,7 @@
+# Working on this iPad
+
+This is a small ARMv7 Alpine Linux computer. Keep work in the Projects directory.
+Prefer short builds with one worker and small dependencies. Check free space before
+downloading large files. Keep the running labwc desktop, input services, network
+and power controls available. Ask before installing system software. Never print
+account tokens, session material or private keys.

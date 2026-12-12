@@ -1,0 +1,23 @@
+#!/bin/sh
+B=/bin/busybox.static
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+$B --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mkdir -p /dev/pts /dev/shm /home/mini/.codex /tmp /var /usr/sbin
+mount -t devpts devpts /dev/pts
+chmod 1777 /tmp
+echo 'root:x:0:0:root:/root:/bin/sh' > /etc/passwd
+echo 'codexmini:x:1000:1000:Mini:/home/mini:/bin/sh' >> /etc/passwd
+echo 'root:x:0:' >/etc/group
+echo 'codexmini:x:1000:' >> /etc/group
+chown -R 1000:1000 /home/mini
+echo 'GUEST_READY'
+uname -am
+free -m
+ifconfig lo 127.0.0.1 up
+/usr/local/bin/mini-check || echo CHECK_FAILED
+su -s /bin/sh -c /test codexmini
+echo "GUEST_END $?"
+poweroff -f

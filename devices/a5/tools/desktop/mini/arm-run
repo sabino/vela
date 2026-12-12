@@ -1,0 +1,4 @@
+#!/bin/bash
+set -eu
+root=${CASCADIA_ROOT:-/srv/cascadia-root}
+exec qemu-arm-static -L "$root" -E LD_LIBRARY_PATH="$root/usr/local/lib/sgx-mesa/lib:$root/usr/lib:$root/lib" "$@"

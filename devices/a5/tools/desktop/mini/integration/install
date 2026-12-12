@@ -1,0 +1,87 @@
+#!/bin/sh
+# Run on the P105 Alpine root. Never restart the compositor or network.
+set -eu
+umask 077
+cd "$(dirname "$0")"
+bundle=$(pwd)
+[ "$(id -u)" = 0 ] && [ -f /etc/alpine-release ] || { echo "Run on the Cascadia Alpine system as root."; exit 1; }
+case "$(uname -m)" in arm* ) ;; *) echo 'Expected 32-bit ARM'; exit 1;; esac
+[ -s /etc/xdg/labwc/autostart ] && [ -d /etc/xdg/waybar-cascadia ] || exit 1
+sha256sum -cs SHA256SUMS
+# Verify the ARM dynamic linker and render path without touching the active seat.
+work=$(mktemp -d /tmp/mini-preflight.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+if [ -f files/usr/local/bin/codex ]; then
+    mkdir "$work/codex" "$work/tmp"
+    TMPDIR="$work/tmp" HOME="$work" CODEX_HOME="$work/codex" files/usr/local/bin/codex --version
+fi
+mkdir "$work/preferences"
+MINI_ART="$bundle/files/usr/local/share/cascadia-mini" MINI_CONFIG="$work/preferences" \
+    files/usr/local/bin/cascadia-mini --render calculator 768 984 "$work/test.png"
+test -s "$work/test.png"
+case "${1:-}" in --check) echo 'Preflight passed'; exit 0;; "") ;; *) exit 2;; esac
+if id codexmini >/dev/null 2>&1; then
+    [ "$(id -u codexmini)" != 0 ] && [ "$(awk -F: '$1=="codexmini"{print $6}' /etc/passwd)" = /home/mini ] || exit 1
+else
+    [ ! -e /home/mini ] || { echo "Existing /home/mini left intact."; exit 1; }
+    adduser -D -h /home/mini -s /bin/sh codexmini
+fi
+if [ ! -d /home/mini/Projects ]; then
+    mkdir /home/mini/Projects
+    chown codexmini:codexmini /home/mini/Projects
+fi
+su -s /bin/sh -c 'umask 077; mkdir -p /home/mini/.codex; test -w /home/mini/.codex && test -w /home/mini/Projects' codexmini
+backup=$(mktemp -d /root/mini-before.XXXXXX)
+echo "Recovery directory $backup"
+mkdir "$backup/old"
+: > "$backup/new"
+: > "$backup/files"
+cp restore "$backup/restore"
+backup_file(){
+    f=$1
+    if [ -e "/$f" ] || [ -L "/$f" ]; then
+        mkdir -p "$backup/old/$(dirname "$f")"
+        cp -a "/$f" "$backup/old/$f"
+    else
+        echo "$f" >> "$backup/new"
+    fi
+    echo "$f" >> "$backup/files"
+}
+put(){
+    input=$1; f=$2; mode=$3
+    backup_file "$f"
+    (umask 022; mkdir -p "/$(dirname "$f")")
+    cp "$input" "/$f.mini-$$"
+    chmod "$mode" "/$f.mini-$$"
+    mv -f "/$f.mini-$$" "/$f"
+}
+trap 'rc=$?; trap - EXIT; rm -rf "$work"; if [ "$rc" != 0 ]; then sh "$backup/restore"; fi; exit "$rc"' EXIT
+fallback=usr/local/libexec/cascadia-settings-legacy
+if [ ! -e "/$fallback" ] && [ -x /usr/local/bin/cascadia-desktop-settings ]; then
+    put /usr/local/bin/cascadia-desktop-settings "$fallback" 755
+fi
+(cd files && find . -type f | sort) > "$work/sources"
+while IFS= read -r rel; do
+    case "$rel" in
+        */share/cascadia-lockscreen/*|*/sbin/*) [ ! -s "/${rel#./}" ] || continue ;;
+    esac
+    case "$rel" in */bin/*|*/sbin/*|*/libexec/*) mode=755 ;; *) mode=644 ;; esac
+    put "files/$rel" "${rel#./}" "$mode"
+done < "$work/sources"
+if ! grep -q '/usr/local/bin/mini-start' /etc/xdg/labwc/autostart; then
+    cp /etc/xdg/labwc/autostart "$work/autostart"
+    if ! grep -q '/usr/local/sbin/cascadia-osd-keys' "$work/autostart"; then
+        printf '\n/usr/local/sbin/cascadia-osd-keys >/tmp/cascadia-osd-keys.log 2>&1 &\n' >> "$work/autostart"
+    fi
+    if ! grep -q '/usr/local/sbin/cascadia-idle-lock --watch' "$work/autostart"; then
+        printf '\n/usr/local/sbin/cascadia-idle-lock --watch >/tmp/cascadia-idle-lock.log 2>&1 &\n' >> "$work/autostart"
+    fi
+    printf '\n# Vela\n/usr/local/bin/mini-start >>/tmp/cascadia-mini.log 2>&1 &\n' >> "$work/autostart"
+    put "$work/autostart" etc/xdg/labwc/autostart 755
+fi
+(umask 022; mkdir -p /etc/cascadia)
+# Give command-line sessions a working, ordinary project owned by the assistant user.
+if [ ! -e /home/mini/Projects/AGENTS.md ]; then
+    su -s /bin/sh -c 'umask 077; set -C; cat > /home/mini/Projects/AGENTS.md' codexmini < AGENTS-template
+fi
+printf 'Installed. Recovery command  sh %s/restore\n' "$backup"

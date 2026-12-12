@@ -1,0 +1,17 @@
+#!/bin/sh
+cd /home/mini/Projects
+export HOME=/home/mini CODEX_HOME=/home/mini/.codex TOKIO_WORKER_THREADS=2
+id
+codex --version
+codex login status
+codex sandbox linux -- /bin/sh -c 'id; grep -E "NoNewPrivs|Seccomp" /proc/self/status; if touch blocked; then exit 12; else echo WRITE_DENIED; fi'
+echo "Readonly $?"
+codex sandbox linux --full-auto -- /bin/sh -c 'id; echo arm-ok > allowed && cat allowed; ! touch ../denied && echo PARENT_DENIED; grep -E "NoNewPrivs|Seccomp" /proc/self/status'
+echo "Workspace $?"
+/reply &
+mock=$!
+codex exec --skip-git-repo-check --sandbox workspace-write -m gpt-5.2 -c 'model_provider="fixture"' -c 'model_providers.fixture={name="Fixture",base_url="http://127.0.0.1:8123/v1",wire_api="responses",request_max_retries=0,stream_max_retries=0}' 'Create arm-test.txt in this directory with the word mini-armv7 using the shell.'
+r=$?
+kill $mock 2>/dev/null || :
+echo RESULT=$r
+test "$r" = 0 && test "$(cat arm-test.txt)" = mini-armv7 && echo PROJECT_WRITE_OK

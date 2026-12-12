@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+test -f files && test -d old && test -f new
+while IFS= read -r f; do
+    case "$f" in usr/local/*|etc/xdg/*) ;; *) exit 2;; esac
+    if [ -e "old/$f" ] || [ -L "old/$f" ]; then
+        cp -a "old/$f" "/$f.restore-$$"
+        mv -f "/$f.restore-$$" "/$f"
+    elif grep -Fxq "$f" new; then
+        rm -f "/$f"
+    fi
+done < files
+echo 'Previous files restored. The running desktop is unchanged. User projects and preferences were retained.'

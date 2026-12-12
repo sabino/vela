@@ -1,0 +1,43 @@
+GUEST_READY
+Linux (none) 6.12.117+deb13-armmp #1 SMP Debian 6.12.117-1 (2026-11-12) armv7l Linux
+              total        used        free      shared  buff/cache   available
+Mem:            486           9         404          73          74         400
+Swap:             0           0           0
+codex-cli 0.106.0
+Codex workspace and read-only checks passed.
+uid=1000(codexmini) gid=1000(codexmini) groups=1000(codexmini)
+codex-cli 0.106.0
+Not logged in
+uid=1000(codexmini) gid=1000(codexmini) groups=1000(codexmini)
+NoNewPrivs:	1
+Seccomp:	2
+Seccomp_filters:	1
+touch: blocked: Permission denied
+WRITE_DENIED
+Readonly 0
+uid=1000(codexmini) gid=1000(codexmini) groups=1000(codexmini)
+arm-ok
+touch: ../denied: Permission denied
+PARENT_DENIED
+NoNewPrivs:	1
+Seccomp:	2
+Seccomp_filters:	1
+Workspace 0
+OpenAI Codex v0.106.0 (research preview)
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+user
+Create arm-test.txt in this directory with the word mini-armv7 using the shell.
+mcp startup: no servers
+FIXTURE request 1, tool exec_command, result received no
+exec
+/bin/sh -lc 'echo mini-armv7 > arm-test.txt' in /home/mini/Projects succeeded in 93ms:
+
+FIXTURE request 2, tool exec_command, result received yes
+codex
+Fixture complete
+tokens used
+0
+Fixture complete
+RESULT=0
+PROJECT_WRITE_OK
+GUEST_END 0

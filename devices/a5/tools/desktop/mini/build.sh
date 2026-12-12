@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+here=$PWD
+out=${1:-../../../build/mini/host}
+mkdir -p "$out"
+cd "$out"
+proto=$(pkg-config --variable=pkgdatadir wayland-protocols)
+for i in layer-shell foreign xdg-shell; do
+  case $i in
+    layer-shell) xml=$here/../lockscreen-native/wlr-layer-shell-unstable-v1.xml;;
+    foreign) xml=$here/foreign.xml;;
+    xdg-shell) xml=$proto/stable/xdg-shell/xdg-shell.xml;;
+  esac
+  wayland-scanner client-header "$xml" "$i.h"
+  wayland-scanner private-code "$xml" "$i.c"
+done
+libs=""
+if [ -z "${CROSS:-}" ]; then
+    libs=$(pkg-config --cflags --libs wayland-client pangocairo xkbcommon fontconfig)
+    libs="$libs -lm"
+fi
+cc=${CROSS:-cc}
+set -- -std=gnu11 -Os -Wall -Wextra -Werror -Wno-unused-parameter -I. -I"$here"
+"$cc" "$@" "$here/mini.c" layer-shell.c xdg-shell.c foreign.c -o cascadia-mini $libs
+"$cc" "$@" "$here/../lockscreen-native/lockscreen.c" layer-shell.c xdg-shell.c -o cascadia-lockscreen $libs
+id=0
+for name in convert sketch focus; do
+    "$cc" "$@" -fPIC -shared -DAPP=$id "$here/extras.c" -o "$name.pkg" $libs
+    id=$((id+1))
+done

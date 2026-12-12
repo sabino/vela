@@ -1,0 +1,10 @@
+#!/bin/sh
+# Recover once from a transient failure. Keep the original desktop usable if
+# the compositor or this client is unavailable.
+exec 9>/run/cascadia-mini-start.lock
+flock -n 9 || exit 0
+[ -x /usr/local/bin/cascadia-mini ] || exit 0
+/usr/local/bin/cascadia-mini 9>&-
+[ -S "$XDG_RUNTIME_DIR/${WAYLAND_DISPLAY:-wayland-0}" ] || exit 0
+sleep 1
+exec /usr/local/bin/cascadia-mini

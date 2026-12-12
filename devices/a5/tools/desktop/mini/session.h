@@ -1,0 +1,457 @@
+// Labwc retains the top bar and every ordinary window. Mini occupies the
+// work area below them. Use the compositor's minimize action to return home.
+#include <sys/socket.h>
+#include <sys/un.h>
+struct frame {
+  struct wl_buffer *wl;
+  void *p;
+  size_t len;
+  cairo_surface_t *image;
+  bool busy;
+};
+struct win {
+  struct zwlr_foreign_toplevel_handle_v1 *top;
+  bool minimized;
+  struct win *next;
+};
+static struct win *wins;
+static struct frame frames[2];
+static struct wl_display *display;
+static struct wl_compositor *compositor;
+static struct wl_surface *surface;
+static struct wl_shm *shm;
+static struct wl_seat *seat;
+static struct wl_touch *touch;
+static struct wl_pointer *pointer;
+static struct wl_keyboard *keyboard;
+static struct zwlr_layer_shell_v1 *shell;
+static struct zwlr_layer_surface_v1 *layer;
+static struct xkb_context *xc;
+static struct xkb_state *xs;
+static int sock = -1;
+static bool session_lock(void) { return !access(LOCK, F_OK); }
+static int endpoint(struct sockaddr_un *u) {
+  const char *dir = getenv("XDG_RUNTIME_DIR") ?: "/tmp/xdg-0";
+  *u = (struct sockaddr_un){.sun_family = AF_UNIX};
+  if (snprintf(u->sun_path, sizeof u->sun_path, "%s/cascadia-mini.sock", dir) >=
+      (int)sizeof u->sun_path)
+    return -1;
+  return socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+}
+static int send_request(int i) {
+  if (i < 0 || i >= COUNT(ids))
+    return 2;
+  struct sockaddr_un u;
+  int fd = endpoint(&u);
+  if (fd < 0)
+    return 1;
+  ssize_t n = sendto(fd, &i, sizeof i, 0, (void *)&u, sizeof u);
+  close(fd);
+  return n == (ssize_t)sizeof i ? 0 : 1;
+}
+typedef struct zwlr_foreign_toplevel_handle_v1 Top;
+typedef struct zwlr_foreign_toplevel_manager_v1 Manager;
+static void visibility(void) {
+  bool v = false;
+  for (struct win *p = wins; p; p = p->next)
+    if (!p->minimized)
+      v = true;
+  if (!v && covered) {
+    tick();
+    dirty = true;
+  }
+  covered = v;
+}
+static void wstr(void *d, Top *t, const char *s) {}
+static void wout(void *d, Top *t, struct wl_output *o) {}
+static void wstate(void *d, Top *t, struct wl_array *st) {
+  struct win *w = d;
+  w->minimized = false;
+  uint32_t *i;
+  wl_array_for_each(i, st) if (*i ==
+                               ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MINIMIZED)
+      w->minimized = true;
+  visibility();
+}
+static void wdone(void *d, Top *t) {}
+static void wclose(void *d, Top *t) {
+  struct win **p = &wins;
+  while (*p && *p != d)
+    p = &(*p)->next;
+  if (*p) {
+    *p = (*p)->next;
+    free(d);
+  }
+  zwlr_foreign_toplevel_handle_v1_destroy(t);
+  visibility();
+}
+static void wparent(void *d, Top *t, Top *parent) {}
+static const struct zwlr_foreign_toplevel_handle_v1_listener wl_win = {
+    wstr, wstr, wout, wout, wstate, wdone, wclose, wparent};
+static void newwin(void *d, Manager *m, Top *t) {
+  struct win *p = g_new0(struct win, 1);
+  p->top = t;
+  p->next = wins;
+  wins = p;
+  zwlr_foreign_toplevel_handle_v1_add_listener(t, &wl_win, p);
+}
+static void finish(void *d, Manager *m) {}
+static const struct zwlr_foreign_toplevel_manager_v1_listener wl_mgr = {newwin,
+                                                                        finish};
+static void handle_request(int id) {
+  if (id < 0 || id >= COUNT(ids) || session_lock())
+    return;
+  for (struct win *p = wins; p; p = p->next)
+    if (!p->minimized)
+      zwlr_foreign_toplevel_handle_v1_set_minimized(p->top);
+  if (edit && !commit_edit()) {
+    dirty = true;
+    return;
+  }
+  if (covered || H < 680)
+    launch("mini-hide-keyboard", NULL);
+  action(id);
+}
+static void release(void *d, struct wl_buffer *b) {
+  ((struct frame *)d)->busy = false;
+}
+static const struct wl_buffer_listener blist = {.release = release};
+static void recycle(struct frame *f) {
+  if (f->wl)
+    wl_buffer_destroy(f->wl);
+  if (f->image)
+    cairo_surface_destroy(f->image);
+  if (f->p && f->p != MAP_FAILED)
+    munmap(f->p, f->len);
+  *f = (struct frame){0};
+}
+static bool allocate(struct frame *f) {
+  int fd = memfd_create("mini", MFD_CLOEXEC);
+  if (fd < 0)
+    return false;
+  f->len = W * H * 4;
+  if (ftruncate(fd, f->len)) {
+    close(fd);
+    return false;
+  }
+  f->p = mmap(NULL, f->len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (f->p == MAP_FAILED) {
+    close(fd);
+    return false;
+  }
+  struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, f->len);
+  close(fd);
+  f->wl =
+      wl_shm_pool_create_buffer(pool, 0, W, H, W * 4, WL_SHM_FORMAT_XRGB8888);
+  wl_shm_pool_destroy(pool);
+  wl_buffer_add_listener(f->wl, &blist, f);
+  f->image = cairo_image_surface_create_for_data(f->p, CAIRO_FORMAT_RGB24, W, H,
+                                                 W * 4);
+  return true;
+}
+static void paint(void) {
+  if (!W || !H || !dirty || locked)
+    return;
+  for (int i = 0; i < 2; i++) {
+    struct frame *f = &frames[i];
+    if (f->busy)
+      continue;
+    if (!f->wl && !allocate(f)) {
+      live = false;
+      return;
+    }
+    draw(f->image);
+    wl_surface_attach(surface, f->wl, 0, 0);
+    wl_surface_damage(surface, 0, 0, W, H);
+    wl_surface_commit(surface);
+    f->busy = true;
+    return;
+  }
+}
+static void resize(void *d, struct zwlr_layer_surface_v1 *l, uint32_t serial,
+                   uint32_t width, uint32_t height) {
+  zwlr_layer_surface_v1_ack_configure(l, serial);
+  if (!width || !height || width > 4096 || height > 4096)
+    return;
+  if (W != (int)width || H != (int)height) {
+    W = width;
+    H = height;
+    for (int i = 0; i < 2; i++)
+      recycle(&frames[i]);
+    struct wl_region *r = wl_compositor_create_region(compositor);
+    wl_region_add(r, 0, 0, W, H);
+    wl_surface_set_opaque_region(surface, r);
+    wl_region_destroy(r);
+  }
+  pressed = -1;
+  dirty = true;
+}
+static void closed(void *d, struct zwlr_layer_surface_v1 *l) { live = false; }
+static const struct zwlr_layer_surface_v1_listener layer_listener = {resize,
+                                                                     closed};
+static int finger = -1;
+static double tx, ty, px, py;
+static void down(void *d, struct wl_touch *t, uint32_t s, uint32_t time,
+                 struct wl_surface *a, int id, wl_fixed_t x, wl_fixed_t y) {
+  if (finger != -1 || a != surface || locked)
+    return;
+  finger = id;
+  tx = wl_fixed_to_double(x);
+  ty = wl_fixed_to_double(y);
+  begin(tx, ty);
+}
+static void up(void *d, struct wl_touch *t, uint32_t s, uint32_t time, int id) {
+  if (finger == id) {
+    finger = -1;
+    end(tx, ty, locked);
+  }
+}
+static void move_touch(void *d, struct wl_touch *t, uint32_t time, int id,
+                       wl_fixed_t x, wl_fixed_t y) {
+  if (finger == id) {
+    tx = wl_fixed_to_double(x);
+    ty = wl_fixed_to_double(y);
+    motion(tx, ty);
+  }
+}
+static void cancel_touch(void *d, struct wl_touch *t) {
+  finger = -1;
+  end(tx, ty, true);
+}
+static void touchframe(void *d, struct wl_touch *t) {}
+static const struct wl_touch_listener touch_list = {.down = down,
+                                                    .up = up,
+                                                    .motion = move_touch,
+                                                    .frame = touchframe,
+                                                    .cancel = cancel_touch};
+static void enter(void *d, struct wl_pointer *p, uint32_t s,
+                  struct wl_surface *a, wl_fixed_t x, wl_fixed_t y) {
+  px = wl_fixed_to_double(x);
+  py = wl_fixed_to_double(y);
+}
+static void leave(void *d, struct wl_pointer *p, uint32_t s,
+                  struct wl_surface *a) {
+  if (finger < 0)
+    end(px, py, true);
+}
+static void move_pointer(void *d, struct wl_pointer *p, uint32_t tm,
+                         wl_fixed_t x, wl_fixed_t y) {
+  px = wl_fixed_to_double(x);
+  py = wl_fixed_to_double(y);
+  if (finger < 0)
+    motion(px, py);
+}
+static void click(void *d, struct wl_pointer *p, uint32_t s, uint32_t time,
+                  uint32_t btn, uint32_t state) {
+  if (finger >= 0 || locked || btn != 272)
+    return;
+  if (state)
+    begin(px, py);
+  else
+    end(px, py, false);
+}
+static void axis(void *d, struct wl_pointer *p, uint32_t time, uint32_t ax,
+                 wl_fixed_t v) {}
+static const struct wl_pointer_listener plist = {.enter = enter,
+                                                 .leave = leave,
+                                                 .motion = move_pointer,
+                                                 .button = click,
+                                                 .axis = axis};
+static void keymap(void *d, struct wl_keyboard *k, uint32_t format, int fd,
+                   uint32_t size) {
+  char *map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+  close(fd);
+  if (map == MAP_FAILED)
+    return;
+  if (!xc)
+    xc = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+  struct xkb_keymap *keys = xkb_keymap_new_from_string(
+      xc, map, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+  munmap(map, size);
+  if (keys) {
+    if (xs)
+      xkb_state_unref(xs);
+    xs = xkb_state_new(keys);
+    xkb_keymap_unref(keys);
+  }
+}
+static void kin(void *d, struct wl_keyboard *k, uint32_t s,
+                struct wl_surface *w, struct wl_array *a) {}
+static void kout(void *d, struct wl_keyboard *k, uint32_t s,
+                 struct wl_surface *w) {}
+static void kpress(void *d, struct wl_keyboard *k, uint32_t s, uint32_t t,
+                   uint32_t key, uint32_t state) {
+  if (!xs || !state || locked)
+    return;
+  char chars[32];
+  xkb_state_key_get_utf8(xs, key + 8, chars, sizeof chars);
+  keypress(xkb_state_key_get_one_sym(xs, key + 8), chars);
+}
+static void mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t dep,
+                 uint32_t lat, uint32_t lock, uint32_t group) {
+  if (xs)
+    xkb_state_update_mask(xs, dep, lat, lock, 0, 0, group);
+}
+static const struct wl_keyboard_listener klist = {.keymap = keymap,
+                                                  .enter = kin,
+                                                  .leave = kout,
+                                                  .key = kpress,
+                                                  .modifiers = mods};
+static void caps(void *d, struct wl_seat *s, uint32_t flags) {
+  if ((flags & WL_SEAT_CAPABILITY_TOUCH) && !touch) {
+    touch = wl_seat_get_touch(s);
+    wl_touch_add_listener(touch, &touch_list, NULL);
+  }
+  if (!(flags & WL_SEAT_CAPABILITY_TOUCH) && touch) {
+    wl_touch_destroy(touch);
+    touch = NULL;
+    finger = -1;
+  }
+  if ((flags & WL_SEAT_CAPABILITY_POINTER) && !pointer) {
+    pointer = wl_seat_get_pointer(s);
+    wl_pointer_add_listener(pointer, &plist, NULL);
+  }
+  if (!(flags & WL_SEAT_CAPABILITY_POINTER) && pointer) {
+    wl_pointer_destroy(pointer);
+    pointer = NULL;
+  }
+  if ((flags & WL_SEAT_CAPABILITY_KEYBOARD) && !keyboard) {
+    keyboard = wl_seat_get_keyboard(s);
+    wl_keyboard_add_listener(keyboard, &klist, NULL);
+  }
+  if (!(flags & WL_SEAT_CAPABILITY_KEYBOARD) && keyboard) {
+    wl_keyboard_destroy(keyboard);
+    keyboard = NULL;
+  }
+}
+static void seat_name(void *d, struct wl_seat *s, const char *str) {}
+static const struct wl_seat_listener slist = {caps, seat_name};
+static void global(void *d, struct wl_registry *r, uint32_t n,
+                   const char *iface, uint32_t version) {
+  if (!strcmp(iface, "wl_compositor"))
+    compositor = wl_registry_bind(r, n, &wl_compositor_interface, 1);
+  if (!strcmp(iface, "wl_shm"))
+    shm = wl_registry_bind(r, n, &wl_shm_interface, 1);
+  if (!strcmp(iface, "zwlr_layer_shell_v1") && version >= 4)
+    shell = wl_registry_bind(r, n, &zwlr_layer_shell_v1_interface, 4);
+  if (!strcmp(iface, "wl_seat") && !seat) {
+    seat = wl_registry_bind(r, n, &wl_seat_interface, MIN(3u, version));
+    wl_seat_add_listener(seat, &slist, NULL);
+  }
+  if (!strcmp(iface, "zwlr_foreign_toplevel_manager_v1")) {
+    Manager *m = wl_registry_bind(
+        r, n, &zwlr_foreign_toplevel_manager_v1_interface, MIN(3u, version));
+    zwlr_foreign_toplevel_manager_v1_add_listener(m, &wl_mgr, NULL);
+  }
+}
+static void removed(void *d, struct wl_registry *r, uint32_t n) {}
+static const struct wl_registry_listener reg = {global, removed};
+static int session(void) {
+  struct sockaddr_un u;
+  sock = endpoint(&u);
+  if (sock < 0)
+    return 1;
+  char *filename = g_strconcat(u.sun_path, ".lock", NULL);
+  int single = open(filename, O_CREAT | O_CLOEXEC | O_RDONLY, 0600);
+  g_free(filename);
+  if (single < 0 || flock(single, LOCK_EX | LOCK_NB))
+    return 1;
+  unlink(u.sun_path);
+  if (bind(sock, (void *)&u, sizeof u))
+    return 1;
+  if (chmod(u.sun_path, 0600))
+    return 1;
+  display = wl_display_connect(NULL);
+  if (!display)
+    return 1;
+  struct wl_registry *r = wl_display_get_registry(display);
+  wl_registry_add_listener(r, &reg, NULL);
+  if (wl_display_roundtrip(display) < 0 || !shm || !compositor || !shell)
+    return 1;
+  surface = wl_compositor_create_surface(compositor);
+  layer = zwlr_layer_shell_v1_get_layer_surface(
+      shell, surface, NULL, ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM, "cascadia-mini");
+  zwlr_layer_surface_v1_add_listener(layer, &layer_listener, NULL);
+  zwlr_layer_surface_v1_set_anchor(layer, 15);
+  zwlr_layer_surface_v1_set_keyboard_interactivity(
+      layer, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND);
+  wl_surface_commit(surface);
+  int infd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+  if (infd >= 0 && inotify_add_watch(infd, "/run",
+                                     IN_CREATE | IN_DELETE | IN_MOVED_TO |
+                                         IN_MOVED_FROM) < 0) {
+    close(infd);
+    infd = -1;
+  }
+  locked = session_lock();
+  int64_t next = 0;
+  struct pollfd f[] = {{wl_display_get_fd(display), POLLIN, 0},
+                       {sock, POLLIN, 0},
+                       {infd, POLLIN, 0}};
+  while (live) {
+    if (wl_display_dispatch_pending(display) < 0)
+      break;
+    int64_t now = ms();
+    if (infd < 0)
+      locked = session_lock();
+    if (*notice && now >= toast_until) {
+      *notice = 0;
+      dirty = true;
+    }
+    if (!locked && now >= next) {
+      tick();
+      next = now + 1000 * (60 - tm.tm_sec);
+      if (!covered && page == CLOCK && watch_at)
+        next = now + 1000;
+      if (!covered && (refreshing || (page == SETTINGS && section == BATTERY) ||
+                       page == CONTROL))
+        next = now + (refreshing ? 1000 : 10000);
+      if (!covered && (page == CLOCK || page == HOME || page == SETTINGS ||
+                       page == CONTROL || refreshing))
+        dirty = true;
+    }
+    paint();
+    if (!covered && ((watch_at && page == CLOCK) || refreshing))
+      next = MIN(next, now + 1000);
+    int timeout = locked ? -1 : MAX(1, next - now);
+    if (!locked && *notice)
+      timeout = MIN(timeout, MAX(1, toast_until - now));
+    if (infd < 0 && (timeout < 0 || timeout > 2000))
+      timeout = 2000;
+    f[0].events = POLLIN;
+    if (wl_display_flush(display) < 0) {
+      if (errno != EAGAIN)
+        break;
+      f[0].events |= POLLOUT;
+    }
+    if (poll(f, 3, timeout) < 0) {
+      if (errno == EINTR)
+        continue;
+      break;
+    }
+    if (f[2].revents & POLLIN) {
+      char e[4096];
+      while (read(infd, e, sizeof e) > 0) {
+      }
+      bool l = session_lock();
+      if (locked != l) {
+        locked = l;
+        finger = -1;
+        pressed = -1;
+        next = 0;
+        dirty = true;
+      }
+    }
+    if (f[0].revents & (POLLHUP | POLLERR))
+      break;
+    if ((f[0].revents & POLLIN) && wl_display_dispatch(display) < 0)
+      break;
+    if (f[1].revents & POLLIN) {
+      int id;
+      while (recv(sock, &id, sizeof id, 0) == sizeof id)
+        handle_request(id);
+    }
+  }
+  unlink(u.sun_path);
+  return 0;
+}

@@ -1,0 +1,8 @@
+Cascadia Mini includes a modified build of OpenAI Codex CLI 0.106.0.
+Upstream source https://github.com/openai/codex/releases/tag/rust-v0.106.0
+The local patch adds little-endian ARM seccomp selection in seccompiler 0.5.0
+and widens 32-bit syscall numbers in the Linux sandbox. The original security
+policies are retained. The build uses Alpine musl, libcap and OpenSSL.
+See armv7.patch, NOTICE, LICENSE, LICENSE-APACHE, LICENSE-BSD-3-Clause and
+BUBBLEWRAP-COPYING in this directory. This is an independent ARMv7 build.
+The private Inter font is distributed with OFL.txt in the parent directory.

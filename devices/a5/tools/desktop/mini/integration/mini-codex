@@ -1,0 +1,13 @@
+#!/bin/sh
+# Run the UI in the existing seat. Only the terminal frontend belongs to the
+# desktop. Drop privileges before loading the workspace or starting Codex.
+set -eu
+case "${1:-new}" in
+ files) exec pcmanfm /home/mini/Projects ;;
+ new|resume|login|status|logout) mode=${1:-new} ;;
+ *) exit 2 ;;
+esac
+[ -d /home/mini/Projects ] || exit 1
+pkill -USR2 -x wvkbd-mobintl 2>/dev/null || :
+exec foot -m -a cascadia-codex -T Codex -c /usr/local/share/cascadia-mini/foot.ini \
+    /bin/su -s /bin/sh -c "/usr/local/libexec/mini-session $mode" codexmini

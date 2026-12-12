@@ -1,0 +1,10 @@
+* { font-family: "DejaVu Sans", "Font Awesome 7 Free", "Font Awesome 7 Brands", "Font Awesome 6 Free"; font-size: 15px; min-height: 0; border: none; }
+window#waybar { background: rgba(16,19,43,0.94); color: #fff; }
+button { padding: 0 9px; color: #fff; background: transparent; }
+#custom-home,#custom-search,#custom-kbd,#custom-center,#network,#bluetooth { padding: 0 14px; font-size: 17px; }
+#battery,#clock { padding: 0 10px; font-weight: bold; }
+#battery.charging { color:#8affca; }
+#network.disconnected,#network.disabled,#bluetooth.off,#bluetooth.disabled { color:#9399b0; }
+#custom-codex { background:#215cda; border-radius:17px; margin:4px; padding:0 13px; font-weight:bold; }
+#taskbar button.active { background:rgba(255,255,255,0.18); border-radius:12px; }
+#custom-search, #custom-codex, #clock { font-size: 15px; font-family: "DejaVu Sans"; }

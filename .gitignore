@@ -1,0 +1,9 @@
+devices/a5/build/
+__pycache__/
+*.pyc
+*.log
+*.tmp
+*.pem
+*.key
+dist/
+.cache/
