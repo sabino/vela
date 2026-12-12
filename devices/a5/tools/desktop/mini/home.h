@@ -37,26 +37,33 @@ static void home_screen(void) {
   txt(x3 + w3 / 2, top + h * .733, 16, 660, 0x2642ad, C, w3 - 50,
       "Open workspace");
   hit(CODEX, x3, top, w3, h);
-  const int apps[] = {CALENDAR, CLOCK, NOTES, CALC, STORE, CONTROL};
+  const int apps[] = {CALENDAR, CLOCK, NOTES, CALC, STORE, WEB};
   double dock_y = H - (portrait ? 146 : 128);
   double size = portrait ? 73 : 76;
   double ty = top + h + (.29 * (dock_y - top - h));
   int count = 0;
-  for (int i = 0; i < 3; i++)
+  for (int i = 0; i < 6; i++)
     count += installed[i];
-  if (portrait) {
-    for (int i = 0; i < 6; i++)
-      tile(apps[i], x + (i % 3 + .5) * span / 3,
-           top + h + (.157 + .27 * (i / 3)) * (dock_y - top - h), size);
-  } else
-    for (int i = 0; i < 6; i++)
-      tile(apps[i], x + (i + .5) * span / 6, ty, size);
-  int j = 0;
-  for (int i = 0; i < 3; i++)
-    if (installed[i])
-      tile(CONVERT + i,
-           W / 2. + (j++ - (count - 1) / 2.) * span / (portrait ? 3 : 6),
-           top + h + (portrait ? .696 : .633) * (dock_y - top - h), size);
+  int cols = portrait ? 3 : 6;
+  for (int i = 0; i < 6 + count; i++) {
+    int id = i < 6 ? apps[i] : 0;
+    if (i >= 6) {
+      int k = 0;
+      for (int z = 0; z < 6; z++)
+        if (installed[z] && k++ == i - 6) {
+          id = CONVERT + z;
+          break;
+        }
+    }
+    int total = MIN(cols, 6 + count - (i / cols) * cols);
+    double center = W / 2. + (i % cols - (total - 1) * .5) * span / cols;
+    double cy = portrait ? top + h +
+                               (i / cols + .46) * (dock_y - top - h - 88) /
+                                   (count > 3 ? 4. : 3.)
+                : i < 6  ? ty
+                         : top + h + .624 * (dock_y - top - h);
+    tile(id, center, cy, portrait && count > 3 ? 65 : size);
+  }
   double sy = dock_y - 49;
   glass(W / 2. - 64, sy - 19, 128, 38, 19, .39);
   ring(W / 2. - 32, sy - 1, 6, 2, 1, WHITE, 1);
@@ -80,16 +87,16 @@ static void library(void) {
   txt(68, 134, 19, 530, WHITE, L, W - 120, "Search all Linux apps");
   chevron(W - 70, 134, 1, WHITE);
   hit(SEARCH, 38, 105, W - 76, 58);
-  int apps[] = {CALENDAR, CLOCK,    NOTES,   CALC,     STORE,
-                FILES,    TERMINAL, CODEX,   SETTINGS, CONTROL,
-                WIFI,     BT,       CONVERT, SKETCH,   FOCUS};
+  int apps[] = {CALENDAR, CLOCK,    NOTES,   CALC, STORE, FILES,   TERMINAL,
+                CODEX,    SETTINGS, CONTROL, WIFI, BT,    CONVERT, SKETCH,
+                FOCUS,    PAIRS,    GLOW,    TRIO, WEB};
   int cols = H > W ? 4 : 5, n = 0;
   for (int i = 0; i < COUNT(apps); i++) {
     int id = apps[i];
-    if (id >= CONVERT && id <= FOCUS && !installed[id - CONVERT])
+    if (id >= CONVERT && id <= TRIO && !installed[id - CONVERT])
       continue;
     tile(id, 30 + (n % cols + .5) * (W - 60) / cols,
-         245 + n / cols * MIN((H - 200) / (H > W ? 4 : 3), 170), 70);
+         228 + n / cols * MIN((H - 204) / (H > W ? 5 : 4), 165), 64);
     n++;
   }
 }

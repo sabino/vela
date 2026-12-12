@@ -387,13 +387,26 @@ static int session(void) {
   int64_t next = 0;
   struct pollfd f[] = {{wl_display_get_fd(display), POLLIN, 0},
                        {sock, POLLIN, 0},
-                       {infd, POLLIN, 0}};
+                       {infd, POLLIN, 0},
+                       {-1, POLLIN, 0},
+                       {-1, POLLOUT, 0}};
   while (live) {
     if (wl_display_dispatch_pending(display) < 0)
       break;
     int64_t now = ms();
-    if (infd < 0)
+    if (transfer >= 0 && g_atomic_int_get(&download_ready))
+      finish_get();
+    if (infd < 0) {
+      bool was_locked = locked;
       locked = session_lock();
+      if (locked && !was_locked)
+        interrupt_audio();
+      if (locked != was_locked) {
+        finger = pressed = -1;
+        dirty = true;
+        next = 0;
+      }
+    }
     if (*notice && now >= toast_until) {
       *notice = 0;
       dirty = true;
@@ -410,6 +423,8 @@ static int session(void) {
                        page == CONTROL || refreshing))
         dirty = true;
     }
+    if (chat.task && now >= chat.deadline)
+      disconnect_chat("Request timed out. Open History to check.");
     paint();
     if (!covered && ((watch_at && page == CLOCK) || refreshing))
       next = MIN(next, now + 1000);
@@ -418,13 +433,19 @@ static int session(void) {
       timeout = MIN(timeout, MAX(1, toast_until - now));
     if (infd < 0 && (timeout < 0 || timeout > 2000))
       timeout = 2000;
+    if (transfer >= 0 && !locked)
+      timeout = MIN(timeout, 150);
     f[0].events = POLLIN;
     if (wl_display_flush(display) < 0) {
       if (errno != EAGAIN)
         break;
       f[0].events |= POLLOUT;
     }
-    if (poll(f, 3, timeout) < 0) {
+    if (chat.task)
+      timeout = timeout < 0 ? 1000 : MIN(1000, timeout);
+    f[3].fd = chat.out;
+    f[4].fd = chat.tx && chat.tx->len ? chat.in : -1;
+    if (poll(f, 5, timeout) < 0) {
       if (errno == EINTR)
         continue;
       break;
@@ -436,12 +457,16 @@ static int session(void) {
       bool l = session_lock();
       if (locked != l) {
         locked = l;
+        if (locked)
+          interrupt_audio();
         finger = -1;
         pressed = -1;
         next = 0;
         dirty = true;
       }
     }
+    if (chat.out >= 0 && f[3].fd == chat.out)
+      chat_io(f[3].revents, f[4].revents);
     if (f[0].revents & (POLLHUP | POLLERR))
       break;
     if ((f[0].revents & POLLIN) && wl_display_dispatch(display) < 0)

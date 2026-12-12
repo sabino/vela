@@ -108,6 +108,11 @@ static void start_edit(void) {
   g_strlcpy(input, edit == NAME ? owner : notes[book], sizeof input);
 }
 static bool commit_edit(void) {
+  if (edit == CODEX) {
+    g_strlcpy(draft, input, sizeof draft);
+    edit = 0;
+    return true;
+  }
   if (!edit)
     return true;
   if (edit == CUSTOM_AUTO || edit == CUSTOM_SLEEP) {

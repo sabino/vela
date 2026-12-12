@@ -1,0 +1,71 @@
+diff --git a/devices/a5/config/p105ap.config b/devices/a5/config/p105ap.config
+--- a/devices/a5/config/p105ap.config
++++ b/devices/a5/config/p105ap.config
+@@ -96,6 +96,8 @@ CONFIG_SPI_SPIDEV=y
+ CONFIG_IIO=y
+ CONFIG_IIO_ST_ACCEL_3AXIS=y
+ CONFIG_IIO_ST_ACCEL_I2C_3AXIS=y
++# The TSL2581 on i2c2. Expose processed lux through IIO.
++CONFIG_TSL2583=y
+ 
+ # ---- boot handoff ---------------------------------------------------------
+ # Appended DTB lets us hand pongoOS a single blob and not care whether r2
+diff --git a/devices/a5/docs/CASCADIA-CHEATSHEET.md b/devices/a5/docs/CASCADIA-CHEATSHEET.md
+--- a/devices/a5/docs/CASCADIA-CHEATSHEET.md
++++ b/devices/a5/docs/CASCADIA-CHEATSHEET.md
+@@ -1433,8 +1433,8 @@ task-killer and screenpad): `autorotate`, started by the session, turns it
+ with the iPad; `rotation-lock [on|off|toggle]` (the file
+ `/run/rotation-lock`), also the panel button next to the keyboard's, and
+ Home held. Installed from the host: `sh tools/desktop/install.sh` (rotate,
+-autorotate, rotation-lock, the button, the autostart entry). The
+-accelerometer: `/sys/bus/iio/devices/iio:device0` (`lis3dsh`;
++autorotate, rotation-lock, the button, the autostart entry). Look under
++`/sys/bus/iio/devices/iio:device*` for the accelerometer (`lis3dsh`,
+ `in_accel_{x,y,z}_raw`, 0.000598 m/s2 a unit; face up z = +16 300);
+ `i2cget -f -y 1 0x1d 0x0f` = `0x3f`. On a kernel from before it:
+ `tools/sensors/dtmod` and the st_accel modules
+diff --git a/devices/a5/docs/research/p105-sensors.md b/devices/a5/docs/research/p105-sensors.md
+--- a/devices/a5/docs/research/p105-sensors.md
++++ b/devices/a5/docs/research/p105-sensors.md
+@@ -152,8 +152,12 @@ Then, on the iPad: `insmod p105-sensors-dt.ko`, then `st_sensors`,
+ 
+ - The gyro: `0xd5` is in no st_gyro table. It is probably an L3GD20 under
+   Apple's part number. To check its registers before adding it.
+-- The light sensor: Linux's `tsl2583` driver takes `amstaos,tsl2581`.
+-  It needs `CONFIG_TSL2583` and a node, then automatic brightness.
++- The TSL2581 now has a node on i2c2 and `CONFIG_TSL2583=y`. To check it
++  on the mini, find `tsl2581` in `/sys/bus/iio/devices/iio:device*/name`.
++  Read that device's `in_illuminance_input` once a second while covering
++  and uncovering the sensor. Ignore the first reading after wake, which
++  can be cached. Check that lux changes and the screen still rotates.
++  Automatic brightness is a separate userspace choice.
+ - The compass (AK8963 on i2c1): `CONFIG_AK8975` is built in, but there is
+   no i2c1 node.
+ - i2c0's interrupt is settled (above). Transfers driven by the interrupt
+diff --git a/devices/a5/dts/p105ap.dts b/devices/a5/dts/p105ap.dts
+--- a/devices/a5/dts/p105ap.dts
++++ b/devices/a5/dts/p105ap.dts
+@@ -1084,8 +1084,8 @@
+         /* The ADT's arm-io/i2c2, the same block as i2c0, with the motion
+          * sensors on it: accelerometer,ap3dsh at 0x1d (WHO_AM_I 0x3f, an ST
+          * LIS3DSH), gyro,ap3gdl at 0x6a (WHO_AM_I 0xd5, which no st_gyro
+-         * part has) and als,tsl2581 at 0x39 (ID 0x93).  Only the first has
+-         * a driver here.  Its clock gate (PMGR 0x3f101120) is on from the
++         * part has) and als,tsl2581 at 0x39 (ID 0x93).  The gyro still has
++         * no driver.  The bus clock gate (PMGR 0x3f101120) is on from the
+          * boot, its pins muxed as i2c0's are.  Interrupt 20 is the ADT's
+          * 0x14, and it arrives (as i2c0's 18, the ADT's 0x12, does). */
+         i2c2: i2c@3400000 {
+@@ -1111,6 +1111,12 @@
+                                "0", "1", "0",
+                                "0", "0", "1";
+             };
++
++            /* The tsl2583 driver reads the TSL2581 on demand, without IRQs. */
++            light-sensor@39 {
++                compatible = "amstaos,tsl2581";
++                reg = <0x39>;
++            };
+         };
+ 
+ 	};

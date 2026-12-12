@@ -11,6 +11,10 @@ run() {
         /usr/local/bin/codex "$@"
 }
 case "$1" in
+  serve|dictate)
+    if [ "$1" = serve ]; then set -- /usr/local/bin/codex app-server; else set -- /usr/local/libexec/vela-dictate; fi
+    exec env -i HOME=/home/mini USER=codexmini LOGNAME=codexmini SHELL=/bin/sh \
+      PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 CODEX_HOME=/home/mini/.codex TOKIO_WORKER_THREADS=2 "$@" ;;
   login) run login --device-auth || : ;;
   status) run login status || : ;;
   logout) run logout || : ;;

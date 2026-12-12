@@ -52,6 +52,10 @@ enum {
   CONVERT,
   SKETCH,
   FOCUS,
+  PAIRS,
+  GLOW,
+  TRIO,
+  WEB,
   WIFI,
   BT,
   BATTERY,
@@ -88,6 +92,9 @@ enum {
   CUSTOM_AUTO,
   CUSTOM_SLEEP,
   CHANGE,
+  APPTAB,
+  GAMETAB,
+  POWER_OFF,
   STYLE = 160,
   KEY = 200,
   OPTION = 300,
@@ -100,19 +107,22 @@ enum {
   BROWSE = 800
 };
 static const char *names[] = {
-    "Home",     "Calendar", "Clock",       "Notes", "Calculator", "App Store",
-    "Settings", "Controls", "App Library", "Files", "Terminal",   "Codex",
-    "Search",   "Convert",  "Sketch",      "Focus", "Wi-Fi",      "Bluetooth",
-    "Battery",  "Display",  "Lock Screen", "About", "Apps",       "Back"};
+    "Home",      "Calendar",  "Clock",    "Notes",       "Calculator",
+    "App Store", "Settings",  "Controls", "App Library", "Files",
+    "Terminal",  "Codex",     "Search",   "Convert",     "Sketch",
+    "Focus",     "Pairs",     "Glow",     "Trio",        "Browser",
+    "Wi-Fi",     "Bluetooth", "Battery",  "Display",     "Lock Screen",
+    "About",     "Apps",      "Back"};
 static const char *ids[] = {"home",       "calendar", "clock",    "notes",
                             "calculator", "store",    "settings", "controls",
                             "library",    "files",    "terminal", "codex",
-                            "search",     "convert",  "sketch",   "focus"};
-static const Color colors[] = {0x225ae3, 0xf63856, 0x272935, 0xe6aa16, 0xff9100,
-                               0x0079fb, 0x818a9d, 0x2f295d, 0x897cfa, 0x3692fe,
-                               0x17191f, 0x101426, 0x3674ec, 0x14b28a, 0xe94b65,
-                               0xff7245, 0x137ffe, BLUE,     0x23b763, 0x3b8afe,
-                               0x11a399, 0x858da1, 0x5862ef, BLUE};
+                            "search",     "convert",  "sketch",   "focus",
+                            "pairs",      "glow",     "trio",     "browser"};
+static const Color colors[] = {
+    0x225ae3, 0xf63856, 0x272935, 0xe6aa16, 0xff9100, 0x0079fb, 0x818a9d,
+    0x2f295d, 0x897cfa, 0x3692fe, 0x17191f, 0x101426, 0x3674ec, 0x14b28a,
+    0xe94b65, 0xff7245, 0x4142c9, 0x095659, 0xe0258a, 0x1786ff, 0x137ffe,
+    BLUE,     0x23b763, 0x3b8afe, 0x11a399, 0x858da1, 0x5862ef, BLUE};
 struct Hit {
   int id;
   double x, y, w, h;
@@ -123,7 +133,7 @@ static int nh, pressed = -1, key_focus = -1;
 static bool dirty = true, live = true, offline, locked, covered;
 static int W, H, page = HOME, section = PADLOCK, capacity, bright, blmax,
                  auto_sec, sleep_sec, mode, edit, month_delta, selected, book;
-static bool charging, connected, rot, dtw, dim, reduce, catacomb, installed[3],
+static bool charging, connected, rot, dtw, dim, reduce, catacomb, installed[6],
     codex_ok, logged_in;
 static int64_t toast_until, watch_at, elapsed;
 static char notice[192], owner[200], input[4097], notes[5][4097], when[64],
@@ -205,7 +215,7 @@ static void prefs(void) {
   catacomb = !strcmp(tmp, "catacomb");
   for (int j = 0; j < 5; j++)
     load(pref(fmt("mini-note-%d", j)), notes[j], sizeof notes[j], "");
-  for (int j = 0; j < 3; j++)
+  for (int j = 0; j < 6; j++)
     installed[j] = !access(pref(fmt("mini-apps/%s", ids[CONVERT + j])), R_OK);
 }
 static void tick(void) {
@@ -362,7 +372,9 @@ static void toggle(int id, int x, int y, bool on) {
 }
 #include "addin.h"
 #include "calculator.h"
+static char draft[4097];
 #include "edit.h"
+#include "assistant.h"
 #include "icons.h"
 #include "home.h"
 #include "settings.h"
@@ -370,15 +382,16 @@ static void toggle(int id, int x, int y, bool on) {
 #include <dlfcn.h>
 #include <limits.h>
 #include <stddef.h>
-static void *plugins[3];
+static void *plugins[6];
+#include "store.h"
 static bool refreshing;
 static const char *package(int i) {
   return pref(fmt("mini-apps/%s", ids[CONVERT + i]));
 }
 static bool extra(int i, int id, double x, double y) {
-  if (i < 0 || i >= 3 || !installed[i])
+  if (i < 0 || i >= 6 || !installed[i])
     return false;
-  if (!plugins[i])
+  if (!plugins[i] && trusted_path(package(i), i))
     plugins[i] = dlopen(package(i), RTLD_NOW | RTLD_LOCAL);
   App app = plugins[i] ? (App)dlsym(plugins[i], "run") : NULL;
   if (!app) {
@@ -390,10 +403,14 @@ static bool extra(int i, int id, double x, double y) {
   return app(&a, id, x, y);
 }
 static void get_app(int i, bool remove) {
-  if (i < 0 || i > 2)
+  if (i < 0 || i > 5)
     return;
   if (!strcmp(config, CONFIG) && offline)
     return;
+  if (transfer >= 0) {
+    message("An installation is in progress.");
+    return;
+  }
   if (remove) {
     if (pending_remove != i) {
       pending_remove = i;
@@ -413,28 +430,14 @@ static void get_app(int i, bool remove) {
     page = CONVERT + i;
     return;
   } else {
-    char *bytes = NULL;
-    gsize size = 0;
-    char *src = g_strdup_printf("%s/%s.pkg", artdir(), ids[CONVERT + i]);
-    bool ok = !g_mkdir_with_parents(pref("mini-apps"), 0700) &&
-              g_file_get_contents(src, &bytes, &size, NULL) && size > 64 &&
-              size < 1024 * 1024 && !memcmp(bytes, "\177ELF", 4) &&
-              g_file_set_contents_full(package(i), bytes, size,
-                                       G_FILE_SET_CONTENTS_CONSISTENT |
-                                           G_FILE_SET_CONTENTS_DURABLE,
-                                       0700, NULL);
-    g_free(bytes);
-    g_free(src);
-    if (ok) {
-      void *p = dlopen(package(i), RTLD_LOCAL | RTLD_NOW);
-      ok = p && dlsym(p, "run");
-      if (p)
-        dlclose(p);
-      if (!ok)
-        unlink(package(i));
+    transfer = i;
+    if (offline || !connected || i < 3) {
+      finish_get();
+    } else {
+      message("Contacting Vela Store…");
+      g_thread_unref(
+          g_thread_new("vela-store", fetch_package, GINT_TO_POINTER(i)));
     }
-    message(ok ? "Installed on Home."
-               : "Install failed. Check the app package.");
   }
   prefs();
 }
@@ -475,16 +478,19 @@ static void set_brightness(double px) {
       return;
     }
 }
+#include "chat.h"
 static void go(int id) {
+  if (id != CODEX)
+    interrupt_audio();
   if (!offline)
     tick();
   if (edit && !commit_edit())
     return;
-  if (id >= CONVERT && id <= FOCUS && !installed[id - CONVERT])
+  if (id >= CONVERT && id <= TRIO && !installed[id - CONVERT])
     id = STORE;
   page = id;
   pending_remove = pending_desktop = -1;
-  if (id == SETTINGS)
+  if (id == SETTINGS || id == CODEX)
     prefs();
   if (id == CALENDAR) {
     month_delta = 0;
@@ -496,6 +502,10 @@ static void go(int id) {
 static void action(int id) {
   dirty = true;
   key_focus = -1;
+  if (page == CODEX && id >= NEW_CHAT && id < PICK_CHAT + 5) {
+    chat_action(id);
+    return;
+  }
   if (id == KBD && H < 680) {
     launch("mini-hide-keyboard", NULL);
     return;
@@ -511,7 +521,7 @@ static void action(int id) {
       go(HOME);
     return;
   }
-  if (id < REMOVE || id >= REMOVE + 3)
+  if (id < REMOVE || id >= REMOVE + 6)
     pending_remove = -1;
   if (id < 0)
     return;
@@ -534,15 +544,15 @@ static void action(int id) {
     book = id - BROWSE;
     return;
   }
-  if (id >= PRICE && id < PRICE + 3) {
+  if (id >= PRICE && id < PRICE + 6) {
     get_app(id - PRICE, false);
     return;
   }
-  if (id >= REMOVE && id < REMOVE + 3) {
+  if (id >= REMOVE && id < REMOVE + 6) {
     get_app(id - REMOVE, true);
     return;
   }
-  if (id >= 920 && page >= CONVERT && page <= FOCUS) {
+  if (id >= 920 && page >= CONVERT && page <= TRIO) {
     extra(page - CONVERT, id, 0, 0);
     return;
   }
@@ -563,6 +573,16 @@ static void action(int id) {
     return;
   }
   switch (id) {
+  case POWER_OFF:
+    launch("shutdown-menu", NULL);
+    break;
+  case WEB:
+    launch("vela-web", NULL);
+    break;
+  case APPTAB:
+  case GAMETAB:
+    game_tab = id == GAMETAB;
+    break;
   case FILES:
     launch("pcmanfm", NULL);
     break;
@@ -685,7 +705,9 @@ static void draw(cairo_surface_t *surface) {
     silk(g, W, H, .4);
     txt(W / 2., H / 2. - 51, 26, 620, WHITE, C, W - 50, "Cascadia");
     button(KBD, W / 2. - 121, H / 2., 242, 55, WHITE, BLUE, "Hide keyboard");
-  } else if (edit)
+  } else if (edit == CODEX)
+    chat_view();
+  else if (edit)
     editor();
   else
     switch (page) {
@@ -711,7 +733,7 @@ static void draw(cairo_surface_t *surface) {
       clock_view();
       break;
     case CODEX:
-      codex_view();
+      chat_view();
       break;
     case STORE:
       appstore();
@@ -721,6 +743,9 @@ static void draw(cairo_surface_t *surface) {
       break;
     case CONVERT:
     case SKETCH:
+    case PAIRS:
+    case GLOW:
+    case TRIO:
     case FOCUS:
       header(names[page], BG, INK);
       refreshing = extra(page - CONVERT, PAINT, 0, 0);
@@ -849,6 +874,7 @@ int main(int argc, char **argv) {
   config = getenv("MINI_CONFIG") ?: CONFIG;
   offline = argc > 1 && !strcmp(argv[1], "--render");
   umask(0077);
+  signal(SIGPIPE, SIG_IGN);
   if (!offline && argc > 1)
     return send_request(lookup(argv[1]));
   inter();

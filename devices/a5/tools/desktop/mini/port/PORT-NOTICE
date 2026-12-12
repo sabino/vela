@@ -1,4 +1,4 @@
-Cascadia Mini includes a modified build of OpenAI Codex CLI 0.106.0.
+Vela includes a modified build of OpenAI Codex CLI 0.106.0.
 Upstream source https://github.com/openai/codex/releases/tag/rust-v0.106.0
 The local patch adds little-endian ARM seccomp selection in seccompiler 0.5.0
 and widens 32-bit syscall numbers in the Linux sandbox. The original security

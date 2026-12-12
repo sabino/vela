@@ -175,6 +175,34 @@ static void icon(int id, double x, double y, double size) {
     line(4, 21, 0, 28, 3.6, WHITE, 1);
     cairo_restore(g);
     break;
+  case PAIRS:
+    grad(-40, -40, 80, 80, 19, 0x8796ff, 0x3634c9);
+    ring(-9, 0, 20, 6, 1, 0xa9eaff, 1);
+    ring(9, 0, 20, 6, 1, WHITE, 1);
+    break;
+  case GLOW:
+    grad(-40, -40, 80, 80, 19, 0x0b6070, 0x09152a);
+    for (int j = 0; j < 9; j++)
+      box(-26 + j % 3 * 18, -26 + j / 3 * 18, 15, 15, 5,
+          (j % 2 || j == 4) ? 0x78ffe0 : 0x378a91, 1);
+    break;
+  case TRIO:
+    grad(-40, -40, 80, 80, 19, 0xff8374, 0xb8249b);
+    line(-25, -16, 1, 10, 6, WHITE, 1);
+    line(1, -16, -25, 10, 6, WHITE, 1);
+    ring(13, 12, 13, 5, 1, WHITE, 1);
+    break;
+  case WEB:
+    grad(-40, -40, 80, 80, 19, 0x49d1ff, 0x2049cc);
+    ring(0, 0, 27, 3, 1, WHITE, 1);
+    cairo_save(g);
+    cairo_scale(g, .49, 1);
+    ring(0, 0, 27, 4, 1, WHITE, 1);
+    cairo_restore(g);
+    line(-25, 0, 25, 0, 3, WHITE, 1);
+    line(-22, -14, 22, -14, 2, WHITE, 1);
+    line(-22, 14, 22, 14, 2, WHITE, 1);
+    break;
   case FOCUS:
     grad(-40, -40, 80, 80, 19, 0xffbc55, 0xfc4435);
     ring(0, 3, 21, 5, .85, WHITE, 1);

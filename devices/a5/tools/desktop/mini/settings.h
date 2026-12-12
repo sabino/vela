@@ -124,7 +124,7 @@ static void settings(void) {
   } else if (section == INFO) {
     struct statvfs fs;
     row(x, 151, w, "Device", "iPad mini · P105", 0);
-    row(x, 220, w, "Desktop", "Vela", 0);
+    row(x, 220, w, "Desktop", "Vela 1.0", 0);
     row(x, 289, w, "System", "Alpine Linux", 0);
     row(x, 358, w, "Architecture", "ARMv7", 0);
     row(x, 427, w, "Display", fmt("%d × %d", W, H), 0);
@@ -133,7 +133,7 @@ static void settings(void) {
           fmt("%.2f GiB",
               (double)fs.f_bavail * fs.f_frsize / (1024. * 1024 * 1024)),
           0);
-    row(x, 565, w, "Codex", codex_ok ? "Installed" : "Unavailable", CODEX);
+    row(x, 565, w, "Power", "Shut Down…", POWER_OFF);
   } else {
     int id = section;
     icon(id, x + 46, 211, 76);

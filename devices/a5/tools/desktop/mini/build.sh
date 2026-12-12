@@ -17,15 +17,22 @@ for i in layer-shell foreign xdg-shell; do
 done
 libs=""
 if [ -z "${CROSS:-}" ]; then
-    libs=$(pkg-config --cflags --libs wayland-client pangocairo xkbcommon fontconfig)
+    libs=$(pkg-config --cflags --libs wayland-client pangocairo xkbcommon fontconfig libcurl json-c)
     libs="$libs -lm"
 fi
 cc=${CROSS:-cc}
 set -- -std=gnu11 -Os -Wall -Wextra -Werror -Wno-unused-parameter -I. -I"$here"
-"$cc" "$@" "$here/mini.c" layer-shell.c xdg-shell.c foreign.c -o cascadia-mini $libs
-"$cc" "$@" "$here/../lockscreen-native/lockscreen.c" layer-shell.c xdg-shell.c -o cascadia-lockscreen $libs
 id=0
 for name in convert sketch focus; do
     "$cc" "$@" -fPIC -shared -DAPP=$id "$here/extras.c" -o "$name.pkg" $libs
     id=$((id+1))
 done
+
+for app in pairs glow trio; do
+    "$cc" "$@" -fPIC -shared "$here/../../../../../apps/$app.c" -o "$app.pkg" $libs
+done
+for name in convert sketch focus pairs glow trio; do
+    sha256sum "$name.pkg" | awk '{print "\"" $1 "\","}'
+done > hashes.inc
+"$cc" "$@" "$here/mini.c" layer-shell.c xdg-shell.c foreign.c -o cascadia-mini $libs
+"$cc" "$@" "$here/../lockscreen-native/lockscreen.c" layer-shell.c xdg-shell.c -o cascadia-lockscreen $libs

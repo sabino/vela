@@ -1,0 +1,8 @@
+#!/bin/sh
+choice=$(printf '%s\n' 'Cancel' 'Shut Down' |
+    fuzzel --dmenu --index --lines 2 --prompt 'Turn off iPad?  ') || exit 0
+[ "$choice" = 1 ] || exit 0
+poweroff || {
+    printf 'OK\n' | fuzzel --dmenu --lines 1 --prompt 'Could not shut down  ' >/dev/null
+    exit 1
+}

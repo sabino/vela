@@ -1,0 +1,542 @@
+diff --git a/devices/a5/mesa/files/src/gallium/drivers/sgx/sgx_device.c b/devices/a5/mesa/files/src/gallium/drivers/sgx/sgx_device.c
+--- a/devices/a5/mesa/files/src/gallium/drivers/sgx/sgx_device.c
++++ b/devices/a5/mesa/files/src/gallium/drivers/sgx/sgx_device.c
+@@ -66,6 +66,7 @@ sgx_device_init(struct sgx_device *dev, int fd)
+    simple_mtx_init(&dev->bo_lock, mtx_plain);
+    simple_mtx_init(&dev->cache_lock, mtx_plain);
+    list_inithead(&dev->cache);
++   dev->reclaim_next = NULL;
+    if (!(dev->bos = _mesa_hash_table_u64_create(NULL)))
+       return false;
+    if (!sgx_device_param(dev, APPLE_SGX_PARAM_UKERNEL_UP))
+@@ -109,7 +110,11 @@ extra_bo_flags(void)
+ #define SGX_TILED_VA_START 0xe0000000u
+ 
+ static struct sgx_bo *
+-untiled_bo(struct sgx_device *dev, uint32_t size, uint32_t flags)
++bo_create(struct sgx_device *dev, uint32_t size, uint32_t flags, uint32_t va,
++          bool reclaim);
++
++static struct sgx_bo *
++untiled_bo(struct sgx_device *dev, uint32_t size, uint32_t flags, bool reclaim)
+ {
+    uint32_t step = size >= 0x10000 ? 0x10000 : 0x1000;
+    uint32_t top = (SGX_TILED_VA_START - align(size, 0x1000) - 0x1000) & ~(step - 1);
+@@ -118,7 +123,7 @@ untiled_bo(struct sgx_device *dev, uint32_t size, uint32_t flags)
+ 
+    for (unsigned wrapped = 0; wrapped < 2; wrapped++, va = top) {
+       for (; va >= bottom && va <= top; va -= step) {
+-         struct sgx_bo *bo = sgx_bo_create(dev, size, flags | APPLE_SGX_BO_FIXED_VA, va);
++         struct sgx_bo *bo = bo_create(dev, size, flags | APPLE_SGX_BO_FIXED_VA, va, reclaim);
+ 
+          if (bo) {
+             dev->untiled_next = va - 0x1000;
+@@ -132,26 +137,120 @@ untiled_bo(struct sgx_device *dev, uint32_t size, uint32_t flags)
+    return NULL;
+ }
+ 
++/* All removals from a live cache go through here under cache_lock. A
++ * lookup or trim can take the next buffer between reclaim batches. */
++static void
++cache_remove(struct sgx_device *dev, struct sgx_bo *bo)
++{
++   if (dev->reclaim_next == &bo->cache_link)
++      dev->reclaim_next = bo->cache_link.next;
++   list_del(&bo->cache_link);
++   dev->cache_size -= bo->size;
++}
++
++/* A single render can return many buffers with the same fence. Remember
++ * only a busy result, and only within this batch. A signalled result is
++ * always checked for each buffer before releasing it. */
++static bool
++bo_idle(struct sgx_bo *bo, struct sgx_fence **busy)
++{
++   simple_mtx_lock(&bo->dev->bo_lock);
++   if (*busy && *busy == bo->busy) {
++      simple_mtx_unlock(&bo->dev->bo_lock);
++      return false;
++   }
++   sgx_fence_reference(busy, bo->busy);
++   simple_mtx_unlock(&bo->dev->bo_lock);
++   if (*busy && !sgx_fence_wait(*busy, 0))
++      return false;
++   sgx_fence_reference(busy, NULL);
++   return true;
++}
++
++/* On ENOMEM scan oldest first, sharing the cache with ordinary lookups
++ * between batches. Only one walk per device. Bound it even if other
++ * threads keep returning buffers. Each buffer occupies at least a page. */
++static bool
++cache_reclaim_idle(struct sgx_device *dev, uint32_t size)
++{
++   struct sgx_bo *drop[64];
++   uint64_t freed = 0;
++
++   simple_mtx_lock(&dev->cache_lock);
++   if (dev->reclaim_next) {
++      simple_mtx_unlock(&dev->cache_lock);
++      return false;
++   }
++   dev->reclaim_next = dev->cache.next;
++   unsigned left = dev->cache_size / 4096;
++   for (;;) {
++      struct sgx_fence *busy = NULL;
++      unsigned count = 0;
++
++      for (unsigned i = 0; i < ARRAY_SIZE(drop) && left &&
++           dev->reclaim_next != &dev->cache && freed < size; i++, left--) {
++         struct sgx_bo *bo = list_entry(dev->reclaim_next, struct sgx_bo, cache_link);
++
++         dev->reclaim_next = bo->cache_link.next;
++         if (!bo_idle(bo, &busy))
++            continue;
++         cache_remove(dev, bo);
++         freed += bo->size;
++         drop[count++] = bo;
++      }
++      bool done = !left || dev->reclaim_next == &dev->cache || freed >= size;
++      simple_mtx_unlock(&dev->cache_lock);
++
++      sgx_fence_reference(&busy, NULL);
++      /* The removed buffers are ours alone. Keep unmap and GEM_CLOSE
++       * out of the critical section. */
++      for (unsigned i = 0; i < count; i++)
++         close_bo(drop[i]);
++
++      simple_mtx_lock(&dev->cache_lock);
++      if (done)
++         break;
++   }
++   dev->reclaim_next = NULL;
++   simple_mtx_unlock(&dev->cache_lock);
++   return freed != 0;
++}
++
+ struct sgx_bo *
+ sgx_bo_create(struct sgx_device *dev, uint32_t size, uint32_t flags, uint32_t va)
+ {
+-   struct drm_apple_sgx_gem_create c = {
+-      .size = size, .flags = flags | extra_bo_flags(), .va = va,
+-   };
++   return bo_create(dev, size, flags, va, true);
++}
++
++static struct sgx_bo *
++bo_create(struct sgx_device *dev, uint32_t size, uint32_t flags, uint32_t va,
++          bool reclaim)
++{
++   struct drm_apple_sgx_gem_create c;
+    struct sgx_bo *bo;
+ 
+-   /* a fixed address that is taken (EEXIST) is the caller's to report */
+-   sgx_ioctls[SGX_IOCTL_CREATE]++;
+-   if (drmIoctl(dev->fd, DRM_IOCTL_APPLE_SGX_GEM_CREATE, &c)) {
+-      if (errno != EEXIST)
+-         mesa_loge("sgx: GEM_CREATE %u bytes: %s", size, strerror(errno));
++   for (unsigned attempt = 0; ; attempt++) {
++      c = (struct drm_apple_sgx_gem_create){
++         .size = size, .flags = flags | extra_bo_flags(), .va = va,
++      };
++      sgx_ioctls[SGX_IOCTL_CREATE]++;
++      if (!drmIoctl(dev->fd, DRM_IOCTL_APPLE_SGX_GEM_CREATE, &c))
++         break;
++
++      int err = errno;
++      if (reclaim && !attempt && err == ENOMEM && cache_reclaim_idle(dev, size))
++         continue;
++      /* A fixed address that is taken (EEXIST) is the caller's to report. */
++      if (err != EEXIST && (reclaim || err != ENOMEM))
++         mesa_loge("sgx: GEM_CREATE %u bytes: %s", size, strerror(err));
++      errno = err;
+       return NULL;
+    }
+    if (!(flags & APPLE_SGX_BO_FIXED_VA) && c.va + size > SGX_TILED_VA_START) {
+       struct drm_gem_close cl = { .handle = c.handle };
+ 
+       drmIoctl(dev->fd, DRM_IOCTL_GEM_CLOSE, &cl);
+-      return untiled_bo(dev, size, flags);
++      return untiled_bo(dev, size, flags, reclaim);
+    }
+    bo = CALLOC_STRUCT(sgx_bo);
+    if (!bo) {
+@@ -247,8 +346,7 @@ cache_trim(struct sgx_device *dev, int64_t now)
+    list_for_each_entry_safe(struct sgx_bo, bo, &dev->cache, cache_link) {
+       if (dev->cache_size <= CACHE_MAX_BYTES && now - bo->freed < CACHE_MAX_AGE_NS)
+          break;
+-      list_del(&bo->cache_link);
+-      dev->cache_size -= bo->size;
++      cache_remove(dev, bo);
+       close_bo(bo);
+    }
+ }
+@@ -291,14 +389,10 @@ sgx_bo_set_busy(struct sgx_bo *bo, struct sgx_fence *done)
+ bool
+ sgx_bo_idle(struct sgx_bo *bo)
+ {
+-   struct sgx_fence *f = NULL;
+-   bool idle;
++   struct sgx_fence *busy = NULL;
++   bool idle = bo_idle(bo, &busy);
+ 
+-   simple_mtx_lock(&bo->dev->bo_lock);
+-   sgx_fence_reference(&f, bo->busy);
+-   simple_mtx_unlock(&bo->dev->bo_lock);
+-   idle = !f || sgx_fence_wait(f, 0);
+-   sgx_fence_reference(&f, NULL);
++   sgx_fence_reference(&busy, NULL);
+    return idle;
+ }
+ 
+@@ -320,8 +414,8 @@ cache_class(uint32_t size)
+                             align(size, util_next_power_of_two(size) / 8);
+ }
+ 
+-struct sgx_bo *
+-sgx_bo_cache_get(struct sgx_device *dev, uint32_t size)
++static struct sgx_bo *
++bo_cache_get(struct sgx_device *dev, uint32_t size, bool reclaim)
+ {
+    struct sgx_bo *found = NULL;
+    unsigned tries = 0;
+@@ -336,8 +430,7 @@ sgx_bo_cache_get(struct sgx_device *dev, uint32_t size)
+          continue;
+       if (sgx_bo_idle(bo)) {
+          found = bo;
+-         list_del(&bo->cache_link);
+-         dev->cache_size -= bo->size;
++         cache_remove(dev, bo);
+          break;
+       }
+       if (++tries == 2)
+@@ -346,7 +439,7 @@ sgx_bo_cache_get(struct sgx_device *dev, uint32_t size)
+    simple_mtx_unlock(&dev->cache_lock);
+    if (found)
+       return found;
+-   if (!(found = sgx_bo_create(dev, size, 0, 0)))
++   if (!(found = bo_create(dev, size, 0, 0, reclaim)))
+       return NULL;
+    if (!sgx_bo_map(found)) {
+       sgx_bo_destroy(found);
+@@ -356,6 +449,20 @@ sgx_bo_cache_get(struct sgx_device *dev, uint32_t size)
+    return found;
+ }
+ 
++struct sgx_bo *
++sgx_bo_cache_get(struct sgx_device *dev, uint32_t size)
++{
++   return bo_cache_get(dev, size, true);
++}
++
++struct sgx_bo *
++sgx_bo_cache_try_texture(struct sgx_device *dev, uint32_t size)
++{
++   /* sgx_resource_create tries the exact size next. Save reclamation for
++    * that request, which can fit even when the rounded class did not. */
++   return bo_cache_get(dev, size, false);
++}
++
+ bool
+ sgx_bo_wait(struct sgx_bo *bo, int64_t timeout_ns)
+ {
+diff --git a/devices/a5/mesa/files/src/gallium/drivers/sgx/sgx_device.h b/devices/a5/mesa/files/src/gallium/drivers/sgx/sgx_device.h
+--- a/devices/a5/mesa/files/src/gallium/drivers/sgx/sgx_device.h
++++ b/devices/a5/mesa/files/src/gallium/drivers/sgx/sgx_device.h
+@@ -43,6 +43,8 @@ struct sgx_device {
+    simple_mtx_t cache_lock;
+    struct list_head cache;
+    uint64_t cache_size;
++   /* Protected by cache_lock. NULL unless a reclaim walk is active. */
++   struct list_head *reclaim_next;
+ };
+ 
+ struct sgx_bo {
+@@ -100,6 +102,8 @@ bool sgx_bo_idle(struct sgx_bo *bo);
+ /* A mapped buffer object of at least size bytes for a buffer resource: the
+  * cache's oldest of its size that no render reads any more, or a new one */
+ struct sgx_bo *sgx_bo_cache_get(struct sgx_device *dev, uint32_t size);
++/* Like cache_get, but leave eviction to the exact-size fallback. */
++struct sgx_bo *sgx_bo_cache_try_texture(struct sgx_device *dev, uint32_t size);
+ void *sgx_bo_map(struct sgx_bo *bo);
+ /* until no render that listed it is running (timeout_ns < 0: however long
+  * it takes); false on timeout */
+diff --git a/devices/a5/mesa/files/src/gallium/drivers/sgx/sgx_resource.c b/devices/a5/mesa/files/src/gallium/drivers/sgx/sgx_resource.c
+--- a/devices/a5/mesa/files/src/gallium/drivers/sgx/sgx_resource.c
++++ b/devices/a5/mesa/files/src/gallium/drivers/sgx/sgx_resource.c
+@@ -101,7 +101,7 @@ sgx_resource_create(struct pipe_screen *pscreen, const struct pipe_resource *tem
+    if (!res->bo &&
+        !(templ->bind & (PIPE_BIND_SHARED | PIPE_BIND_SCANOUT | PIPE_BIND_DISPLAY_TARGET)) &&
+        !util_format_is_depth_or_stencil(templ->format))
+-      res->bo = sgx_bo_cache_get(&screen->dev, size);
++      res->bo = sgx_bo_cache_try_texture(&screen->dev, size);
+    /* one the screen may show (M49), where the kernel has the flag: it makes
+     * the buffer contiguous when it is the screen's size, and KMS points the
+     * display at it instead of copying it (DRI3's back buffers, GBM's
+diff --git a/devices/a5/tests/test-sgx-reclaim.py b/devices/a5/tests/test-sgx-reclaim.py
+new file mode 100644
+--- /dev/null
++++ b/devices/a5/tests/test-sgx-reclaim.py
+@@ -0,0 +1,262 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: MIT
++"""Exercise the SGX allocation failure path with a host compiler and fake DRM."""
++from pathlib import Path
++import subprocess
++import tempfile
++import unittest
++
++SGX = Path(__file__).resolve().parents[1] / 'mesa/files/src/gallium/drivers/sgx'
++
++STUBS = r'''
++#include <assert.h>
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <errno.h>
++#include <stdlib.h>
++#include <string.h>
++
++enum { APPLE_SGX_BO_FIXED_VA = 1, SGX_IOCTL_CREATE, DRM_IOCTL_GEM_CLOSE,
++       DRM_IOCTL_APPLE_SGX_GEM_CREATE };
++struct drm_apple_sgx_gem_create { uint64_t size; uint32_t flags, handle, va, pad; };
++struct drm_gem_close { uint32_t handle; };
++struct sgx_fence { unsigned refs; };
++struct list_head { struct list_head *prev, *next; };
++struct sgx_device {
++   int fd, cache_lock, bo_lock;
++   uint32_t va_start, code_va_end, untiled_next;
++   struct list_head cache, *reclaim_next;
++   uint64_t cache_size;
++};
++struct sgx_bo {
++   struct sgx_device *dev;
++   uint32_t handle, va, size;
++   struct sgx_fence *busy;
++   struct list_head cache_link;
++};
++#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
++#define list_entry(link, type, field) ((type *)((char *)(link) - offsetof(type, field)))
++#define simple_mtx_lock(lock) assert((*lock)++ == 0)
++#define simple_mtx_unlock(lock) unlock(lock)
++#define _mesa_hash_table_u64_insert(table, handle, bo) assert((bo)->dev->bo_lock)
++#define CALLOC_STRUCT(t) calloc(1, sizeof(struct t))
++#define MAX2(a,b) ((a)>(b)?(a):(b))
++#define MIN2(a,b) ((a)<(b)?(a):(b))
++#define align(x,a) (((x)+(a)-1)&~((a)-1))
++#define mesa_loge(...) ((void)0)
++#define extra_bo_flags() 8
++#define FIXED_VA 0xc0000000u
++#define AUTO_VA 0xa8000000u
++
++static struct sgx_device dev;
++static unsigned sgx_ioctls[SGX_IOCTL_CREATE+1], calls, closed;
++static int errors[2];
++static uint32_t request_flags, request_va;
++
++static unsigned polls, batch, peak;
++static struct sgx_bo *take;
++
++static void list_del(struct list_head *n)
++{
++   n->prev->next = n->next;
++   n->next->prev = n->prev;
++   n->prev = n->next = NULL;
++}
++
++static void append(struct sgx_bo *bo)
++{
++   struct list_head *n = &bo->cache_link;
++   bo->dev = &dev;
++   n->prev = dev.cache.prev;
++   n->next = &dev.cache;
++   n->prev->next = dev.cache.prev = n;
++   dev.cache_size += bo->size;
++}
++
++static void cache_remove(struct sgx_device *, struct sgx_bo *);
++
++static void unlock(int *lock)
++{
++   assert(--(*lock) == 0);
++   if (lock == &dev.cache_lock) {
++      peak = MAX2(peak, batch);
++      batch = 0;
++      if (take && dev.reclaim_next == &take->cache_link) {
++         /* Model a cache hit on the very next buffer between batches. */
++         dev.cache_lock++;
++         cache_remove(&dev, take);
++         dev.cache_lock--;
++         take = NULL;
++      }
++   }
++}
++
++static void sgx_fence_reference(struct sgx_fence **ptr, struct sgx_fence *f)
++{
++   if (f)
++      f->refs++;
++   if (*ptr)
++      assert((*ptr)->refs--);
++   *ptr = f;
++}
++
++static bool sgx_fence_wait(struct sgx_fence *f, uint64_t timeout)
++{
++   assert(f && f->refs && dev.cache_lock && !dev.bo_lock && !timeout);
++   polls++;
++   batch++;
++   errno = ETIMEDOUT;
++   return false;
++}
++
++static void close_bo(struct sgx_bo *bo)
++{
++   assert(!dev.cache_lock && !dev.bo_lock && !bo->busy);
++   assert(!(closed & bo->handle));
++   closed |= bo->handle;
++}
++
++static int drmIoctl(int fd, int cmd, void *p)
++{
++   struct drm_apple_sgx_gem_create *c = p;
++   assert(!fd && !dev.cache_lock && !dev.bo_lock);
++   assert(cmd == DRM_IOCTL_APPLE_SGX_GEM_CREATE && calls < 2);
++   assert(c->size == 8192 && !c->handle && !c->pad);
++   assert(c->flags == (request_flags | extra_bo_flags()) && c->va == request_va);
++   if (calls)
++      assert(closed);
++   if ((errno = errors[calls++])) {
++      /* A failed ioctl may overwrite its arguments. */
++      memset(c, 0xff, sizeof(*c));
++      return -1;
++   }
++   c->handle = 12;
++   if (!(c->flags & APPLE_SGX_BO_FIXED_VA))
++      c->va = AUTO_VA;
++   return 0;
++}
++
++struct sgx_bo *sgx_bo_create(struct sgx_device *, uint32_t, uint32_t, uint32_t);
++'''
++
++CASES = r'''
++enum cache_state { BUSY_ONLY, ONE_IDLE, THREE_IDLE };
++enum placement { AUTOMATIC, FIXED };
++
++static void check(int error, int retry_error, enum cache_state cache,
++                  enum placement placement, unsigned expect_closed)
++{
++   /* Each handle is one bit in the expected set of closed buffers. */
++   struct sgx_fence fence = {0};
++   struct sgx_bo last = {.handle = 8, .size = 4096};
++   struct sgx_bo second = {.handle = 4, .size = 4096};
++   struct sgx_bo busy = {.handle = 2, .size = 8192, .busy = &fence};
++   struct sgx_bo first = {.handle = 1, .size = 4096};
++   dev.cache.next = dev.cache.prev = &dev.cache;
++   dev.cache_size = 0;
++   if (cache != BUSY_ONLY)
++      append(&first);
++   append(&busy);
++   if (cache == THREE_IDLE) {
++      append(&second);
++      append(&last);
++   }
++   request_flags = placement == FIXED ? APPLE_SGX_BO_FIXED_VA : 0;
++   request_va = placement == FIXED ? FIXED_VA : 0;
++   errors[0] = error;
++   errors[1] = retry_error;
++   calls = closed = sgx_ioctls[SGX_IOCTL_CREATE] = 0;
++
++   struct sgx_bo *bo = sgx_bo_create(&dev, 8192, request_flags, request_va);
++   assert(closed == expect_closed);
++   assert(calls == (closed ? 2u : 1u) && calls == sgx_ioctls[SGX_IOCTL_CREATE]);
++   assert(dev.cache.next == (cache == BUSY_ONLY || closed ?
++                             &busy.cache_link : &first.cache_link));
++   if (cache == THREE_IDLE)
++      assert(busy.cache_link.next == (closed ? &last.cache_link : &second.cache_link));
++   else
++      assert(busy.cache_link.next == &dev.cache);
++   uint64_t remaining = 0;
++   for (struct list_head *n = dev.cache.next; n != &dev.cache; n = n->next)
++      remaining += list_entry(n, struct sgx_bo, cache_link)->size;
++   assert(dev.cache_size == remaining && !dev.reclaim_next && !fence.refs);
++   assert(!dev.cache_lock && !dev.bo_lock);
++   int expected_error = closed ? retry_error : error;
++   if (expected_error)
++      assert(!bo && errno == expected_error);
++   else
++      assert(bo && bo->handle == 12 && bo->va == (placement == FIXED ? FIXED_VA : AUTO_VA));
++   free(bo);
++}
++
++static void batches(bool shared)
++{
++   struct sgx_fence fences[128] = {0};
++   struct sgx_bo buffers[128] = {0};
++   struct sgx_bo next = {.handle = 1, .size = 4096};
++   struct sgx_bo tail = {.handle = 2, .size = 8192};
++   dev.cache.next = dev.cache.prev = &dev.cache;
++   dev.cache_size = 0;
++   polls = peak = closed = 0;
++   for (unsigned i = 0; i < ARRAY_SIZE(buffers); i++) {
++      if (i == 64)
++         append(&next);
++      buffers[i].size = 4096;
++      buffers[i].busy = &fences[shared ? 0 : i];
++      append(&buffers[i]);
++   }
++   append(&tail);
++   take = &next;
++   assert(cache_reclaim_idle(&dev, 8192));
++   assert(!take && closed == 2 && !dev.reclaim_next);
++   assert(dev.cache_size == 128 * 4096);
++   assert(peak == (shared ? 1u : 64u) && polls == 2 * peak);
++   for (unsigned i = 0; i < ARRAY_SIZE(fences); i++)
++      assert(!fences[i].refs);
++}
++
++int main(void)
++{
++   check(0, 0, THREE_IDLE, FIXED, 0);
++   check(EEXIST, 0, THREE_IDLE, FIXED, 0);
++   check(EINVAL, 0, THREE_IDLE, FIXED, 0);
++   check(ENOMEM, 0, BUSY_ONLY, FIXED, 0);
++   check(ENOMEM, 0, THREE_IDLE, FIXED, 1 | 4);
++   check(ENOMEM, ENOMEM, THREE_IDLE, FIXED, 1 | 4);
++   check(ENOMEM, EEXIST, THREE_IDLE, FIXED, 1 | 4);
++   /* Even 4 KiB could make room for an 8 KiB request. */
++   check(ENOMEM, 0, ONE_IDLE, FIXED, 1);
++   /* An ordinary allocation must use the address returned by the kernel. */
++   check(ENOMEM, 0, THREE_IDLE, AUTOMATIC, 1 | 4);
++   dev.cache.next = dev.cache.prev = &dev.cache;
++   dev.cache_size = 0;
++   struct sgx_bo spare = {.handle = 1, .size = 8192};
++   append(&spare);
++   /* The speculative size class must leave eviction to the exact request. */
++   calls = closed = 0;
++   assert(!bo_create(&dev, 8192, 0, 0, false) && errno == ENOMEM && !closed);
++   batches(false);
++   batches(true);
++   return 0;
++}
++'''
++
++
++def source():
++    text = (SGX / 'sgx_device.c').read_text()
++    return STUBS + text[text.index('#define SGX_TILED_VA_START'):
++                        text.index('struct sgx_bo *\nsgx_bo_import(')] + CASES
++
++
++class Reclaim(unittest.TestCase):
++    def test_create(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            exe = Path(tmp) / 'reclaim'
++            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
++                            '-x', 'c', '-', '-o', exe], check=True, text=True, input=source())
++            subprocess.run([exe], check=True)
++
++
++if __name__ == '__main__':
++    unittest.main()

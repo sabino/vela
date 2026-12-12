@@ -1,0 +1,8 @@
+[
+  {"id":"convert","name":"Convert","kind":"Tool","color":"#007568","about":"Swap distance, temperature and weight units on a large keypad.","tip":"Type a value and tap Swap to reverse the conversion."},
+  {"id":"sketch","name":"Sketch","kind":"Tool","color":"#cb325b","about":"Draw with six colors on a blank, distraction-free canvas.","tip":"Undo removes a stroke. This is a scratchpad for the current session."},
+  {"id":"focus","name":"Focus","kind":"Tool","color":"#c24014","about":"Start a quiet 5, 10, 25 or 45 minute countdown.","tip":"Reopen Focus to check the time. There is no alarm or background service."},
+  {"id":"pairs","name":"Pairs","kind":"Game","color":"#443bc1","about":"Find the eight matching words on a shuffled board.","tip":"Tap two cards to turn them over. A mismatch stays visible until your next tap."},
+  {"id":"glow","name":"Glow","kind":"Game","color":"#00746d","about":"A five-by-five light puzzle with reversible moves.","tip":"Each move flips the four adjacent lights as well as its own. Turn them all off."},
+  {"id":"trio","name":"Trio","kind":"Game","color":"#b9246b","about":"Play three in a row against the iPad or a friend.","tip":"Cross plays first. Switch modes below the board to start a new round."}
+]

@@ -1,0 +1,1030 @@
+diff --git a/devices/a5/docs/research/p105-audio.md b/devices/a5/docs/research/p105-audio.md
+--- a/devices/a5/docs/research/p105-audio.md
++++ b/devices/a5/docs/research/p105-audio.md
+@@ -353,9 +353,50 @@ a RAM-root boot with nothing installed by hand: `aplay` of a continuous
+ tone through `default` (dmix) heard clean; `speaker-test`'s clicks every
+ ~3 s are its own channel switches, cutting the sine mid-wave.
+ 
++## Built-in microphone (P105AP)
++
++The internal digital microphone is wired to DMIC1A on the CS42L81. SPI2
++controls the codec. I2S0 supplies its 12 MHz master clock, and the codec
++supplies bit and frame clocks for capture. ALSA exposes this input as
++`iPadMiniMic`, with two channels of S16_LE at 48 kHz. Use
++`plughw:iPadMiniMic,0` for applications that need mono or a different
++sample rate. The existing `iPadMini` card handles the speakers. The
++image's ALSA `default` selects the microphone for recording and the
++speakers for playback, regardless of which card registers first.
++
++On an iPad mini 1 Wi-Fi (iPad2,5), the loadable prototype read codec ID
++`42 a8 10` and captured 96,000 stereo frames in two seconds. In a separate
++level check, two taps near the microphone raised the peak from roughly 300
++to 1,473 and 1,013 (16-bit sample units). A two-second 16 kHz mono capture
++through ALSA's conversion returned 32,000 frames. These measurements used
++the prototype's runtime board setup. After a clean restart, the loadable
++drivers again captured at both rates. During five seconds of stereo
++capture, the built-in mic picked up 800 Hz and 1200 Hz tones played
++through the speakers in sequence. Capture then closed and the mic clock
++returned to idle. First-boot card discovery using the built-in driver
++and compiled device tree still needs a hardware check.
++
++To check a new build on P105AP, first use `aplay -l` and `arecord -l` to
++identify the speaker and microphone cards. These two checks discard the
++samples and can be repeated to exercise closing and reopening the stream:
++
++```sh
++arecord -q -D hw:iPadMiniMic,0 -t raw -f S16_LE -c 2 -r 48000 -d 2 | wc -c
++arecord -q -D plughw:iPadMiniMic,0 -t raw -f S16_LE -c 1 -r 16000 -d 2 | wc -c
++```
++
++Expect `384000` and `64000` bytes respectively. To check the signal as
++well as its length, run the following and tap near the microphone. The
++level meter should rise with the tap. Repeat while playing a familiar
++sound at low volume through the speakers to check both cards together.
++
++```sh
++arecord -D hw:iPadMiniMic,0 -V mono -t raw -f S16_LE -c 2 -r 48000 -d 5 /dev/null
++```
++
+ ## Still open
+ 
+-1. The headphone codec (CS42L81 on SPI2, I2S0 → pin0) and the microphones.
++1. Headphone playback and the headset microphone on the CS42L81.
+ 2. The amps' V/I sense back on MCA0's RX (the `0x2d..0x35` slots), and the
+    speaker protection iOS builds on it.
+ 3. A CDMA dmaengine driver for everything else (SPI, NAND).
+diff --git a/devices/a5/dts/p105ap.dts b/devices/a5/dts/p105ap.dts
+--- a/devices/a5/dts/p105ap.dts
++++ b/devices/a5/dts/p105ap.dts
+@@ -399,6 +399,11 @@
+                 function = "periph";
+             };
+ 
++            mic_i2s0_pins: i2s0-pins {
++                pins = "gpio76", "gpio77", "gpio78", "gpio79", "gpio80";
++                function = "periph";
++            };
++
+             /* The cameras' clock pins, 69 rear and 71 front (the ADT's
+              * isp function-sensor_extclk and _extclk2, GPIO 0x805 and
+              * 0x807): the sensors' clocks while the ISP runs, plain
+@@ -537,6 +542,25 @@
+ 			};
+ 		};
+ 
++		spi2: spi@2200000 {
++			compatible = "apple,s5l8940x-spi";
++			reg = <0x2200000 0x1000>;
++			interrupts = <30>;
++			clocks = <&spi2_ps>;
++			apple,clkdiv = <256>;
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			mic_codec: codec@0 {
++				compatible = "cirrus,cs42l81";
++				reg = <0>;
++				spi-max-frequency = <1000000>;
++				select-gpios = <&gpio 107 1>;
++				clocks = <&mic_audio>;
++				clock-names = "mclk";
++			};
++		};
++
+ 		/*
+ 		 * Watchdog block -- used here as the system TICK, not as a watchdog.
+ 		 *
+@@ -815,6 +839,14 @@
+             clock-output-names = "spi1_ps";
+         };
+ 
++        spi2_ps: spi2-ps@f1010ec {
++            compatible = "apple,s5l8940x-pmgr-clk-gate";
++            #clock-cells = <0>;
++            reg = <0xf1010ec 0x4>;
++            clocks = <&refclk24mhz>;
++            clock-output-names = "spi2_ps";
++        };
++
+         /* The GPU's two power states: GFX_SYS-CLK and GFX-CLK, device-clocks
+          * index 9 and 10.  The SGX's own gate (id 92) has no register; these
+          * are its parents.  apple-sgx enables them in this order. */
+@@ -855,6 +887,14 @@
+             clock-output-names = "mca_ps";
+         };
+ 
++        i2s0_ps: i2s0-ps@f1010a0 {
++            compatible = "apple,s5l8940x-pmgr-clk-gate";
++            #clock-cells = <0>;
++            reg = <0xf1010a0 0x4>;
++            clocks = <&refclk24mhz>;
++            clock-output-names = "i2s0_ps";
++        };
++
+         i2s1_ps: i2s1-ps@f1010a4 {
+             compatible = "apple,s5l8940x-pmgr-clk-gate";
+             #clock-cells = <0>;
+@@ -887,6 +927,23 @@
+             apple,speaker-amps = <&spk_left>, <&spk_right>;
+         };
+ 
++        /* I2S0 supplies the microphone codec's 12 MHz MCLK. The codec
++         * drives BCLK and LRCLK on pin group 0, independent of MCA0. */
++        mic_audio: audio-controller@4190000 {
++            compatible = "apple,p105-i2s0-capture";
++            reg = <0x4190000 0x1000>, <0x41a0000 0x1000>,
++                  <0xfa01000 0x1000>, <0x7000000 0x2d000>;
++            reg-names = "i2s", "acs", "switch", "cdma";
++            clocks = <&i2s0_ps>;
++            clock-names = "i2s";
++            #clock-cells = <0>;
++            #sound-dai-cells = <0>;
++            pinctrl-names = "default";
++            pinctrl-0 = <&mic_i2s0_pins>;
++            apple,capture-dma-channel = <0x1c 0>;
++            apple,audio-codec = <&mic_codec>;
++        };
++
+         /* PowerVR SGX543MP2 (ADT /arm-io/sgx, "gpu,s5l8940x", IRQ 49; the
+          * ADT's second window, 0x3f10b000, reads all zero and is left out).
+          * Six 16 KiB banks: 0 is broadcast and WRITE-ONLY -- a read hangs
+diff --git a/devices/a5/initramfs/etc/asound.conf b/devices/a5/initramfs/etc/asound.conf
+--- a/devices/a5/initramfs/etc/asound.conf
++++ b/devices/a5/initramfs/etc/asound.conf
+@@ -1,12 +1,18 @@
+-# The speakers, card 0 on every A5 iPad (sound/soc/apple/s5l-audio.c): the
+-# iPad mini 1's "iPadMini" (docs/research/p105-audio.md), the iPad 2's
+-# "iPad2" (docs/research/k93-audio.md), the iPad 3's "iPad3".
+-# "default" mixes every client (dmix) into one 48 kHz 16-bit stream -- the
+-# rate the mini's amps' 12 MHz MCLK divides best, and one the iPad 2's I2S0
+-# runs -- and plug in front converts whatever a client opens; recording
+-# through "default" goes to "mic" (asym: dmix alone refuses capture).  hw:0,0
+-# is the card alone.  Comes with the image; /init copies it onto an NFS or
+-# NAND root at every boot.
++# The mini has two cards. If the microphone probes first, playback and
++# mixer controls still belong to iPadMini. The other A5 boards use card 0
++# in both directions. Use the card ID the kernel reports at open time.
++cascadia.speakers.iPadMiniMic "iPadMini"
++cascadia.microphones.iPadMini "iPadMiniMic"
++cascadia.speaker_card {
++	@func refer
++	name {
++		@func concat
++		strings [ "cascadia.speakers." { @func card_id card 0 } ]
++	}
++	default 0
++}
++
++# Share playback and capture independently; plug converts client formats.
+ pcm.!default {
+ 	type asym
+ 	playback.pcm "playback"
+@@ -25,23 +31,33 @@ pcm.speakers {
+ 	ipc_key 5105
+ 	ipc_perm 0666
+ 	slave {
+-		pcm "hw:0,0"
++		pcm {
++			type hw
++			card { @func refer name cascadia.speaker_card }
++		}
+ 		rate 48000
+ 		format S16_LE
+ 		channels 2
+ 		period_size 1024
+ 		buffer_size 4096
+ 	}
+ }
+-# The microphones (the iPad 2's: the built-in one, a headset's), shared the
+-# same way: dsnoop lets every client record at once.  The mini's card has no
+-# capture; there a recording fails as before.
+ pcm.mic {
+ 	type dsnoop
+ 	ipc_key 5106
+ 	ipc_perm 0666
+ 	slave {
+-		pcm "hw:0,0"
++		pcm {
++			type hw
++			card {
++				@func refer
++				name {
++					@func concat
++					strings [ "cascadia.microphones." { @func card_id card 0 } ]
++				}
++				default 0
++			}
++		}
+ 		rate 48000
+ 		format S16_LE
+ 		channels 2
+@@ -51,5 +67,5 @@ pcm.mic {
+ }
+ ctl.!default {
+ 	type hw
+-	card 0
++	card { @func refer name cascadia.speaker_card }
+ }
+diff --git a/devices/a5/patches/files/sound/soc/apple/s5l-audio.c b/devices/a5/patches/files/sound/soc/apple/s5l-audio.c
+--- a/devices/a5/patches/files/sound/soc/apple/s5l-audio.c
++++ b/devices/a5/patches/files/sound/soc/apple/s5l-audio.c
+@@ -140,6 +140,7 @@ struct s5l_audio;
+ /* what differs between the A5's MCA0 + I2S1 (the mini) and I2S0 alone (the
+  * A5X's, the S5L8940X's) */
+ struct s5l_variant {
++	bool capture_only;		/* mini I2S0: the codec supplies BCLK/LRCLK */
+ 	bool mca;			/* data through MCA0, else through I2S0 */
+ 	const char *port_clk;		/* power state held while the PCM is open */
+ 	const char *mclk_name;
+@@ -380,6 +381,94 @@ static void s5x_port_close(struct s5l_audio *a)
+ 		a->port_rate = 0;
+ }
+ 
++/* --- P105 I2S0, connected to the CS42L81 on pin group 0 ---------------- */
++#define P105_PIN0_MCK           0x40
++#define P105_PIN0_SLAVE         0x9000
++#define P105_CLKCON_MCK_IDLE    0x134
++#define P105_CLKCON_MCK_RUN     0x115
++#define P105_CLKCON_OFF         0x20
++#define P105_TXCON_SLAVE        0x03100099
++
++/* MCK is nclk/2. The codec drives the bit and frame clocks. Neither the
++ * speakers' NCOs nor the I2S0 TX DMA channel participate in recording.
++ * Port and clock callbacks can interleave around stream open/close. */
++static void p105_idle(struct s5l_audio *a)
++{
++	writel(0, a->i2s + I2S_RXCOM);
++	writel(0, a->i2s + I2S_TXCOM);
++	writel(0, a->sw + SW1_PIN0);
++	writel(a->mclk_on ? P105_CLKCON_MCK_IDLE : P105_CLKCON_OFF,
++	       a->i2s + I2S_CLKCON);
++	writel(a->mclk_on, a->sw + P105_PIN0_MCK);
++}
++
++static int p105_mclk_enable(struct clk_hw *hw)
++{
++	struct s5l_audio *a = mclk_to_audio(hw);
++	unsigned long flags;
++
++	spin_lock_irqsave(&a->lock, flags);
++	writel(0, a->acs + AE2_LANE(0));
++	a->mclk_on = true;
++	if (!a->port_rate)
++		p105_idle(a);
++	spin_unlock_irqrestore(&a->lock, flags);
++	return 0;
++}
++
++static void p105_mclk_disable(struct clk_hw *hw)
++{
++	struct s5l_audio *a = mclk_to_audio(hw);
++	unsigned long flags;
++
++	spin_lock_irqsave(&a->lock, flags);
++	a->mclk_on = false;
++	if (!a->port_rate) {
++		p105_idle(a);
++		writel(1, a->acs + AE2_LANE(0));
++	}
++	spin_unlock_irqrestore(&a->lock, flags);
++}
++
++static const struct clk_ops p105_mclk_ops = {
++	.enable = p105_mclk_enable,
++	.disable = p105_mclk_disable,
++	.recalc_rate = s5l_mclk_recalc_rate,
++};
++
++static int p105_port_prepare(struct s5l_audio *a)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&a->lock, flags);
++	writel(0, a->acs + AE2_LANE(0));
++	writel(P105_PIN0_SLAVE, a->sw + SW1_PIN0);
++	writel(1, a->sw + P105_PIN0_MCK);
++	writel(1, a->i2s + I2S_STATUS);
++	writel(P105_TXCON_SLAVE, a->i2s + I2S_TXCON);
++	writel(I2S_RXCON_IOS, a->i2s + I2S_RXCON);
++	writel(0, a->i2s + I2S_TXCOM);
++	writel(0, a->i2s + I2S_RXCOM);
++	writel(P105_CLKCON_MCK_RUN, a->i2s + I2S_CLKCON);
++	a->port_rate = a->rate;
++	spin_unlock_irqrestore(&a->lock, flags);
++	return 0;
++}
++
++static void p105_port_close(struct s5l_audio *a)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&a->lock, flags);
++	if (a->port_rate) {
++		a->port_rate = 0;
++		p105_idle(a);
++		if (!a->mclk_on)
++			writel(1, a->acs + AE2_LANE(0));
++	}
++	spin_unlock_irqrestore(&a->lock, flags);
++}
++
+ /* --- MCA0 ----------------------------------------------------------------- */
+ 
+ /*
+@@ -585,7 +674,7 @@ static int s5l_pcm_open(struct snd_soc_component *component,
+ 	struct snd_pcm_runtime *rt = substream->runtime;
+ 	int ret;
+ 
+-	if (d->capture && !a->has_capture)
++	if ((a->v->capture_only && !d->capture) || (d->capture && !a->has_capture))
+ 		return -ENODEV;
+ 	snd_soc_set_runtime_hwparams(substream, &s5l_pcm_hw);
+ 	/* a burst is 4 transfers of up to 4 bytes */
+@@ -766,6 +855,17 @@ static struct snd_soc_dai_driver s5x_dai = {
+ 	.symmetric_rate = 1,		/* one port, one BCLK for both */
+ };
+ 
++static struct snd_soc_dai_driver p105_dai = {
++	.name = "p105-i2s0-rx",
++	.capture = {
++		.stream_name = "Digital microphone",
++		.channels_min = 2,
++		.channels_max = 2,
++		.rates = SNDRV_PCM_RATE_48000,
++		.formats = SNDRV_PCM_FMTBIT_S16_LE,
++	},
++};
++
+ /* --- the card --------------------------------------------------------------- */
+ 
+ static int s5l_card_init(struct snd_soc_pcm_runtime *rtd)
+@@ -782,6 +882,11 @@ static int s5l_card_init(struct snd_soc_pcm_runtime *rtd)
+ 	return 0;
+ }
+ 
++static void s5l_put_codec_node(void *data)
++{
++	of_node_put(data);
++}
++
+ static int s5l_card_setup(struct s5l_audio *a, struct device *dev)
+ {
+ 	struct device_node *np = a->dev->of_node;
+@@ -790,12 +895,20 @@ static int s5l_card_setup(struct s5l_audio *a, struct device *dev)
+ 
+ 	n = of_count_phandle_with_args(np, a->v->codecs_prop, NULL);
+ 	if (n <= 0)
+-		return dev_err_probe(a->dev, -EINVAL, "no %s\n", a->v->codecs_prop);
+-	a->codecs = devm_kcalloc(a->dev, n, sizeof(*a->codecs), GFP_KERNEL);
++		return dev_err_probe(dev, -EINVAL, "no %s\n", a->v->codecs_prop);
++	a->codecs = devm_kcalloc(dev, n, sizeof(*a->codecs), GFP_KERNEL);
+ 	if (!a->codecs)
+ 		return -ENOMEM;
+ 	for (i = 0; i < n; i++) {
+-		a->codecs[i].of_node = of_parse_phandle(np, a->v->codecs_prop, i);
++		struct device_node *codec = of_parse_phandle(np, a->v->codecs_prop, i);
++		int ret;
++
++		if (!codec)
++			return dev_err_probe(dev, -EINVAL, "invalid %s\n", a->v->codecs_prop);
++		ret = devm_add_action_or_reset(dev, s5l_put_codec_node, codec);
++		if (ret)
++			return ret;
++		a->codecs[i].of_node = codec;
+ 		a->codecs[i].dai_name = a->v->codec_dai;
+ 	}
+ 
+@@ -813,6 +926,7 @@ static int s5l_card_setup(struct s5l_audio *a, struct device *dev)
+ 	l->init = a->v->card_init;
+ 	l->dai_fmt = a->v->dai_fmt;
+ 	l->playback_only = !a->has_capture;
++	l->capture_only = a->v->capture_only;
+ 
+ 	a->card.dev = dev;
+ 	a->card.owner = THIS_MODULE;
+@@ -843,15 +957,6 @@ static void s5l_card_unregister(void *data)
+ 	platform_device_unregister(data);
+ }
+ 
+-static void s5l_put_codecs(void *data)
+-{
+-	struct s5l_audio *a = data;
+-	unsigned int i;
+-
+-	for (i = 0; a->codecs && i < a->link.num_codecs; i++)
+-		of_node_put(a->codecs[i].of_node);
+-}
+-
+ static int s5l_audio_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+@@ -878,13 +983,17 @@ static int s5l_audio_probe(struct platform_device *pdev)
+ 		if (!a->field)							\
+ 			return -ENOMEM;						\
+ 	} while (0)
++	if (a->v->capture_only && !of_machine_is_compatible("apple,p105ap"))
++		return -ENODEV;
+ 	if (a->v->mca)
+ 		MAP(mca, "mca");
+ 	MAP(i2s, "i2s");
+-	MAP(mcs, "mcs");
++	if (!a->v->capture_only)
++		MAP(mcs, "mcs");
+ 	MAP(acs, "acs");
+ 	MAP(sw, "switch");
+-	MAP(nco, "nco");
++	if (!a->v->capture_only)
++		MAP(nco, "nco");
+ 	MAP(cdma, "cdma");
+ #undef MAP
+ 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, a->v->mca ? "mca" : "i2s");
+@@ -894,10 +1003,11 @@ static int s5l_audio_probe(struct platform_device *pdev)
+ 
+ 	if (of_property_read_u32(dev->of_node, "apple,nco-reference-hz", &a->nco_ref))
+ 		a->nco_ref = 342000000;
+-	if (of_property_read_u32_index(dev->of_node, "apple,dma-channel", 0,
++	if (!a->v->capture_only &&
++	    (of_property_read_u32_index(dev->of_node, "apple,dma-channel", 0,
+ 				       &a->dir[SNDRV_PCM_STREAM_PLAYBACK].ch) ||
+ 	    of_property_read_u32_index(dev->of_node, "apple,dma-channel", 1,
+-				       &a->dir[SNDRV_PCM_STREAM_PLAYBACK].req))
++				       &a->dir[SNDRV_PCM_STREAM_PLAYBACK].req)))
+ 		return dev_err_probe(dev, -EINVAL, "no apple,dma-channel\n");
+ 	/* I2S0's RX side, where the board records (the iPad 2) */
+ 	a->has_capture = !a->v->mca &&
+@@ -906,6 +1016,13 @@ static int s5l_audio_probe(struct platform_device *pdev)
+ 		!of_property_read_u32_index(dev->of_node, "apple,capture-dma-channel", 1,
+ 					    &a->dir[SNDRV_PCM_STREAM_CAPTURE].req);
+ 
++	/* Use only the P105 RX FIFO and channel, even on a malformed board DT. */
++	if (a->v->capture_only && (!a->has_capture ||
++	    a->dir[SNDRV_PCM_STREAM_CAPTURE].ch != 0x1c ||
++	    a->dir[SNDRV_PCM_STREAM_CAPTURE].req != 0 ||
++	    a->dir[SNDRV_PCM_STREAM_CAPTURE].fifo != 0x34190038))
++		return dev_err_probe(dev, -EINVAL, "incorrect P105 receive DMA wiring\n");
++
+ 	a->port_clk = devm_clk_get(dev, a->v->port_clk);
+ 	if (IS_ERR(a->port_clk))
+ 		return dev_err_probe(dev, PTR_ERR(a->port_clk), "no %s power state\n",
+@@ -918,7 +1035,7 @@ static int s5l_audio_probe(struct platform_device *pdev)
+ 		struct s5l_dir *d = &a->dir[i];
+ 
+ 		d->a = a;
+-		if (d->capture && !a->has_capture)
++		if ((a->v->capture_only && !d->capture) || (d->capture && !a->has_capture))
+ 			continue;
+ 		d->cmds = dmam_alloc_coherent(dev, 32 * CDMA_MAX_CMDS, &d->cmds_dma, GFP_KERNEL);
+ 		if (!d->cmds)
+@@ -940,10 +1057,8 @@ static int s5l_audio_probe(struct platform_device *pdev)
+ 		return ret;
+ 
+ 	ret = devm_snd_soc_register_component(dev, &s5l_component,
+-					      a->v->mca ? &s5l_dai : &s5x_dai, 1);
+-	if (ret)
+-		return ret;
+-	ret = devm_add_action(dev, s5l_put_codecs, a);
++				a->v->capture_only ? &p105_dai :
++				a->v->mca ? &s5l_dai : &s5x_dai, 1);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -1010,7 +1125,27 @@ static const struct s5l_variant s5l8940x_variant = {
+ 	.port_close = s5x_port_close,
+ };
+ 
++static const struct s5l_variant p105_voice_variant = {
++	.capture_only = true,
++	.port_clk = "i2s",
++	.mclk_name = "p105-mic-mclk",
++	.mclk_ops = &p105_mclk_ops,
++	.formats = SNDRV_PCM_FMTBIT_S16_LE,
++	.dai_name = "p105-i2s0-rx",
++	.codecs_prop = "apple,audio-codec",
++	.stream_name = "Internal microphone",
++	.codec_dai = "cs42l81-asp",
++	.card_name = "iPadMiniMic",
++	.card_long_name = "iPad mini 1 internal microphone",
++	.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_CBP_CFP,
++	.port_prepare = p105_port_prepare,
++	.port_start = s5x_port_start,
++	.port_stop = s5x_port_stop,
++	.port_close = p105_port_close,
++};
++
+ static const struct of_device_id s5l_audio_of_match[] = {
++	{ .compatible = "apple,p105-i2s0-capture", .data = &p105_voice_variant },
+ 	{ .compatible = "apple,s5l8942x-audio", .data = &s5l8942x_variant },
+ 	{ .compatible = "apple,s5l8945x-audio", .data = &s5l8945x_variant },
+ 	{ .compatible = "apple,s5l8940x-audio", .data = &s5l8940x_variant },
+diff --git a/devices/a5/patches/files/sound/soc/codecs/cs42l81-power.h b/devices/a5/patches/files/sound/soc/codecs/cs42l81-power.h
+new file mode 100644
+--- /dev/null
++++ b/devices/a5/patches/files/sound/soc/codecs/cs42l81-power.h
+@@ -0,0 +1,119 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#ifndef P105_CS42L81_POWER_H
++#define P105_CS42L81_POWER_H
++
++/*
++ * iPad2,5 internal capture, CS42L81, 12 MHz MCLK, 48 kHz stereo I2S.
++ * Register operations follow 12H321 AppleCS42L81Audio hardware init,
++ * sample-rate and shutdown paths. Accessory detection is independent.
++ * Caller holds the codec mutex and supplies MCLK throughout each function.
++ */
++static inline int p105_codec_power_on(struct p105_codec *codec)
++{
++	static const struct p105_reg_op reset[] = {
++		{ 0x9901, 0xff, 0xa5, 10 },
++		{ 0x9901, 0xff, 0x00, 0 },
++	};
++	static const u16 status[] = {
++		0x002e, 0x002f, 0x0033, 0x007b, 0x007c, 0x0106, 0x0528,
++	};
++	static const struct p105_reg_op rev_a0[] = {
++		{ 0x0006, 0x80, 0x80, 0 },
++	};
++	static const struct p105_reg_op init[] = {
++		{ 0x0007, 0x80, 0x00, 0 },
++		{ 0x000f, 0xcf, 0x80, 0 }, /* Codec supplies serial clocks. */
++		{ 0x0012, 0xc0, 0x00, 0 },
++		{ 0x0011, 0x10, 0x00, 0 },
++
++		{ 0x0006, 0x05, 0x04, 0 },
++		{ 0x0201, 0xff, 0xe0, 0 },
++		{ 0x0219, 0xff, 0x00, 0 },
++		{ 0xc81f, 0xff, 0xff, 0 },
++		{ 0xc85f, 0xff, 0x0f, 0 },
++		{ 0xc96f, 0xff, 0x0e, 0 },
++		{ 0x0221, 0x20, 0x20, 0 },
++		{ 0x0223, 0xff, 0x08, 0 },
++		{ 0x0224, 0xff, 0x09, 0 },
++		{ 0x0204, 0x04, 0x04, 0 },
++		{ 0x0210, 0x04, 0x04, 0 },
++		{ 0x0230, 0xff, 0x0c, 0 },
++
++		/* Sample-rate code 0x0c: 48000 Hz. */
++		{ 0x000f, 0x0f, 0x0c, 0 },
++		{ 0x012e, 0xff, 0xcc, 0 },
++		{ 0x012f, 0xff, 0xcc, 0 },
++		{ 0x0123, 0xff, 0x0c, 0 },
++		{ 0x0222, 0xff, 0x0c, 0 },
++		{ 0x0205, 0x0f, 0x0c, 0 },
++		{ 0x0211, 0x0f, 0x0c, 0 },
++		{ 0x022f, 0xff, 0x0c, 0 },
++	};
++	size_t i;
++	int ret;
++
++	ret = p105_ops(codec, reset, ARRAY_SIZE(reset));
++	if (ret)
++		return ret;
++	for (i = 0; i < ARRAY_SIZE(status); i++) {
++		ret = p105_read(codec, status[i]);
++		if (ret < 0)
++			return ret;
++	}
++	ret = p105_read(codec, 0x0005);
++	if (ret < 0)
++		return ret;
++	if (ret == 0xa0) {
++		ret = p105_ops(codec, rev_a0, ARRAY_SIZE(rev_a0));
++		if (ret)
++			return ret;
++	}
++	return p105_ops(codec, init, ARRAY_SIZE(init));
++}
++
++static inline int p105_codec_power_off(struct p105_codec *codec)
++{
++	static const struct p105_reg_op quiet[] = {
++		{ 0x0227, 0xff, 0x40, 0 },
++		{ 0x0228, 0xff, 0x40, 0 },
++		{ 0x0229, 0xff, 0x40, 0 },
++		{ 0x022a, 0xff, 0x40, 0 },
++		{ 0x0225, 0xff, 0x19, 0 },
++		{ 0x0226, 0xff, 0x19, 0 },
++		{ 0x0232, 0xff, 0x19, 0 },
++		{ 0x0220, 0xff, 0x28, 0 },
++		{ 0x022e, 0xff, 0x18, 0 },
++	};
++	static const struct p105_reg_op request[] = {
++		{ 0x0006, 0x05, 0x05, 0 },
++	};
++	static const struct p105_reg_op finish[] = {
++		{ 0x0006, 0x40, 0x40, 10 },
++		{ 0x9901, 0xff, 0xa5, 0 },
++	};
++	int i, ret, poll_result = -ETIMEDOUT;
++
++	ret = p105_ops(codec, quiet, ARRAY_SIZE(quiet));
++	if (ret)
++		return ret;
++	ret = p105_read(codec, 0x002f); /* Clear previously latched status. */
++	if (ret < 0)
++		return ret;
++	ret = p105_ops(codec, request, ARRAY_SIZE(request));
++	if (ret)
++		return ret;
++	for (i = 0; i < 100; i++) {
++		ret = p105_read(codec, 0x002f);
++		if (ret < 0)
++			return ret;
++		if (ret & 0x80) {
++			poll_result = 0;
++			break;
++		}
++		msleep(10);
++	}
++	/* Stock still performs these two operations after a status timeout. */
++	ret = p105_ops(codec, finish, ARRAY_SIZE(finish));
++	return ret ? ret : poll_result;
++}
++#endif
+diff --git a/devices/a5/patches/files/sound/soc/codecs/cs42l81.c b/devices/a5/patches/files/sound/soc/codecs/cs42l81.c
+new file mode 100644
+--- /dev/null
++++ b/devices/a5/patches/files/sound/soc/codecs/cs42l81.c
+@@ -0,0 +1,322 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* iPad mini 1 (P105AP) capture-only CS42L81. DMIC1A feeds the primary ASP.
++ * The SoC supplies 12 MHz MCLK, the codec BCLK and LRCLK.
++ */
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/spi/spi.h>
++#include <sound/pcm_params.h>
++#include <sound/soc.h>
++
++struct p105_codec {
++	struct spi_device *spi;
++	struct gpio_desc *select;
++	struct clk *mclk;
++	struct mutex lock;
++	bool powered;
++	u8 tx[7] ____cacheline_aligned;
++	u8 rx[7] ____cacheline_aligned;
++};
++
++struct p105_reg_op {
++	u16 reg;
++	u8 mask, value;
++	u16 delay_ms;
++};
++
++/* The A5 controller doesn't drive this board's manual chip select. */
++static int p105_xfer(struct p105_codec *codec, u16 reg, bool read,
++		     u8 value, unsigned int bytes)
++{
++	struct spi_transfer xfer = {
++		.tx_buf = codec->tx,
++		.rx_buf = read ? codec->rx : NULL,
++		.len = bytes + 4,
++	};
++	struct spi_message msg;
++	int ret;
++
++	if (!bytes || bytes > 3 || (reg & 0x80))
++		return -EINVAL;
++	memset(codec->tx, 0, sizeof(codec->tx));
++	codec->tx[0] = read ? 0x6d : 0x6c;
++	codec->tx[1] = reg >> 8;
++	codec->tx[2] = (reg & 0x7f) | (bytes > 1 ? 0x80 : 0);
++	codec->tx[3] = bytes - 1;
++	if (!read)
++		codec->tx[4] = value;
++
++	spi_message_init_with_transfers(&msg, &xfer, 1);
++	ret = spi_bus_lock(codec->spi->controller);
++	if (ret)
++		return ret;
++	gpiod_set_value_cansleep(codec->select, 1);
++	usleep_range(5, 10);
++	ret = spi_sync_locked(codec->spi, &msg);
++	gpiod_set_value_cansleep(codec->select, 0);
++	spi_bus_unlock(codec->spi->controller);
++	if (!ret && msg.actual_length != xfer.len)
++		ret = -EIO;
++	return ret;
++}
++
++static int p105_read(struct p105_codec *codec, u16 reg)
++{
++	int ret = p105_xfer(codec, reg, true, 0, 1);
++
++	return ret ? ret : codec->rx[4];
++}
++
++static int p105_write(struct p105_codec *codec, u16 reg, u8 value)
++{
++	return p105_xfer(codec, reg, false, value, 1);
++}
++
++static int p105_ops(struct p105_codec *codec, const struct p105_reg_op *ops,
++		    size_t count)
++{
++	size_t i;
++
++	for (i = 0; i < count; i++) {
++		int ret;
++		u8 value = ops[i].value;
++
++		if (ops[i].mask != 0xff) {
++			ret = p105_read(codec, ops[i].reg);
++			if (ret < 0)
++				return ret;
++			value = (ret & ~ops[i].mask) | (value & ops[i].mask);
++		}
++		ret = p105_write(codec, ops[i].reg, value);
++		if (ret)
++			return ret;
++		if (ops[i].delay_ms)
++			msleep(ops[i].delay_ms);
++	}
++	return 0;
++}
++
++#include "cs42l81-power.h"
++
++/* With headphones muted and no secondary (XSP/dock) stream, the stock path
++ * parks both unused output channels. Preserve the other bits, temporarily
++ * releasing the output latch if either channel changes to its idle state. */
++static int p105_park_outputs(struct p105_codec *codec)
++{
++	int old = p105_read(codec, 0x022e);
++	int control, ret;
++
++	if (old < 0)
++		return old;
++	if ((old & 0x18) == 0x18)
++		return 0;
++	control = p105_read(codec, 0x0201);
++	if (control < 0)
++		return control;
++	if (control & 0x20) {
++		ret = p105_write(codec, 0x0201, control & ~0x20);
++		if (ret)
++			return ret;
++	}
++	ret = p105_write(codec, 0x022e, old | 0x18);
++	if (control & 0x20) {
++		int restore = p105_write(codec, 0x0201, control);
++
++		if (!ret)
++			ret = restore;
++	}
++	msleep(20);
++	return ret;
++}
++
++static int p105_route(struct p105_codec *codec, bool active)
++{
++	/* Apple input level 120 (the DMIC1A default), unmuted, 48 kHz. */
++	static const struct p105_reg_op main_mic[] = {
++		{ 0x0205, 0x30, 0x00 }, { 0x011f, 0xff, 0x18 },
++		{ 0x0205, 0xc0, 0x00 }, { 0x0120, 0xff, 0x1c },
++		{ 0x0204, 0x73, 0x03 }, { 0x0206, 0xff, 0x00 },
++		{ 0x0207, 0xff, 0x00 }, { 0x0208, 0xff, 0x04 },
++		{ 0x0210, 0x43, 0x03 }, { 0x0212, 0xff, 0x04 },
++	};
++	const struct p105_reg_op routing[] = {
++		/* No analog bias on the internal digital microphone. */
++		{ 0x000d, 0x3f, 0x00 },
++		{ 0x0203, 0xff, active ? 0xc0 : 0xc4 },
++		{ 0x020f, 0xff, 0x04 }, { 0x0223, 0xff, 0x08 },
++		{ 0x0224, 0xff, 0x09 }, { 0x0006, 0x04, 0x04 },
++		{ 0x0011, 0xc0, 0xc0 }, { 0x0131, 0x01, 0x01 },
++	};
++	static const struct p105_reg_op enable[] = {
++		{ 0x0215, 0xff, 0x80 }, { 0x000e, 0x60, 0x00 },
++	};
++	const struct p105_reg_op park = { 0x000e, active ? 0x80 : 0xe0, 0xe0 };
++	int ret;
++
++	if (active) {
++		ret = p105_ops(codec, main_mic, ARRAY_SIZE(main_mic));
++		if (ret)
++			return ret;
++	}
++	ret = p105_ops(codec, routing, ARRAY_SIZE(routing));
++	if (ret)
++		return ret;
++	if (active) {
++		ret = p105_ops(codec, enable, ARRAY_SIZE(enable));
++		if (ret)
++			return ret;
++	}
++	ret = p105_park_outputs(codec);
++	if (ret)
++		return ret;
++	return p105_ops(codec, &park, 1);
++}
++
++static int p105_disable(struct p105_codec *codec)
++{
++	int ret, off;
++
++	if (!codec->powered)
++		return 0;
++	ret = p105_route(codec, false);
++	off = p105_codec_power_off(codec);
++	clk_disable_unprepare(codec->mclk);
++	codec->powered = false;
++	return ret ? ret : off;
++}
++
++static int p105_params(struct snd_pcm_substream *stream,
++		       struct snd_pcm_hw_params *params, struct snd_soc_dai *dai)
++{
++	struct p105_codec *codec = dev_get_drvdata(dai->dev);
++	int cleanup, ret;
++
++	if (params_rate(params) != 48000 || params_channels(params) != 2 ||
++	    params_format(params) != SNDRV_PCM_FORMAT_S16_LE)
++		return -EINVAL;
++	mutex_lock(&codec->lock);
++	if (codec->powered) {
++		ret = 0;
++		goto unlock;
++	}
++	ret = clk_prepare_enable(codec->mclk);
++	if (ret)
++		goto unlock;
++	codec->powered = true;
++	ret = p105_codec_power_on(codec);
++	if (!ret)
++		ret = p105_route(codec, false);
++	if (!ret)
++		ret = p105_route(codec, true);
++	if (ret) {
++		cleanup = p105_disable(codec);
++		if (cleanup)
++			dev_warn(&codec->spi->dev, "power-down after setup error: %d\n", cleanup);
++	}
++unlock:
++	mutex_unlock(&codec->lock);
++	return ret;
++}
++
++static int p105_free(struct snd_pcm_substream *stream, struct snd_soc_dai *dai)
++{
++	struct p105_codec *codec = dev_get_drvdata(dai->dev);
++	int ret;
++
++	mutex_lock(&codec->lock);
++	ret = p105_disable(codec);
++	mutex_unlock(&codec->lock);
++	return ret;
++}
++
++static int p105_set_fmt(struct snd_soc_dai *dai, unsigned int format)
++{
++	unsigned int mask = SND_SOC_DAIFMT_FORMAT_MASK | SND_SOC_DAIFMT_INV_MASK |
++			    SND_SOC_DAIFMT_CLOCK_PROVIDER_MASK;
++
++	return (format & mask) == (SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF |
++				   SND_SOC_DAIFMT_CBP_CFP) ? 0 : -EINVAL;
++}
++
++static const struct snd_soc_dai_ops p105_dai_ops = {
++	.hw_params = p105_params,
++	.hw_free = p105_free,
++	.set_fmt = p105_set_fmt,
++};
++
++static struct snd_soc_dai_driver p105_codec_dai = {
++	.name = "cs42l81-asp",
++	.capture = {
++		.stream_name = "Internal Microphone",
++		.channels_min = 2, .channels_max = 2,
++		.rates = SNDRV_PCM_RATE_48000,
++		.formats = SNDRV_PCM_FMTBIT_S16_LE,
++	},
++	.ops = &p105_dai_ops,
++};
++
++static const struct snd_soc_component_driver p105_component = {
++	.name = "cs42l81",
++};
++
++static int p105_probe(struct spi_device *spi)
++{
++	struct p105_codec *codec;
++	int ret;
++
++	if (!of_machine_is_compatible("apple,p105ap"))
++		return -ENODEV;
++	codec = devm_kzalloc(&spi->dev, sizeof(*codec), GFP_KERNEL);
++	if (!codec)
++		return -ENOMEM;
++	codec->spi = spi;
++	mutex_init(&codec->lock);
++	codec->select = devm_gpiod_get(&spi->dev, "select", GPIOD_OUT_LOW);
++	if (IS_ERR(codec->select))
++		return dev_err_probe(&spi->dev, PTR_ERR(codec->select), "chip select\n");
++	ret = p105_xfer(codec, 1, true, 0, 3);
++	if (ret)
++		return dev_err_probe(&spi->dev, ret, "chip ID read\n");
++	if (codec->rx[4] != 0x42 || codec->rx[5] != 0xa8 ||
++	    (codec->rx[6] & 0xf0) != 0x10)
++		return dev_err_probe(&spi->dev, -ENODEV, "unexpected chip ID\n");
++	codec->mclk = devm_clk_get(&spi->dev, "mclk");
++	if (IS_ERR(codec->mclk))
++		return dev_err_probe(&spi->dev, PTR_ERR(codec->mclk), "I2S0 clock unavailable\n");
++	if (clk_get_rate(codec->mclk) != 12000000)
++		return dev_err_probe(&spi->dev, -EINVAL, "expected 12 MHz MCLK\n");
++	spi_set_drvdata(spi, codec);
++	return devm_snd_soc_register_component(&spi->dev, &p105_component,
++					       &p105_codec_dai, 1);
++}
++
++static void p105_remove(struct spi_device *spi)
++{
++	struct p105_codec *codec = spi_get_drvdata(spi);
++
++	mutex_lock(&codec->lock);
++	p105_disable(codec);
++	mutex_unlock(&codec->lock);
++}
++
++static const struct of_device_id p105_match[] = {
++	{ .compatible = "cirrus,cs42l81" }, {}
++};
++MODULE_DEVICE_TABLE(of, p105_match);
++static const struct spi_device_id p105_ids[] = {
++	{ "cs42l81", 0 }, {}
++};
++MODULE_DEVICE_TABLE(spi, p105_ids);
++
++static struct spi_driver p105_driver = {
++	.driver = { .name = "cs42l81", .of_match_table = p105_match },
++	.id_table = p105_ids,
++	.probe = p105_probe, .remove = p105_remove,
++};
++module_spi_driver(p105_driver);
++MODULE_DESCRIPTION("iPad mini CS42L81 built-in microphone");
++MODULE_LICENSE("GPL");
+diff --git a/devices/a5/patches/tree/0008-p105-microphone.patch b/devices/a5/patches/tree/0008-p105-microphone.patch
+new file mode 100644
+--- /dev/null
++++ b/devices/a5/patches/tree/0008-p105-microphone.patch
+@@ -0,0 +1,44 @@
++--- a/sound/soc/apple/Kconfig
+++++ b/sound/soc/apple/Kconfig
++@@ -13,6 +13,7 @@
++ 	depends on COMMON_CLK && I2C
++ 	select SND_SOC_CS35L19
++ 	select SND_SOC_CS42L63
+++	select SND_SOC_CS42L81 if SPI_MASTER && GPIOLIB
++ 	default ARCH_APPLE_S5L
++ 	help
++ 	  The iPad mini 1 (A5, S5L8942X) speakers: the MCA audio port, its
++--- a/sound/soc/codecs/Kconfig
+++++ b/sound/soc/codecs/Kconfig
++@@ -779,6 +779,13 @@
++ 	  with the register sequences iOS uses: the speaker, and where the
++ 	  board has them (the iPad 2) the headphones, microphones and jack.
++ 
+++config SND_SOC_CS42L81
+++	tristate "Cirrus Logic CS42L81 (iPad mini microphone)"
+++	depends on SPI_MASTER && GPIOLIB
+++	help
+++	  Enable the digital microphone and capture port of the CS42L81
+++	  codec on the first-generation iPad mini.
+++
++ config SND_SOC_CS35L33
++ 	tristate "Cirrus Logic CS35L33 CODEC"
++ 	depends on I2C
++--- a/sound/soc/codecs/Makefile
+++++ b/sound/soc/codecs/Makefile
++@@ -65,6 +65,7 @@
++ snd-soc-cs35l32-y := cs35l32.o
++ snd-soc-cs35l19-y := cs35l19.o
++ snd-soc-cs42l63-y := cs42l63.o
+++snd-soc-cs42l81-y := cs42l81.o
++ snd-soc-cs35l33-y := cs35l33.o
++ snd-soc-cs35l34-y := cs35l34.o
++ snd-soc-cs35l35-y := cs35l35.o
++@@ -474,6 +475,7 @@
++ obj-$(CONFIG_SND_SOC_CS35L32)	+= snd-soc-cs35l32.o
++ obj-$(CONFIG_SND_SOC_CS35L19)	+= snd-soc-cs35l19.o
++ obj-$(CONFIG_SND_SOC_CS42L63)	+= snd-soc-cs42l63.o
+++obj-$(CONFIG_SND_SOC_CS42L81)	+= snd-soc-cs42l81.o
++ obj-$(CONFIG_SND_SOC_CS35L33)	+= snd-soc-cs35l33.o
++ obj-$(CONFIG_SND_SOC_CS35L34)	+= snd-soc-cs35l34.o
++ obj-$(CONFIG_SND_SOC_CS35L35)	+= snd-soc-cs35l35.o
+diff --git a/devices/a5/scripts/apply-kernel-patches.py b/devices/a5/scripts/apply-kernel-patches.py
+--- a/devices/a5/scripts/apply-kernel-patches.py
++++ b/devices/a5/scripts/apply-kernel-patches.py
+@@ -64,6 +64,8 @@
+     "sound/soc/codecs/cs35l19.c",
+     "sound/soc/codecs/cs42l63.c",
+     "sound/soc/codecs/cs42l63-seq.h",
++    "sound/soc/codecs/cs42l81.c",
++    "sound/soc/codecs/cs42l81-power.h",
+     "drivers/media/platform/apple/Kconfig",
+     "drivers/media/platform/apple/Makefile",
+     "drivers/media/platform/apple/apple-h4isp.c",

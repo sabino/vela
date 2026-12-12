@@ -63,36 +63,46 @@ static void clock_view(void) {
          : elapsed ? "Resume"
                    : "Start");
 }
-static const char *slots[] = {"Convert", "Sketch", "Focus"};
+static int transfer = -1;
+static bool game_tab;
 static const char *desc[] = {"Length, temperature and weight",
                              "A pocket drawing board",
-                             "A quiet countdown for focused work"};
+                             "A quiet countdown for focused work",
+                             "Find all eight matching pairs",
+                             "Turn out the lights",
+                             "Three in a row, solo or together"};
 static int pending_remove = -1;
 static void appstore(void) {
   header("App Store", WHITE, INK);
   int w = MIN(W - 80, 800), x = (W - w) / 2;
-  txt(x, 109, 33, 710, INK, L, w - 180, "For this iPad");
-  txt(x + w, 111, 16, 550, MUTED, R, 180, "Offline collection");
-  grad(x, 151, w, 156, 25, 0x2430b3, 0x5e42e9);
+  txt(x, 109, 31, 720, INK, L, w - 280, "Vela Store");
+  segment(APPTAB, x + w - 247, 85, 120, "Apps", !game_tab);
+  segment(GAMETAB, x + w - 121, 85, 121, "Games", game_tab);
+  grad(x, 151, w, 156, 25, game_tab ? 0x0a263b : 0x2430b3,
+       game_tab ? 0x00625e : 0x5e42e9);
   cairo_save(g);
   path(x, 151, w, 156, 25);
   cairo_clip(g);
   for (int j = 0; j < 6; j++)
     ring(x + w - 111, 218, 42 + j * 25, 13, 1, 0xc3dfff, .14);
   cairo_restore(g);
-  icon(STORE, x + w - 110, 230, 101);
-  txt(x + 29, 199, 29, 700, WHITE, L, w - 220, "Small essentials");
+  icon(game_tab ? GLOW : STORE, x + w - 110, 230, 101);
+  txt(x + 29, 199, 29, 700, WHITE, L, w - 220,
+      game_tab ? "Pocket arcade" : "Small essentials");
   txt(x + 30, 246, 17, 480, 0xe3eaff, L, w - 210,
-      "Install from the built-in collection.");
+      game_tab ? "Three touch games. No accounts or ads."
+               : "Install from the built-in collection.");
   txt(x + 30, 271, 17, 480, 0xe3eaff, L, w - 210,
-      "No account or download needed.");
+      game_tab ? "Verified download with an offline copy."
+               : "No account or download needed.");
   int step = MIN((H - 380) / 3, 124);
-  for (int i = 0; i < 3; i++) {
-    int cy = 329 + step * i + step / 2;
-    if (i)
+  for (int j = 0; j < 3; j++) {
+    int i = j + (game_tab ? 3 : 0);
+    int cy = 329 + step * j + step / 2;
+    if (j)
       line(x + 90, cy - step * .5, x + w, cy - step * .5, 1, INK, .12);
     icon(CONVERT + i, x + 37, cy, 69);
-    txt(x + 91, cy - 13, 20, 630, INK, L, w - 303, slots[i]);
+    txt(x + 91, cy - 13, 20, 630, INK, L, w - 303, names[CONVERT + i]);
     txt(x + 91, cy + 15, 15, 480, MUTED, L, w - 298, desc[i]);
     if (installed[i]) {
       bool confirm = pending_remove == i;
@@ -100,7 +110,9 @@ static void appstore(void) {
              confirm ? "Confirm" : "Remove");
     }
     button(PRICE + i, x + w - 92, cy - 24, 92, 48, 0xeaf2ff, BLUE,
-           installed[i] ? "Open" : "Get");
+           transfer == i  ? "Getting…"
+           : installed[i] ? "Open"
+                          : "Get");
   }
   txt(W / 2, H - 51, 14, 490, MUTED, C, w,
       pending_remove >= 0
@@ -116,9 +128,9 @@ static void codex_view(void) {
       codex_ok ? (logged_in ? "Local sign-in found" : "Ready for sign-in")
                : "CLI unavailable on this system");
   txt(x, 252, 19, 650, INK, L, w, "Workspace");
-  row(x, 279, w, "New session", "~/Projects", CODERUN);
+  row(x, 279, w, "Open terminal session", "~/Projects", CODERUN);
   row(x, 349, w, "Resume a session", "History", RESUME);
-  row(x, 419, w, "Workspace files", "Projects", PROJECT);
+  row(x, 419, w, "Open device sign-in", "Browser", DEVICE_URL);
   txt(x, 524, 19, 650, INK, L, w, "Account");
   button(LOGIN, x, 551, w * .56 - 7, 55, BLUE, WHITE,
          "Sign in with device code");

@@ -1,13 +1,29 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+root=$(realpath ../../../../..)
 B=$(realpath ../../../build/mini)
 D=$(mktemp -d "$B/package.XXXXXX")
 dst=$D/files/usr/local
 mkdir -p "$dst/bin" "$dst/libexec/cascadia-osd" "$dst/share/cascadia-mini" "$dst/share/applications" "$D/files/etc/xdg/waybar-cascadia"
 cp integration/install integration/restore integration/AGENTS-template "$D"
 cp integration/mini-check integration/mini-start integration/mini-hide-keyboard integration/mini-codex integration/cascadia-desktop-settings "$dst/bin/"
-cp integration/mini-session "$dst/libexec/"
+cp ../rotation-lock.sh "$dst/bin/rotation-lock"
+cp "$root/LICENSE" "$dst/share/cascadia-mini/COPYING"
+cp integration/mini-session "$B/arm/vela-browser" "$B/arm/vela-dictate" "$dst/libexec/"
+cp integration/vela-web integration/vela-install-web "$B/arm/autorotate" "$root/platform/bin/"* "$dst/bin/"
+for phase in post-bound post-renew; do
+    mkdir -p "$D/files/etc/udhcpc/$phase"
+    cp "$root/platform/lease/90-vela-clock" "$D/files/etc/udhcpc/$phase/"
+done
+cat > "$dst/share/applications/vela-web.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Vela Web
+Exec=/usr/local/bin/vela-web
+Icon=web-browser
+Categories=Network;WebBrowser;
+EOF
 cp integration/foot.ini "$B/arm/share/"* "$dst/share/cascadia-mini/"
 cp "$B/arm/cascadia-mini" "$B/arm/cascadia-lockscreen" "$dst/bin/"
 mkdir -p "$dst/share/cascadia-lockscreen" "$dst/sbin"
@@ -28,6 +44,6 @@ for s in 'home|Home|user-home' 'controls|Control Center|preferences-system' 'not
     printf '[Desktop Entry]\nType=Application\nName=%s\nExec=/usr/local/bin/cascadia-mini %s\nIcon=%s\nTerminal=false\nCategories=Utility;\n' "$name" "$id" "${line##*|}" >"$dst/share/applications/mini-$id.desktop"
 done
 chmod 755 "$D/install" "$D/restore"
-chmod 755 "$dst/bin/"* "$dst/libexec/mini-session" "$dst/libexec/cascadia-osd/p105-keys"
+chmod 755 "$dst/bin/"* "$dst/libexec/mini-session" "$dst/libexec/vela-"* "$dst/libexec/cascadia-osd/p105-keys"
 (cd "$D"; find files -type f | sort | xargs sha256sum >SHA256SUMS; sha256sum install restore AGENTS-template >>SHA256SUMS)
 echo "$D"

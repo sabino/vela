@@ -5,3 +5,8 @@ Prefer short builds with one worker and small dependencies. Check free space bef
 downloading large files. Keep the running labwc desktop, input services, network
 and power controls available. Ask before installing system software. Never print
 account tokens, session material or private keys.
+
+For a website or a small interactive prototype, create a self-contained index.html
+here, under 1 MiB. Use inline CSS, SVG and JavaScript. The Preview site button
+opens this file without a development server. Design for both 1024 by 728 and
+768 by 984, with large tap targets. Explain what you built and what you tested.

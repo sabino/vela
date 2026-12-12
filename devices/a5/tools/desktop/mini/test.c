@@ -109,7 +109,8 @@ int main(void) {
   assert(!strcmp(calc.entry, "220"));
   press(HOME);
   press(STORE);
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < 6; i++) {
+    if(i==3)press(GAMETAB);
     press(PRICE + i);
     assert(installed[i]);
     press(PRICE + i);
@@ -117,13 +118,13 @@ int main(void) {
     press(HOME);
     press(STORE);
   }
-  puts("PASS controls, timers, UTF-8 edits, notes, arithmetic, three installs "
+  puts("PASS controls, timers, UTF-8 edits, notes, arithmetic, six installs "
        "and launches");
   for (int k = 0; k < 2; k++) {
     W = k ? 768 : 1024;
     H = k ? 984 : 728;
     int pages[] = {HOME,  SETTINGS, CALENDAR, CLOCK,  NOTES, CONTROL, LIBRARY,
-                   STORE, CODEX,    CALC,     SKETCH, FOCUS, CONVERT};
+                   STORE, CODEX,    CALC,     SKETCH, FOCUS, CONVERT, PAIRS, GLOW, TRIO};
     for (int j = 0; j < COUNT(pages); j++) {
       go(pages[j]);
       render();
@@ -143,14 +144,15 @@ int main(void) {
     render();
     press(CANCEL);
   }
-  go(STORE);
-  for (int i = 0; i < 3; i++) {
+  go(STORE); game_tab=false;
+  for (int i = 0; i < 6; i++) {
+    if(i==3)press(GAMETAB);
     press(REMOVE + i);
     assert(installed[i]);
     press(REMOVE + i);
     assert(!installed[i]);
   }
-  printf("PASS both orientations, all page and editor hit targets, three "
+  printf("PASS both orientations, all page and editor hit targets, six "
          "confirmed removals\n");
   return 0;
 }

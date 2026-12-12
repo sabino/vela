@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+if [ ! -r /usr/lib/libwebkit2gtk-4.1.so.0 ]; then
+    choice=$(printf '%s\n' 'Cancel' 'Install WebKit and dependencies' |
+        fuzzel --dmenu --index --lines 2 --prompt 'Browser setup  ') || exit 0
+    [ "$choice" = 1 ] || exit 0
+    if ! foot -m -T 'Vela Web setup' sh -c 'vela-install-web || { echo "Setup failed. Check Wi-Fi and free space. Press Enter."; read -r _; exit 1; }'; then exit 1; fi
+    test -r /usr/lib/libwebkit2gtk-4.1.so.0
+fi
+case "${1:-home}" in
+  preview)
+    # Only the project user may read the file. Never follow a link as root.
+    su -s /bin/sh -c 'cd /home/mini/Projects && test -f index.html && test ! -L index.html && head -c 1048576 index.html' codexmini |
+      /usr/local/libexec/vela-browser preview ;;
+  home|login) exec /usr/local/libexec/vela-browser "${1:-home}" ;;
+  *) exit 2 ;;
+esac

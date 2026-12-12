@@ -20,12 +20,19 @@ MINI_ART="$bundle/files/usr/local/share/cascadia-mini" MINI_CONFIG="$work/prefer
     files/usr/local/bin/cascadia-mini --render calculator 768 984 "$work/test.png"
 test -s "$work/test.png"
 case "${1:-}" in --check) echo 'Preflight passed'; exit 0;; "") ;; *) exit 2;; esac
+if id velaweb >/dev/null 2>&1; then
+    [ "$(id -u velaweb)" != 0 ] && [ "$(awk -F: '$1=="velaweb"{print $6}' /etc/passwd)" = /home/velaweb ] || exit 1
+else
+    [ ! -e /home/velaweb ] && [ ! -L /home/velaweb ] || exit 1
+    adduser -D -h /home/velaweb -s /sbin/nologin velaweb
+fi
 if id codexmini >/dev/null 2>&1; then
     [ "$(id -u codexmini)" != 0 ] && [ "$(awk -F: '$1=="codexmini"{print $6}' /etc/passwd)" = /home/mini ] || exit 1
 else
     [ ! -e /home/mini ] || { echo "Existing /home/mini left intact."; exit 1; }
     adduser -D -h /home/mini -s /bin/sh codexmini
 fi
+[ ! -L /home/mini ] && [ ! -L /home/mini/Projects ] && [ ! -L /home/velaweb ] || exit 1
 if [ ! -d /home/mini/Projects ]; then
     mkdir /home/mini/Projects
     chown codexmini:codexmini /home/mini/Projects
@@ -63,13 +70,16 @@ fi
 (cd files && find . -type f | sort) > "$work/sources"
 while IFS= read -r rel; do
     case "$rel" in
-        */share/cascadia-lockscreen/*|*/sbin/*) [ ! -s "/${rel#./}" ] || continue ;;
+        */share/cascadia-lockscreen/*) [ ! -s "/${rel#./}" ] || continue ;;
     esac
-    case "$rel" in */bin/*|*/sbin/*|*/libexec/*) mode=755 ;; *) mode=644 ;; esac
+    case "$rel" in */bin/*|*/sbin/*|*/libexec/*|*/post-bound/*|*/post-renew/*) mode=755 ;; *) mode=644 ;; esac
     put "files/$rel" "${rel#./}" "$mode"
 done < "$work/sources"
-if ! grep -q '/usr/local/bin/mini-start' /etc/xdg/labwc/autostart; then
-    cp /etc/xdg/labwc/autostart "$work/autostart"
+sed -e 's|^wvkbd-mobintl --hidden -H 300 -L 220.*|/usr/local/bin/kbd-toggle --hidden \&|' \
+    -e 's|^waybar |NO_AT_BRIDGE=1 waybar |' \
+    -e 's|] \&\& autorotate |] \&\& LABWC_PID=${LABWC_PID:-$(pidof labwc \| cut -d" " -f1)} /usr/local/bin/autorotate |' \
+    /etc/xdg/labwc/autostart > "$work/autostart"
+if ! grep -q '/usr/local/bin/mini-start' "$work/autostart"; then
     if ! grep -q '/usr/local/sbin/cascadia-osd-keys' "$work/autostart"; then
         printf '\n/usr/local/sbin/cascadia-osd-keys >/tmp/cascadia-osd-keys.log 2>&1 &\n' >> "$work/autostart"
     fi
@@ -77,6 +87,8 @@ if ! grep -q '/usr/local/bin/mini-start' /etc/xdg/labwc/autostart; then
         printf '\n/usr/local/sbin/cascadia-idle-lock --watch >/tmp/cascadia-idle-lock.log 2>&1 &\n' >> "$work/autostart"
     fi
     printf '\n# Vela\n/usr/local/bin/mini-start >>/tmp/cascadia-mini.log 2>&1 &\n' >> "$work/autostart"
+fi
+if ! cmp -s "$work/autostart" /etc/xdg/labwc/autostart; then
     put "$work/autostart" etc/xdg/labwc/autostart 755
 fi
 (umask 022; mkdir -p /etc/cascadia)

@@ -1,0 +1,243 @@
+static void chat_body(int x, int y, int w, int h, const char *s) {
+  PangoLayout *p = pango_cairo_create_layout(g);
+  pango_font_description_set_absolute_size(font, 18 * PANGO_SCALE);
+  pango_font_description_set_weight(font, PANGO_WEIGHT_NORMAL);
+  pango_layout_set_font_description(p, font);
+  pango_layout_set_width(p, (w - 68) * PANGO_SCALE);
+  pango_layout_set_wrap(p, PANGO_WRAP_WORD_CHAR);
+  pango_layout_set_spacing(p, 5 * PANGO_SCALE);
+  pango_layout_set_text(p, s, -1);
+  int height;
+  pango_layout_get_pixel_size(p, NULL, &height);
+  chat.offset = CLAMP(chat.offset, 0, MAX(0, height - h));
+  cairo_save(g);
+  cairo_rectangle(g, x, y, w - 66, h);
+  cairo_clip(g);
+  cairo_move_to(g, x, y - chat.offset);
+  src(INK, 1);
+  pango_cairo_show_layout(g, p);
+  cairo_restore(g);
+  g_object_unref(p);
+  if (height > h && h >= 96) {
+    button(RESULT_UP, x + w - 52, y, 50, 44, BG, BLUE, "Up");
+    button(RESULT_DOWN, x + w - 52, y + h - 44, 50, 44, BG, BLUE, "Dn");
+  }
+}
+static void chat_view(void) {
+  if (chat.view == SHOW_ACCOUNT) {
+    codex_view();
+    button(SHOW_CHAT, W - 149, 15, 124, 48, WHITE, BLUE, "Chat");
+    return;
+  }
+  bool composing = edit == CODEX;
+  header("Codex", WHITE, INK);
+  if (!composing) {
+    button(NEW_CHAT, W - 135, 15, 113, 48, BG, BLUE, "New chat");
+  } else
+    button(SAVE, W - 141, 15, 120, 48, BG, BLUE, "Done");
+  int w = MIN(W - 80, 760), x = (W - w) / 2;
+  if (chat.view == RECORD_INFO) {
+    button(SHOW_CHAT, x, 94, 110, 47, BG, BLUE, "‹  Chat");
+    int y = H / 2 - 78;
+    bool recording = chat.task == CAPTURE, working = chat.task == TRANSCRIBE;
+    for (int i = -10; i <= 10; i++) {
+      double h = 7 + fabs(32 * sin(i * .77 + .2)) * cos(i * .108);
+      line(W / 2 + i * 12, y - h - 52, W / 2 + i * 12, y + h - 52, 6,
+           recording ? 0xf24372 : 0x396af1, 1);
+    }
+    txt(W / 2, y + 38, 35, 670, INK, C, w,
+        recording  ? "Listening…"
+        : chat.wav ? "Recording ready"
+        : working  ? "Transcribing…"
+                   : "Dictate a message");
+    txt(W / 2, y + 99, 18, 510, MUTED, C, w,
+        "Record up to eight seconds. Transcribe sends your audio to OpenAI.");
+    txt(W / 2, y + 130, 17, 470, MUTED, C, w,
+        "You can review the text before sending it to Codex.");
+    if (!chat.task)
+      button(chat.wav ? UPLOAD : RECORD, W / 2 - 150, y + 174, 300, 60, BLUE,
+             WHITE, chat.wav ? "Transcribe" : "Record");
+    if (chat.task || chat.wav)
+      button(DISCARD, W / 2 - 105, y + 250, 210, 47, BG, 0xc63050, "Discard");
+    txt(W / 2, H - 62, 16, 530, MUTED, C, w, chat.state);
+    return;
+  }
+  if (chat.view == SHOW_RECENT) {
+    button(SHOW_CHAT, x, 97, 110, 47, BG, BLUE, "‹  Chat");
+    txt(x, 207, 33, 680, INK, L, w, "Recent conversations");
+    txt(x, 250, 17, 520, MUTED, L, w, chat.state);
+    for (int i = 0; i < chat.count; i++)
+      row(x, 291 + 69 * i, w, chat.names[i], "", PICK_CHAT + i);
+    return;
+  }
+  int cy = H - (composing ? 365 : 160);
+  bool empty = !*chat.question && !*chat.reply;
+  if (!composing) {
+    const int shortcuts[] = {SHOW_RECENT, PROJECT, PREVIEW, SHOW_ACCOUNT};
+    const char *labels[] = {"History", "Files", "Preview site", "Account"};
+    for (int i = 0; i < 4; i++)
+      button(shortcuts[i], x + i * w / 4, 87, w / 4 - 7, 46, BG, 0x30436d,
+             labels[i]);
+    if (empty) {
+      int y = 178 + (H - 728) / 3;
+      for (int i = 3; i; i--)
+        dot(W / 2, y + 44, 47 + 10 * i, 0x446bff, .035);
+      icon(CODEX, W / 2, y + 44, 78);
+      txt(W / 2, y + 145, 36, 665, INK, C, w, "What should we make?");
+      txt(W / 2, y + 186, 17, 480, MUTED, C, w,
+          "Your workspace is on this iPad. Codex runs when you ask.");
+      const char *titles[] = {"Build a page", "Explain this", "Plan a project"};
+      const char *captions[] = {"An offline checklist", "Explore my files",
+                                "Start with a sketch"};
+      for (int i = 0; i < 3; i++) {
+        int xx = x + i * w / 3, yy = y + 239;
+        box(xx, yy, w / 3 - 9, 102, 22,
+            (Color[]){0xeaf3ff, 0xeff8f5, 0xf5f0ff}[i], 1);
+        txt(xx + 17, yy + 35, 18, 665,
+            (Color[]){0x105ac1, 0x007c6d, 0x7045c9}[i], L, w / 3 - 39,
+            titles[i]);
+        txt(xx + 17, yy + 68, 15, 480, MUTED, L, w / 3 - 38, captions[i]);
+        hit(START_BUILD + i, xx, yy, w / 3 - 9, 102);
+      }
+    }
+  }
+  if (!empty) {
+    int top = composing ? 80 : 155;
+    box(x + w * .13, top, w * .87, 58, 23, 0xe9f1ff, 1);
+    txt(x + w - 22, top + 29, 17, 550, INK, R, w * .87 - 42, chat.question);
+    icon(CODEX, x + 15, top + 97, 30);
+    txt(x + 42, top + 97, 16, 665, INK, L, w - 60, "Codex");
+    chat_body(x, top + 130, w, cy - top - 143,
+              *chat.reply ? chat.reply : chat.state);
+  } else if (composing) {
+    txt(W / 2, cy - 110, 25, 620, INK, C, w,
+        "Describe what you want to build.");
+    txt(W / 2, cy - 68, 17, 470, MUTED, C, w,
+        "Leave passwords and private files out of your prompt.");
+  }
+  box(x, cy, w, 80, 30, 0xf0f3f9, 1);
+  const char *s = composing ? input : draft;
+  if (*s || composing) {
+    char *value = g_strconcat(s, composing ? "|" : "", NULL);
+    paragraph(x + 23, cy + 14, w - 248, 52, value, 18);
+    g_free(value);
+  } else
+    txt(x + 24, cy + 40, 19, 480, MUTED, L, w - 226, "Ask Codex");
+  hit(WRITE_CHAT, x, cy, w - 212, 80);
+  if (chat.task)
+    button(STOP_CHAT, x + w - 132, cy + 12, 118, 56, 0xca3350, WHITE, "Stop");
+  else {
+    button(RECORD_INFO, x + w - 211, cy + 12, 87, 56, WHITE, BLUE, "Voice");
+    button(SEND_CHAT, x + w - 113, cy + 12, 100, 56, BLUE, WHITE, "Send");
+  }
+  if (composing)
+    keypad();
+  else
+    txt(W / 2, cy + 111, 15, 510, MUTED, C, w,
+        *chat.state ? chat.state
+        : logged_in ? "Projects  ·  Workspace access  ·  Online service"
+                    : "Open Account to sign in. Messages are sent to OpenAI.");
+}
+static void chat_action(int id) {
+  if (id == RESULT_UP || id == RESULT_DOWN) {
+    chat.offset += id == RESULT_UP ? -82 : 82;
+    return;
+  }
+  if (edit == CODEX && id != WRITE_CHAT)
+    commit_edit();
+  if (id == STOP_CHAT) {
+    stop_turn();
+    return;
+  }
+  if (id == DISCARD || id == SHOW_CHAT) {
+    interrupt_audio();
+    chat.view = 0;
+    return;
+  }
+  if (chat.task) {
+    message("Wait for the current task or tap Stop.");
+    return;
+  }
+  if (id == NEW_CHAT) {
+    interrupt_audio();
+    chat.view = 0;
+    chat.offset = 0;
+    *chat.thread = *chat.question = *chat.reply = *chat.state = *draft = 0;
+    return;
+  }
+  if (id == SHOW_ACCOUNT) {
+    prefs();
+    chat.view = id;
+    return;
+  }
+  if (id == DEVICE_URL) {
+    launch("vela-web", "login");
+    return;
+  }
+  if (id == PREVIEW) {
+    launch("vela-web", "preview");
+    return;
+  }
+  if (id == WRITE_CHAT || (id >= START_BUILD && id <= START_MAP)) {
+    if (edit == CODEX)
+      return;
+    edit = CODEX;
+    shift = symbol = false;
+    const char *examples[] = {
+        "Make a self-contained checklist in index.html. Use large touch "
+        "controls. No external resources.",
+        "Explain the files in Projects and suggest one improvement. Do not "
+        "change anything yet.",
+        "Plan a small drawing app for this iPad. Keep it lightweight."};
+    g_strlcpy(input, id == WRITE_CHAT ? draft : examples[id - START_BUILD],
+              sizeof input);
+    return;
+  }
+  if (id == RECORD_INFO) {
+    chat.view = id;
+    *chat.state = 0;
+    return;
+  }
+  if (id == RECORD) {
+    begin_chat(CAPTURE);
+    return;
+  }
+  if (id == UPLOAD && chat.wav) {
+    begin_chat(TRANSCRIBE);
+    return;
+  }
+  if (id == SHOW_RECENT) {
+    chat.view = id;
+    chat.count = 0;
+    begin_chat(HISTORY);
+    return;
+  }
+  if (id >= PICK_CHAT && id < PICK_CHAT + chat.count) {
+    safe_text(chat.thread, sizeof chat.thread, chat.ids[id - PICK_CHAT]);
+    chat.offset = 0;
+    begin_chat(REOPEN);
+    return;
+  }
+  if (id == SEND_CHAT) {
+    if (!*g_strstrip(draft)) {
+      message("Enter a message first.");
+      return;
+    }
+    prefs();
+    if (!logged_in && !offline) {
+      chat.view = SHOW_ACCOUNT;
+      message("Your draft is saved. Sign in to send.");
+      return;
+    }
+    if (offline) {
+      message("The preview cannot send messages.");
+      return;
+    }
+    safe_text(chat.question, sizeof chat.question, draft);
+    chat.offset = 0;
+    *chat.reply = 0;
+    begin_chat(ASK);
+    if (chat.task)
+      *draft = 0;
+  }
+}

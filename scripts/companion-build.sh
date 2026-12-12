@@ -1,0 +1,11 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+out="devices/a5/build/mini/arm"
+mkdir -p "$out"
+docker run --rm --network none --platform linux/arm/v7 -v "$PWD/native":/src:ro -v "$PWD/$out":/out -w /src "${VELA_IMAGE:-vela-arm-test:local}" sh -ec '
+flags="-O2 -s -Wall -Wextra -Werror -Wno-unused-parameter -fstack-protector-strong -Wl,-z,relro,-z,now"
+cc $flags autorotate.c -o /out/autorotate
+cc $flags web.c -o /out/vela-browser $(pkg-config --cflags --libs gtk+-3.0) -ldl
+cc $flags dictate.c -o /out/vela-dictate $(pkg-config --cflags --libs libcurl json-c)
+'

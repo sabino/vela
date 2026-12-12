@@ -1,0 +1,164 @@
+diff --git a/devices/a5/patches/tree/0008-dwc2-nak-idle-out-endpoints.patch b/devices/a5/patches/tree/0008-dwc2-nak-idle-out-endpoints.patch
+new file mode 100644
+--- /dev/null
++++ b/devices/a5/patches/tree/0008-dwc2-nak-idle-out-endpoints.patch
+@@ -0,0 +1,66 @@
++dwc2 gadget: an OUT endpoint NAKs whenever it has no request queued.
++
++dwc2_hsotg_ep_enable set NAK only on isochronous OUT endpoints, and in
++descriptor DMA nothing set it when an OUT endpoint's queue ran empty
++(buffer DMA sets it in hardware when a transfer completes; descriptor
++DMA only from core 2.93a, with DCFG.EnDevOutNak, which this driver does
++not set).  Such an endpoint takes a host packet into the RxFIFO all OUT
++endpoints share, and in DMA mode nothing can take it out: RXFLVL stays
++on and every OUT endpoint stops (ECM, EP0 SETUPs) until a VBUS cycle
++resets the core.  Measured on the iPad mini, core 2.72a, descriptor DMA,
++2026-12-05: one byte into the never-opened ACM port of g_cdc; and, with
++the port opened and closed once on the device (u_serial leaves 16
++requests and queues none while closed), the 17th AT command.  With this
++patch both pass, and ModemManager's probes; a burst (64 KB at once into
++the closed port) still gets a packet in before the driver's NAK on that
++core in descriptor DMA -- see 0009.
++
++diff --git a/drivers/usb/dwc2/gadget.c b/drivers/usb/dwc2/gadget.c
++--- a/drivers/usb/dwc2/gadget.c
+++++ b/drivers/usb/dwc2/gadget.c
++@@ -1754,8 +1754,22 @@
++ 		dwc2_hsotg_start_req(hsotg, hs_ep, hs_req, false);
++ 		return;
++ 	}
++-	if (!hs_ep->isochronous)
+++	if (!hs_ep->isochronous) {
+++		/*
+++		 * Nothing more queued: an OUT endpoint NAKs again until
+++		 * something is (see dwc2_hsotg_ep_enable).  Buffer DMA sets
+++		 * that NAK in hardware when a transfer completes; descriptor
+++		 * DMA does not before core 2.93a (DCFG.EnDevOutNak), and a
+++		 * function may queue nothing for a while: u_serial queues none
+++		 * while its tty is closed, so 16 packets into a closed ACM port
+++		 * used up its requests and the 17th stopped all OUT traffic.
+++		 * A packet right behind the last one can still get in before
+++		 * this NAK; such a core is safe only in buffer DMA.
+++		 */
+++		if (!dir_in && hs_ep->index)
+++			dwc2_set_bit(hsotg, DOEPCTL(hs_ep->index), DXEPCTL_SNAK);
++ 		return;
+++	}
++ 
++ 	if (dir_in) {
++ 		dev_dbg(hsotg->dev, "%s: No more ISOC-IN requests\n",
++@@ -4291,6 +4305,21 @@
++ 			epctrl |= DXEPCTL_CNAK;
++ 	}
++ 
+++	/*
+++	 * An OUT endpoint NAKs whenever it has no request: here until the first
+++	 * is queued (dwc2_hsotg_start_req clears the NAK when it starts one),
+++	 * and in dwc2_gadget_start_next_request when its queue runs empty.
+++	 * Without it only isochronous OUT endpoints did, and the core takes a
+++	 * packet for an endpoint that has no buffer -- u_serial queues none
+++	 * until its tty is opened.  In DMA mode nothing takes that packet out
+++	 * of the RxFIFO every OUT endpoint shares, so all OUT traffic stops,
+++	 * EP0's SETUPs included, until a core reset; a USB reset does not
+++	 * clear it.  Seen on the iPad mini (descriptor DMA, core 2.72a): one
+++	 * byte into the never-opened ACM port of g_cdc stopped its network.
+++	 */
+++	if (!dir_in)
+++		epctrl |= DXEPCTL_SNAK;
+++
++ 	dev_dbg(hsotg->dev, "%s: write DxEPCTL=0x%08x\n",
++ 		__func__, epctrl);
++ 
+diff --git a/devices/a5/patches/tree/0009-dwc2-a5-buffer-dma.patch b/devices/a5/patches/tree/0009-dwc2-a5-buffer-dma.patch
+new file mode 100644
+--- /dev/null
++++ b/devices/a5/patches/tree/0009-dwc2-a5-buffer-dma.patch
+@@ -0,0 +1,37 @@
++dwc2 (A5): the gadget uses buffer DMA, not descriptor DMA.
++
++In descriptor DMA the A5's core (2.72a) does not NAK a bulk OUT endpoint
++when a transfer completes: DCFG.EnDevOutNak, which does, came in core
++2.93a, and here the bit reads back 0 (written at run time, 2026-12-05).
++So when a function stops queueing requests -- u_serial with its tty
++closed -- a packet sent right behind the last request lands in the
++RxFIFO all OUT endpoints share with nowhere to go, and all OUT traffic
++stops until the cable is replugged; 0008's NAK from the driver comes
++microseconds too late for a burst.  Buffer DMA sets the NAK in hardware.
++Measured on the iPad mini 2026-12-05, kernel with 0008, switched at run
++time: 64 KB at once into the ACM port, opened and closed once on the
++iPad, stopped the link in descriptor DMA; in buffer DMA it was refused
++after u_serial's 16 requests and the link lived.  Cost, same boot,
++descriptor -> buffer DMA: TCP over the ECM link 9.87 -> 9.12 MB/s
++host->iPad and 7.71 -> 7.64 MB/s iPad->host; the ACM port 8.25 -> 6.36
++and 7.22 -> 6.22 MB/s.
++
++diff --git a/drivers/usb/dwc2/params.c b/drivers/usb/dwc2/params.c
++--- a/drivers/usb/dwc2/params.c
+++++ b/drivers/usb/dwc2/params.c
++@@ -121,6 +121,15 @@
++ 
++ 	p->power_down = DWC2_POWER_DOWN_PARAM_NONE;
++ 	p->no_clock_gating = true;
+++	/*
+++	 * Buffer DMA, not descriptor DMA.  In descriptor DMA this core (2.72a)
+++	 * does not NAK a bulk OUT endpoint when a transfer completes -- only
+++	 * 2.93a+ can (DCFG.EnDevOutNak; here the bit reads back 0) -- so a
+++	 * packet the host sends right behind the last queued request has
+++	 * nowhere to go and stops all OUT traffic: 64 KB at once into the
+++	 * closed ACM port did.  Buffer DMA sets that NAK in hardware.
+++	 */
+++	p->g_dma_desc = false;
++ }
++ 
++ static void dwc2_set_socfpga_agilex_params(struct dwc2_hsotg *hsotg)
+diff --git a/devices/a5/patches/tree/0010-dwc2-resume-without-low-power-state.patch b/devices/a5/patches/tree/0010-dwc2-resume-without-low-power-state.patch
+new file mode 100644
+--- /dev/null
++++ b/devices/a5/patches/tree/0010-dwc2-resume-without-low-power-state.patch
+@@ -0,0 +1,46 @@
++dwc2 gadget: back to L0 on resume when the suspend entered no low-power state.
++
++In device mode the wakeup handler leaves L2 only through partial power
++down or clock gating, and the A5 uses neither (power_down NONE,
++no_clock_gating; see dwc2_set_s5l8940x_params).  So after the host
++suspends the bus and resumes it, the driver stays in L2 with the core
++awake: dwc2_hsotg_ep_queue() returns -EAGAIN for every request, the
++reply to the host's GET_STATUS fails ('dwc2_hsotg_send_reply: cannot
++queue req', then 'dwc2_hsotg_enqueue_setup: failed queue (-11)'), and
++the gadget's resume is never called, so u_ether keeps its tx queue
++stopped.  A Linux host answers the stalled GET_STATUS with a
++reset-resume, and the A5's 'USB reset out of L0' path then restarts the
++session; without that reset the link stays dead until the cable is
++replugged.  The iPad's network was found dead after the PC had suspended
++overnight, with 'cannot queue req' logged at the resume and the iPad's
++tx frozen.  Reproduced on the iPad mini 2026-12-05 by runtime-suspending
++its USB device from the PC for 5 s (stage4/dwc2-suspend-test.sh): the
++same errors at the resume, then the host's reset and a new session.
++Mainline (2026-12) has the same handler.  Fix: if the driver is still in
++L2 after those two, set L0 and call the gadget's resume, in that order.
++
++diff --git a/drivers/usb/dwc2/core_intr.c b/drivers/usb/dwc2/core_intr.c
++--- a/drivers/usb/dwc2/core_intr.c
+++++ b/drivers/usb/dwc2/core_intr.c
++@@ -462,6 +462,21 @@
++ 			    DWC2_POWER_DOWN_PARAM_NONE && hsotg->bus_suspended &&
++ 			    !hsotg->params.no_clock_gating)
++ 				dwc2_gadget_exit_clock_gating(hsotg, 0);
+++
+++			/*
+++			 * Neither of the above when the suspend entered no
+++			 * low-power state (power_down NONE with no_clock_gating):
+++			 * the core is awake and only the driver still says L2, in
+++			 * which dwc2_hsotg_ep_queue() refuses every request -- the
+++			 * reply to the host's GET_STATUS after the resume, the next
+++			 * SETUP, and u_ether's queue stays stopped because the
+++			 * gadget's resume is never called.  L0 first, then resume,
+++			 * so that the resume callback can queue requests.
+++			 */
+++			if (hsotg->lx_state == DWC2_L2 && !hsotg->in_ppd) {
+++				hsotg->lx_state = DWC2_L0;
+++				call_gadget(hsotg, resume);
+++			}
++ 		} else {
++ 			/* Change to L0 state */
++ 			hsotg->lx_state = DWC2_L0;
