@@ -1,0 +1,17 @@
+<section class="intro"><span class="eyebrow">Vela &nbsp; / &nbsp; Collection 01</span><h1>App Store</h1><p>Six native apps for your mini. No account needed. Tap a screenshot to see it full size or open an app’s details for tips.</p>
+<div class="chips" aria-label="Filter the collection" hidden><button aria-pressed="true" data-filter="All">All six</button><button aria-pressed="false" data-filter="Tool">Tools</button><button aria-pressed="false" data-filter="Game">Games</button></div></section>
+<section class="cards" aria-label="Apps and games" style="margin-top:0"><!--cards--></section>
+<section class="steps" id="on-ipad"><h2>Install on your iPad</h2>
+<ol><li>Start with <a href="install.html">Vela 1.0</a>. Open <strong>App Store</strong> on Home and choose <strong>Apps</strong> or <strong>Games</strong>.</li>
+<li>Tap <strong>Get</strong>. Tools install locally. Games download over HTTPS when connected. The store checks the SHA-256 hash pinned in the desktop and uses the verified local copy if needed.</li>
+<li>Tap <strong>Open</strong> or return Home. To uninstall, tap <strong>Remove</strong> and then <strong>Confirm</strong>.</li></ol>
+<p>The .pkg downloads on this site are the exact ARM modules for developers and offline inspection. The desktop accepts only its reviewed builds. A browser download alone does not install an app.</p>
+<p><a href="apps/index.json">Package manifest</a> · <a href="sdk.html">Build a new app</a></p></section>
+<script>
+const chips=document.querySelector('.chips')
+chips.hidden=false
+for(const button of chips.children)button.onclick=()=>{
+  for(const item of chips.children)item.setAttribute('aria-pressed',item===button)
+  for(const app of document.querySelectorAll('article'))app.hidden=button.dataset.filter!=='All'&&app.dataset.kind!==button.dataset.filter
+}
+</script>

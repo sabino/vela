@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vela · Install for iPad mini</title>
+<meta name="description" content="A native ARMv7 desktop, touch apps, games and a Codex workspace for the first iPad mini running Cascadia Linux.">
+<link rel="icon" href="vela.svg"><link rel="stylesheet" href="style.css"></head>
+<body><header><nav aria-label="Main"><a class="brand" href="index.html"><img src="vela.svg" alt="">Vela</a>
+<div><a href="index.html">Overview</a><a href="store.html">App Store</a><a href="guide.html">Guide</a><a href="sdk.html">SDK</a></div><a class="btn small" href="install.html" aria-current="page">Install Vela</a></nav></header>
+<main><section class="intro"><span class="eyebrow">Version 1.0.0 &nbsp; / &nbsp; Hardware preview</span><h1>Install Vela</h1><p>For an original Wi-Fi iPad mini (P105) already running <a href="https://github.com/rzxvx/Project-Cascadia">Project Cascadia</a> Alpine ARMv7 with labwc. This installer adds the desktop to Linux. It cannot boot a stock iOS device or partition storage.</p></section>
+<section class="steps" id="host"><h2>From your computer</h2><p>Windows, macOS and Linux use the same Python 3 script and OpenSSH. Put your iPad and computer on the same network, or use an existing USB network connection. Confirm the iPad’s SSH host key through a trusted connection.</p>
+<div class="actions"><a class="btn" href="install.py" download>Download install.py</a><a href="https://github.com/sabino/vela/blob/main/docs/install.py">Read the script ↗</a></div>
+<p>In your download folder, replace <code>IPAD_ADDRESS</code> with the iPad’s address or SSH alias. Use <code>py -3</code> in place of <code>python3</code> on Windows if needed.</p>
+<pre>python3 install.py IPAD_ADDRESS</pre><p>Add <code>-i PATH_TO_SSH_KEY</code> for a specific identity, <code>--check</code> for preflight only, or <code>--archive vela-armv7.tar.gz</code> to use a local copy. The host downloads and verifies the bundle before transferring it over SSH. The tablet checks again before unpacking.</p></section>
+<section class="steps" id="device"><h2>On the iPad itself</h2><p>Open Terminal on Cascadia as root. Check the clock, Wi-Fi and available space. Allow about 300 MiB for staging, the desktop and a backup of an earlier installation. WebKit needs additional space.</p>
+<pre>python3 -c 'import urllib.request as u; u.urlretrieve("https://raw.githubusercontent.com/sabino/vela/main/docs/install.sh","/root/vela-install.sh")' &amp;&amp; sh /root/vela-install.sh</pre>
+<p>Or download <a href="install.sh" download>install.sh</a>, inspect it, then run <code>sh install.sh</code>. Python 3 downloads the pinned release using HTTPS. Use <code>sh install.sh --check</code> for the renderer and CLI preflight.</p></section>
+<section class="steps"><h2>Start and recover</h2><p>Keep the recovery command printed at the end. The installer leaves the current session running. Start the next normal labwc session to switch. In the desktop Terminal, run <code>mini-check</code> to verify Codex workspace restrictions on your kernel before signing in.</p>
+<p>To revert, run the printed <code>sh /root/mini-before.XXXXXX/restore</code> with your actual directory and start a fresh session. Restore the newest installation first. Your notes, preferences, projects and the two service accounts remain. Sign out of Codex before retiring the device. Optional Alpine packages such as WebKit stay installed.</p></section>
+<section class="steps"><h2>Release files</h2><p><a href="https://github.com/sabino/vela/releases/download/v1.0.0/vela-armv7.tar.gz">ARMv7 release · about 32 MiB</a> · <a href="SHA256SUMS">SHA-256 manifest</a></p><pre>ad1d79a8f0b14a0debc16f8e17744f2dba68ad3f617ca85bfa48abfba152912a</pre><p>The installer skips kernel and boot changes. Check the <a href="guide.html#checks">test record and known limitations</a> before installing.</p></section>
+</main>
+<footer><a href="https://github.com/sabino/vela">Source on GitHub ↗</a><a href="https://github.com/sabino/vela/releases/tag/v1.0.0">Releases</a><a href="https://github.com/sabino/vela/blob/main/UPSTREAM.md">Cascadia changes</a><a href="guide.html#checks">Test results</a><a href="apps/index.json">Catalog JSON</a>
+<p>Vela 1.0 · Hardware preview for P105. Independent Linux project built on Project Cascadia. Screens captured from ARMv7 programs in emulation using sample data.</p></footer></body></html>
