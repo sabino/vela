@@ -8,16 +8,7 @@ Physical installation is pending. All screenshots were captured from ARM program
 
 ## Install and recover
 
-The package is cascadia-mini-armv7.tar.gz. Only use it on this target. Verify the outer archive against SHA256SUMS from the original delivery. The internal manifest detects corruption and is not a signature. Stage on persistent storage with room for the 33 MiB archive, roughly 101 MiB extracted, installed files and backups. Existing charging artwork and power helpers are reused when present.
-
-From a trusted host with an already verified SSH key, run the following. Replace HOST and the archive path as needed. CASCADIA_KEY defaults to ~/.ssh/cascadia. The helper checks the P105 compatible string and architecture. It never searches the network, reboots the tablet or schedules a deferred installation.
-
-```sh
-./deploy.sh --check HOST /path/to/cascadia-mini-armv7.tar.gz
-./deploy.sh --install HOST /path/to/cascadia-mini-armv7.tar.gz
-```
-
-Alternatively, extract into an empty directory on the iPad and use a root shell there.
+Use the [Vela installer](https://sabino.pro/vela/install.html) or verify vela-armv7.tar.gz against the release SHA256SUMS. Extract a trusted archive into a new root-only directory on the P105 and run the following.
 
 ```sh
 sh install --check
@@ -34,21 +25,22 @@ To restore files, run the exact printed command, for example sh /root/mini-befor
 ## Operations
 
 * Home uses the existing labwc work area and the Wayland foreign-toplevel protocol. One short Home release asks it to minimize external windows. Long Home retains rotation lock and three presses retain the original task list. The top bar and the bottom gesture offer alternatives. The lock is a gesture guard with no passcode.
-* Settings includes Lock Screen, Display, Battery, Wi-Fi, Bluetooth, Codex, Desktop and About. A confirmed Desktop selection changes the next boot only. Keep labwc selected to use Mini. The optional existing Catacomb desktop has its own behavior.
+* Settings includes Lock Screen, Display, Battery, Wi-Fi, Bluetooth, Codex, Desktop and About. A confirmed Desktop selection changes the next boot only. Keep labwc selected to use Vela. The optional existing Catacomb desktop has its own behavior.
 * Search opens fuzzel. Files and Terminal use PCManFM and foot. Wi-Fi, Bluetooth and rotation use the existing helpers. The touch editors in Notes and Settings work independently of wvkbd. Tab moves between controls, Enter activates and Escape cancels an edit or returns Home.
 * The client accepts cascadia-mini home, settings, controls, library, calculator, notes, clock, calendar, store and codex. Its private datagram socket lives under XDG_RUNTIME_DIR. Home repaints on input and at the minute boundary. Stopwatch and Focus update once a second while visible. Lock and unlock are detected through /run/cascadia-screen-locked. When dark, the resident lock client waits for a wake notification. The charging sweep uses partial damage at an 80 ms interval while visible.
 * State lives in /etc/cascadia. The timer files are lock-timeout-seconds and lock-screen-timeout-seconds. The defaults are 30 and 10. The files double-tap-wake, dim-wallpaper and reduce-motion store switches. The lock-design values 0, 1 and 2 select Automatic, Glass and Battery. The display name is lock-screen-name. The five UTF-8 notes are mini-note-0 through mini-note-4. Treat all as local plaintext.
-* The offline store copies three native packages from /usr/local/share/cascadia-mini into the private mini-apps directory. It never fetches or runs third-party packages. Sketch is temporary. Clock and Focus have no alarm. The Calendar is a date viewer.
+* The store checks six pinned modules. Utilities install locally. Games can download over HTTPS and have a bundled fallback in /usr/local/share/cascadia-mini. Sketch is temporary. Clock and Focus have no alarm. The Calendar is a date viewer.
 * Use the Codex button or mini-codex status, login, new, resume, files or logout. The launcher uses a clean environment and an unprivileged account with /home/mini/Projects and /home/mini/.codex. The terminal runs locally. Online inference requires network access and independent device sign-in. A file indicator does not prove a live sign-in. Use Check sign-in. Treat prompts, files and tool results as potentially shared. Grant approvals deliberately. Exit a session to reclaim memory.
 * For a problem, inspect /tmp/cascadia-mini.log, /tmp/waybar.log, /tmp/cascadia-idle-lock.log and /tmp/cascadia-osd-keys.log. A previous Settings program is preserved as /usr/local/libexec/cascadia-settings-legacy when available.
 
 ## Build and verify
 
-Run commands from devices/a5/tools/desktop/mini. The sources use Wayland protocols, Cairo, Pango, Fontconfig, GLib and xkbcommon. The wallpaper is generated from silk.c. The Inter font and license are supplied under devices/a5/build/mini/assets in the source archive. The old charging generator needs Python, PyGObject, GTK 3 bindings and pycairo on the build host only. The running shell uses native C.
+Run commands from devices/a5/tools/desktop/mini. The sources use Wayland scanner and protocols, Cairo, Pango, Fontconfig, GLib, xkbcommon, libcurl and json-c. The wallpaper is generated from silk.c. The Inter font and license are supplied under assets at the top level of the checkout. The old charging generator needs Python, PyGObject, GTK 3 bindings and pycairo on the build host only. The running shell uses native C.
 
 ```sh
 ./build-assets.sh
 ./build.sh
+cp ../../../build/mini/host/*.pkg ../../../build/mini/assets/
 ./check.sh
 export ARM_SYSROOT=/path/to/armv7-alpine-sysroot
 export CASCADIA_ROOT=/srv/cascadia-root
@@ -66,6 +58,7 @@ Codex uses the upstream 0.106.0 source tag and a narrow patch to seccompiler and
 ```sh
 ./port/build.sh /path/to/empty-build "$ARM_SYSROOT"
 python3 port/smoke.py "$B/arm/codex"
+(cd ../../../../.. && docker build --platform linux/arm/v7 -t vela-arm-test:local -f scripts/Dockerfile . && scripts/companion-build.sh)
 ./bundle.sh
 ```
 
@@ -74,3 +67,10 @@ The final command prints a directory containing the installer, restore script, t
 The VM integration test uses a signed Alpine armv7 BusyBox static package and Debian armhf installer kernel with the hashes recorded in port/vm/SHA256SUMS. The kernel originally came from https://deb.debian.org/debian/dists/stable/main/installer-armhf/current/images/netboot/vmlinuz and may rotate. Build port/reply.c with the ARM compiler. Build port/vm/Dockerfile as cascadia-mini-armtest:local. From a scratch folder with those two test inputs at their listed paths, run port/vm/check.sh with absolute paths to the ARM Codex, the compiled reply program and the ARM musl loader. The VM has no NIC. Its hardcoded loopback replies exercise a real shell write and the tool response, without an account or external inference. See port/vm/verified.txt.
 
 The guide generator takes a PDF output path and needs ReportLab, Noto Sans and the DejaVu Sans Mono font from the Alpine root. Captures are in devices/a5/build/mini/shots in the source archive.
+
+
+## Distribution
+
+Use scripts/publish-bundle.sh from the repository root after building the ARM shell, button daemon, Codex, assets and browser companions. It verifies all six module copies and creates the release archive and pinned installer scripts. Regenerate Pages with python3 scripts/site.py. Use node scripts/guide.cjs with playwright-core and Chromium on a development workstation for the PDF. See the [test record](../../../../../VERIFICATION.md).
+
+The platform helpers are overlaid by the installer. The browser launches as velaweb and requires WebKitGTK 4.1 from the user's Alpine repositories. The companion build requires Docker with ARMv7 binfmt on non-ARM hosts. The app server uses the unprivileged mini-session wrapper. Physical voice input requires the separate microphone driver.
