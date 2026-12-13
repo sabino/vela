@@ -129,6 +129,16 @@ int main(void) {
       go(pages[j]);
       render();
     }
+    go(CODEX);
+    press(SHOW_ACCOUNT);
+    press(SHOW_SETUP);
+    assert(chat.view == SHOW_SETUP);
+    for (shell_check = -1; shell_check <= 1; shell_check++)
+      render();
+    shell_check = 0;
+    press(SHOW_ACCOUNT);
+    press(SHOW_CHAT);
+    assert(!chat.view);
     int panels[] = {PADLOCK, DISPLAY, BATTERY, WIFI, BT, CODEX, APPS, INFO};
     go(SETTINGS);
     for (int j = 0; j < COUNT(panels); j++) {

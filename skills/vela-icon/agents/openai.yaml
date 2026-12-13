@@ -1,0 +1,6 @@
+interface:
+  display_name: "Design an icon"
+  short_description: "Draw custom icons and check both orientations"
+  default_prompt: "Use $vela-icon to draw a clear icon for my reading list."
+policy:
+  allow_implicit_invocation: true

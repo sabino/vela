@@ -1,0 +1,6 @@
+interface:
+  display_name: "Build an app"
+  short_description: "Create, test and install an iPad touch app"
+  default_prompt: "Use $vela-app-builder to make and install a daily habit tracker."
+policy:
+  allow_implicit_invocation: true

@@ -4,9 +4,9 @@ export HOME=/home/mini CODEX_HOME=/home/mini/.codex TOKIO_WORKER_THREADS=2
 id
 codex --version
 codex login status
-codex sandbox linux -- /bin/sh -c 'id; grep -E "NoNewPrivs|Seccomp" /proc/self/status; if touch blocked; then exit 12; else echo WRITE_DENIED; fi'
+codex sandbox -- /bin/sh -c 'id; grep -E "NoNewPrivs|Seccomp" /proc/self/status; if touch blocked; then exit 12; else echo WRITE_DENIED; fi'
 echo "Readonly $?"
-codex sandbox linux --full-auto -- /bin/sh -c 'id; echo arm-ok > allowed && cat allowed; ! touch ../denied && echo PARENT_DENIED; grep -E "NoNewPrivs|Seccomp" /proc/self/status'
+codex sandbox -c 'sandbox_mode="workspace-write"' -- /bin/sh -c 'id; echo arm-ok > allowed && cat allowed; ! touch ../denied && echo PARENT_DENIED; grep -E "NoNewPrivs|Seccomp" /proc/self/status'
 echo "Workspace $?"
 /reply &
 mock=$!

@@ -374,6 +374,7 @@ static void toggle(int id, int x, int y, bool on) {
 #include "calculator.h"
 static char draft[4097];
 #include "edit.h"
+#include "shelf.h"
 #include "assistant.h"
 #include "icons.h"
 #include "home.h"
@@ -514,6 +515,14 @@ static void go(int id) {
 static void action(int id) {
   dirty = true;
   key_focus = -1;
+  if(page==CODEX && device.key && !device.project && id!=ALLOW_DEVICE && id!=DENY_DEVICE && id!=HOME) return;
+  if(id==MY_APPS){shelf_page=0;go(MY_APPS);return;}
+  if(page==MY_APPS && id>=LOCAL_APP && id<LOCAL_APP+12){
+    if(local_installed(on_shelf[id-LOCAL_APP]))launch("vela-open",on_shelf[id-LOCAL_APP]);
+    else message("App unavailable. Reinstall from Projects.");
+    return;
+  }
+  if(page==MY_APPS && (id==PREV_APPS || id==NEXT_APPS)){shelf_page+=id==NEXT_APPS?1:-1;return;}
   if (page == CODEX && id >= NEW_CHAT && id < PICK_CHAT + 5) {
     chat_action(id);
     return;
@@ -725,6 +734,9 @@ static void draw(cairo_surface_t *surface) {
     switch (page) {
     case HOME:
       home_screen();
+      break;
+    case MY_APPS:
+      shelf();
       break;
     case LIBRARY:
       library();

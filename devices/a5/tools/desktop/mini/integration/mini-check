@@ -14,8 +14,8 @@ run() {
     env -i HOME="$scratch" CODEX_HOME="$scratch/state" PATH=/usr/local/bin:/usr/bin:/bin         USER=codexmini SHELL=/bin/sh LANG=C.UTF-8 TOKIO_WORKER_THREADS=2         /usr/local/bin/codex "$@"
 }
 run --version
-run sandbox linux -- /bin/sh -ec 'grep -q "^Seccomp:[[:space:]]*2$" /proc/self/status; ! touch blocked 2>/dev/null'
+run sandbox -- /bin/sh -ec 'grep -q "^Seccomp:[[:space:]]*2$" /proc/self/status; ! touch blocked 2>/dev/null'
 test ! -e blocked
-run sandbox linux --full-auto -- /bin/sh -ec 'echo ok > allowed; ! touch ../blocked 2>/dev/null'
+run sandbox -c 'sandbox_mode="workspace-write"' -- /bin/sh -ec 'echo ok > allowed; ! touch ../blocked 2>/dev/null'
 test "$(cat allowed)" = ok && test ! -e ../blocked || exit 1
 echo 'Codex workspace and read-only checks passed.'

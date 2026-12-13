@@ -1,0 +1,61 @@
+#!/bin/sh
+# Narrow, inspectable system operations for an approved root command.
+set -eu
+umask 077
+export PATH=/usr/local/bin:/usr/bin:/bin
+[ "$(id -u)" = 0 ] || { echo 'Use an approved Vela device request.' >&2; exit 1; }
+[ "$#" -ge 1 ] || exit 2
+case "$1" in
+  apps)
+    for file in /usr/share/applications/*.desktop /usr/local/share/applications/*.desktop; do
+      [ -f "$file" ] && [ ! -L "$file" ] || continue
+      grep -q '^Type=Application$' "$file" || continue
+      if grep -Eq '^(NoDisplay|Hidden)=true' "$file"; then continue; fi
+      name=$(basename "$file" .desktop)
+      printf '%s\n' "$name"
+    done
+    exit 0 ;;
+  launch)
+    [ "$#" = 2 ] || exit 2
+    case "$2" in ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9._-]*) exit 2 ;; esac
+    for dir in /usr/local/share/applications /usr/share/applications; do
+      file=$dir/$2.desktop
+      [ -f "$file" ] && [ ! -L "$file" ] || continue
+      [ "$(stat -c %u "$file")" = 0 ] || exit 2
+      exec /usr/bin/gio launch "$file"
+    done
+    echo 'No such system launcher.' >&2
+    exit 1 ;;
+esac
+[ "$#" = 2 ] || exit 2
+case "$2" in ''|*[!0-9]*|0?*|?????*) echo 'Expected a decimal integer.' >&2; exit 2 ;; esac
+case "$1" in
+  auto-lock) key=lock-timeout-seconds; min=10; max=3600 ;;
+  lock-sleep) key=lock-screen-timeout-seconds; min=3; max=300 ;;
+  double-tap) key=double-tap-wake; min=0; max=1 ;;
+  reduce-motion) key=reduce-motion; min=0; max=1 ;;
+  dim-wallpaper) key=dim-wallpaper; min=0; max=1 ;;
+  brightness)
+    [ "$2" -ge 4 ] && [ "$2" -le 100 ] || exit 2
+    bl=/sys/class/backlight/apple-pmu-wled
+    max=$(cat "$bl/max_brightness")
+    [ "$max" -gt 0 ] || exit 1
+    printf '%d\n' "$(( (max * $2 + 50) / 100 ))" > "$bl/brightness"
+    printf 'Backlight %s of %s\n' "$(cat "$bl/brightness")" "$max"
+    exit 0 ;;
+  *) exit 2 ;;
+esac
+[ "$2" -ge "$min" ] && [ "$2" -le "$max" ] || { echo "Range $min to $max" >&2; exit 2; }
+dest=/etc/cascadia/$key
+tmp=$(mktemp /etc/cascadia/.setting.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+printf '%s\n' "$2" > "$tmp"
+mv -f "$tmp" "$dest"
+if [ "$1" = auto-lock ] && [ -s /run/cascadia-idle-watch.pid ]; then
+    pid=$(cat /run/cascadia-idle-watch.pid)
+    case "$pid" in ''|*[!0-9]*) exit 1 ;; esac
+    if [ "$pid" -gt 1 ] && grep -aq 'cascadia-idle-lock' "/proc/$pid/cmdline"; then
+        kill -HUP "$pid"
+    fi
+fi
+printf '%s = %s\n' "$1" "$(cat "$dest")"

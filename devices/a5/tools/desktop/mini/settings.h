@@ -124,7 +124,7 @@ static void settings(void) {
   } else if (section == INFO) {
     struct statvfs fs;
     row(x, 151, w, "Device", "iPad mini · P105", 0);
-    row(x, 220, w, "Desktop", "Vela 1.0.1", 0);
+    row(x, 220, w, "Desktop", "Vela 1.1.0", 0);
     row(x, 289, w, "System", "Alpine Linux", 0);
     row(x, 358, w, "Architecture", "ARMv7", 0);
     row(x, 427, w, "Display", fmt("%d × %d", W, H), 0);

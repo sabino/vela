@@ -1,0 +1,88 @@
+name: ARMv7
+on:
+  push:
+    branches: [main]
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      codex:
+        description: Codex integration check
+        type: choice
+        options: [release, rebuild, skip]
+        default: release
+
+permissions:
+  contents: read
+
+concurrency:
+  group: armv7-${{ github.event_name }}-${{ github.ref }}-${{ inputs.codex }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+
+jobs:
+  tablet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.codex == 'rebuild' && 210 || 35 }}
+    env:
+      ARM_SYSROOT: ${{ github.workspace }}/devices/a5/build/alpine
+      CASCADIA_ROOT: ${{ github.workspace }}/devices/a5/build/alpine
+      CROSS: ${{ github.workspace }}/devices/a5/tools/desktop/mini/arm-cc
+      ARM_RUN: ${{ github.workspace }}/devices/a5/tools/desktop/mini/arm-run
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install build and emulation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang llvm lld qemu-user-static \
+            wayland-protocols libwayland-dev libwayland-bin libpango1.0-dev libxkbcommon-dev \
+            libfontconfig-dev libcurl4-openssl-dev libjson-c-dev python3-gi python3-cairo \
+            gir1.2-gtk-3.0 node-ws protobuf-compiler
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm
+          cache-image: false
+      - name: Build and test the desktop, lock screen, apps, controls and audio
+        run: scripts/ci-arm.sh
+      - name: Check the published archive and extract the verified CLI
+        if: github.event_name == 'release' || inputs.codex == 'release'
+        run: |
+          mkdir -p dist
+          url=$(python3 -c 'import runpy; print(runpy.run_path("docs/install.py")["URL"])')
+          curl --fail --location --retry 3 "$url" -o dist/vela-armv7.tar.gz
+          python3 docs/install.py --archive dist/vela-armv7.tar.gz --verify-only
+          tar -xOzf dist/vela-armv7.tar.gz ./files/usr/local/bin/codex > devices/a5/build/mini/arm/codex
+          chmod +x devices/a5/build/mini/arm/codex
+      - name: Cross-compile Codex from the pinned source
+        if: inputs.codex == 'rebuild'
+        env:
+          JOBS: '2'
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal --target armv7-unknown-linux-musleabihf
+          devices/a5/tools/desktop/mini/port/build.sh "$RUNNER_TEMP/codex" "$ARM_SYSROOT"
+      - name: Exercise Codex with local model replies and synthetic voice
+        if: github.event_name == 'release' || inputs.codex == 'release' || inputs.codex == 'rebuild'
+        run: |
+          binary=devices/a5/build/mini/arm/codex
+          qemu-arm-static -cpu cortex-a9 "$binary" --version
+          NODE_PATH=/usr/share/nodejs node tests/roundtrip.cjs "$binary" --arm
+          tests/assistant.sh
+      - name: Package the tested CLI with notices
+        if: inputs.codex == 'rebuild'
+        run: |
+          mkdir -p dist
+          cp devices/a5/tools/desktop/mini/port/{PORT-NOTICE,armv7.patch} devices/a5/build/mini/licenses/
+          tar -czf dist/codex-armv7.tar.gz -C devices/a5/build/mini arm/codex licenses
+          (cd dist && sha256sum codex-armv7.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.codex == 'rebuild'
+        with:
+          name: codex-armv7
+          path: |
+            dist/codex-armv7.tar.gz
+            dist/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2

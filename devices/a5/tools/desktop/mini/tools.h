@@ -124,9 +124,10 @@ static void codex_view(void) {
   int w = MIN(W - 80, 685), x = (W - w) / 2;
   icon(CODEX, x + 50, 152, 93);
   txt(x + 122, 135, 32, 700, INK, L, w - 130, "Codex");
-  txt(x + 122, 177, 17, 490, MUTED, L, w - 130,
+  txt(x + 122, 177, 17, 490, MUTED, L, w - 280,
       codex_ok ? (logged_in ? "Local sign-in found" : "Ready for sign-in")
                : "CLI unavailable on this system");
+  button(SHOW_SETUP, x + w - 136, 127, 132, 50, WHITE, BLUE, "Setup");
   txt(x, 252, 19, 650, INK, L, w, "Workspace");
   row(x, 279, w, "Open terminal session", "~/Projects", CODERUN);
   row(x, 349, w, "Resume a session", "History", RESUME);

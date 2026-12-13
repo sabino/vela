@@ -1,8 +1,13 @@
-Vela includes a modified build of OpenAI Codex CLI 0.106.0.
-Upstream source https://github.com/openai/codex/releases/tag/rust-v0.106.0
-The local patch adds little-endian ARM seccomp selection in seccompiler 0.5.0
-and widens 32-bit syscall numbers in the Linux sandbox. The original security
-policies are retained. The build uses Alpine musl, libcap and OpenSSL.
-See armv7.patch, NOTICE, LICENSE, LICENSE-APACHE, LICENSE-BSD-3-Clause and
-BUBBLEWRAP-COPYING in this directory. This is an independent ARMv7 build.
-The private Inter font is distributed with OFL.txt in the parent directory.
+Vela includes a modified build of OpenAI Codex CLI 0.177.4.
+Upstream source https://github.com/openai/codex/releases/tag/rust-v0.177.4
+
+The patch adds the Linux ARM EABI target in seccompiler 0.5.0, widens syscall
+numbers for the seccomp rule map, and checks the ARM musl struct size in
+pagable 0.4.1 (Apache-2.0). Two compatibility changes use Rust 1.98 syntax.
+The optional V8 Code Mode host and its test targets are outside this CLI build.
+The executable retains the upstream Linux sandbox. Provide Alpine bubblewrap
+and a kernel with user namespaces and seccomp for workspace shell commands.
+
+See armv7.patch, NOTICE, LICENSE, LICENSE-APACHE and LICENSE-BSD-3-Clause.
+The Vela app runner includes Lua 5.4.9 under LUA-LICENSE. The private Inter
+font is distributed with OFL.txt in the parent directory.

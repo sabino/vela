@@ -15,6 +15,24 @@ if [ -f files/usr/local/bin/codex ]; then
     mkdir "$work/codex" "$work/tmp"
     TMPDIR="$work/tmp" HOME="$work" CODEX_HOME="$work/codex" files/usr/local/bin/codex --version
 fi
+test -x files/usr/local/bin/vela-app
+test -s files/usr/local/share/vela/counter.lua
+for skill in vela-device vela-app-builder vela-icon vela-voice; do
+    test -s "files/etc/codex/skills/$skill/SKILL.md"
+done
+echo 'Vela app builder and four skill files present.'
+if [ -x /usr/bin/bwrap ] && [ -r /proc/self/uid_map ] && [ -e /proc/self/ns/net ]; then
+    echo 'After installation, open Codex > Account > Setup > Test workspace.'
+else
+    echo 'Shell setup incomplete. Check bubblewrap and kernel namespaces. The touch app builder is separate.'
+fi
+if ! [ -x /usr/bin/arecord ] || ! [ -x /usr/bin/aplay ]; then
+    echo 'Voice needs the ALSA utilities.'
+elif grep -q iPadMiniMic /proc/asound/cards 2>/dev/null; then
+    echo 'iPad microphone card detected. Check capture and playback after sign-in.'
+else
+    echo 'No iPad microphone card detected. Check the P105 capture driver for voice.'
+fi
 mkdir "$work/preferences"
 MINI_ART="$bundle/files/usr/local/share/cascadia-mini" MINI_CONFIG="$work/preferences" \
     files/usr/local/bin/cascadia-mini --render calculator 768 984 "$work/test.png"
@@ -96,4 +114,14 @@ fi
 if [ ! -e /home/mini/Projects/AGENTS.md ]; then
     su -s /bin/sh -c 'umask 077; set -C; cat > /home/mini/Projects/AGENTS.md' codexmini < AGENTS-template
 fi
+su -s /bin/sh -c '
+    set -eu
+    test -r /etc/codex/skills/vela-device/SKILL.md
+    scratch=$(mktemp -d /home/mini/.vela-check-XXXXXX)
+    trap "rm -rf \"$scratch\"" EXIT
+    cd "$scratch"
+    /usr/local/bin/vela-app new verify
+    /usr/local/bin/vela-app install verify
+    /usr/local/bin/vela-app list | grep -qx verify
+' codexmini
 printf 'Installed. Recovery command  sh %s/restore\n' "$backup"

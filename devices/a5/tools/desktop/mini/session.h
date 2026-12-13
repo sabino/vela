@@ -60,6 +60,7 @@ static void visibility(void) {
     tick();
     dirty = true;
   }
+  if (v && !covered) interrupt_audio();
   covered = v;
 }
 static void wtitle(void *d, Top *t, const char *s) {
@@ -404,7 +405,7 @@ static int session(void) {
                        {sock, POLLIN, 0},
                        {infd, POLLIN, 0},
                        {-1, POLLIN, 0},
-                       {-1, POLLOUT, 0}};
+                       {-1, POLLOUT, 0}, {-1,POLLIN,0},{-1,POLLOUT,0},{-1,POLLIN,0}};
   while (live) {
     if (wl_display_dispatch_pending(display) < 0)
       break;
@@ -440,6 +441,7 @@ static int session(void) {
     }
     if (chat.task && now >= chat.deadline)
       disconnect_chat("Request timed out. Open History to check.");
+    device_poll();
     paint();
     if (!covered && ((watch_at && page == CLOCK) || refreshing))
       next = MIN(next, now + 1000);
@@ -460,7 +462,10 @@ static int session(void) {
       timeout = timeout < 0 ? 1000 : MIN(1000, timeout);
     f[3].fd = chat.out;
     f[4].fd = chat.tx && chat.tx->len ? chat.in : -1;
-    if (poll(f, 5, timeout) < 0) {
+    f[5].fd=voice.mic;
+    f[6].fd=voice.sound && voice.sound->len ? voice.speaker : -1;
+    f[7].fd=device.fd;
+    if (poll(f, COUNT(f), timeout) < 0) {
       if (errno == EINTR)
         continue;
       break;
@@ -480,6 +485,7 @@ static int session(void) {
         dirty = true;
       }
     }
+    if(voice.active) live_io(f[5].revents,f[6].revents);
     if (chat.out >= 0 && f[3].fd == chat.out)
       chat_io(f[3].revents, f[4].revents);
     if (f[0].revents & (POLLHUP | POLLERR))

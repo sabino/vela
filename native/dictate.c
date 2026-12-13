@@ -1,4 +1,4 @@
-// Vela dictation, following the Codex 0.106 voice client request formats.
+// Vela dictation, using the short-clip transcription endpoints.
 // Private input and output pipes. Neither audio nor credentials enter argv or
 // logs.
 #define _GNU_SOURCE
@@ -91,7 +91,7 @@ int main(void) {
   curl_easy_setopt(client, CURLOPT_HTTPHEADER, headers);
   curl_easy_setopt(client, CURLOPT_TIMEOUT, 45L);
   curl_easy_setopt(client, CURLOPT_USERAGENT,
-                   "codex_cli_rs/0.106.0 (Linux ARMv7; Vela)");
+                   "Vela/1.1.0 (Linux ARMv7; dictation)");
   curl_easy_setopt(client, CURLOPT_MIMEPOST, form);
   curl_easy_setopt(client, CURLOPT_WRITEFUNCTION, receive);
   curl_easy_setopt(client, CURLOPT_WRITEDATA, &out);

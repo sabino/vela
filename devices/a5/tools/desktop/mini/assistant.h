@@ -1,5 +1,5 @@
-// Bounded JSONL client for the local Codex app server. Never run a model
-// command inside the desktop. Only the unprivileged server handles a workspace.
+// Bounded JSONL client. Regular work runs as codexmini. Device requests
+// use the separate, foreground-only approval flow in device.h.
 #include <json-c/json.h>
 #include <sys/syscall.h>
 typedef struct json_object J;
@@ -24,9 +24,26 @@ enum {
   DEVICE_URL,
   OLDER,
   NEWER,
+  LIVE_START,
+  MIC_TOGGLE,
+  ALLOW_DEVICE,
+  DENY_DEVICE,
+  SHOW_MY_APPS,
+  SHOW_SETUP,
+  TEST_SHELL,
   PICK_CHAT = 1140
 };
-enum { IDLE, ASK, HISTORY, REOPEN, CAPTURE, TRANSCRIBE };
+enum {
+  IDLE,
+  ASK,
+  HISTORY,
+  REOPEN,
+  CAPTURE,
+  TRANSCRIBE,
+  LIVE_VOICE,
+  SELF_CHECK
+};
+static int shell_check;
 static struct {
   int view, task, in, out, offset, pidfd;
   int64_t since, deadline;
@@ -62,11 +79,16 @@ static void clear_sound(void) {
     chat.wav = NULL;
   }
 }
+static void device_clear(void);
+static void device_cancel(void);
+static void end_voice(void);
 static void disconnect_chat(const char *s) {
+  device_clear();
+  end_voice();
   if (chat.pidfd >= 0) {
 #if defined(SYS_pidfd_send_signal)
-    if (chat.task == CAPTURE || chat.task == TRANSCRIBE || chat.quit ||
-        ms() >= chat.deadline)
+    if (chat.task == CAPTURE || chat.task == TRANSCRIBE ||
+        chat.task == LIVE_VOICE || chat.quit || ms() >= chat.deadline)
       syscall(SYS_pidfd_send_signal, chat.pidfd, SIGTERM, NULL, 0);
 #endif
     close(chat.pidfd);
@@ -90,6 +112,9 @@ static void disconnect_chat(const char *s) {
     status_line(s);
 }
 static void interrupt_audio(void) {
+  device_cancel();
+  if (chat.task == LIVE_VOICE)
+    disconnect_chat("Live voice ended.");
   if (chat.task == CAPTURE || chat.task == TRANSCRIBE)
     disconnect_chat("Voice cancelled.");
   clear_sound();
@@ -114,11 +139,17 @@ static void request(int id, const char *method, J *params) {
   json_object_object_add(o, "params", params);
   emit_json(o);
 }
+#include "device.h"
+#include "realtime.h"
 static void server_hello(void) {
   J *p = obj(), *client = obj();
   put_s(client, "name", "vela");
   put_s(client, "title", "Vela");
-  put_s(client, "version", "1.0.1");
+  put_s(client, "version", "1.1.0");
+  J *caps = obj();
+  json_object_object_add(caps, "experimentalApi",
+                         json_object_new_boolean(true));
+  json_object_object_add(p, "capabilities", caps);
   json_object_object_add(p, "clientInfo", client);
   request(1, "initialize", p);
 }
@@ -134,6 +165,16 @@ static void start_request(void) {
     put_s(p, "sandbox", "workspace-write");
     if (*chat.thread)
       put_s(p, "threadId", chat.thread);
+    else {
+      json_object_object_add(p, "dynamicTools", device_tools());
+      put_s(p, "developerInstructions",
+            "This is Vela on iPad mini. Use vela-device for device operations, "
+            "vela-app-builder and vela-icon for creating and installing apps, "
+            "and vela-voice for audio. Use vela_device for device requests. "
+            "Never request secrets or disable the lock. Use vela_app example "
+            "and create to build, test and install. Then use vela_device open "
+            "my/ID.");
+    }
     request(3, *chat.thread ? "thread/resume" : "thread/start", p);
   }
 }
@@ -148,7 +189,12 @@ static void ask_server(void) {
   status_line("Working in Projects…");
 }
 static void stop_turn(void) {
+  device_cancel();
   chat.quit = true;
+  if (chat.task == LIVE_VOICE) {
+    disconnect_chat("Live voice ended.");
+    return;
+  }
   if (!*chat.turn) {
     disconnect_chat("Stopped.");
     return;
@@ -189,8 +235,10 @@ static void handle_json(J *o) {
     *key = field(o, "id");
   const char *method = str(o, "method");
   if (*method && key) {
-    // A visual preview must never silently elevate commands or grant access to
-    // arbitrary paths. The full interactive CLI can review unusual requests.
+    if (!strcmp(method, "item/tool/call")) {
+      device_call(key, params);
+      return;
+    }
     J *answer = obj(), *body = obj();
     json_object_object_add(answer, "id", json_object_get(key));
     if (!strcmp(method, "item/commandExecution/requestApproval") ||
@@ -208,7 +256,10 @@ static void handle_json(J *o) {
     return;
   }
   if (field(o, "error")) {
-    disconnect_chat("Request failed. Check sign-in or open Terminal.");
+    disconnect_chat(
+        chat.task == LIVE_VOICE
+            ? "Live voice unavailable. Try dictation or check your account."
+            : "Request failed. Check sign-in or open Terminal.");
     return;
   }
   if (key && res) {
@@ -243,7 +294,9 @@ static void handle_json(J *o) {
         restore_conversation(t);
         chat.view = 0;
         disconnect_chat("Last exchange restored.");
-      } else
+      } else if (chat.task == LIVE_VOICE)
+        realtime_start();
+      else
         ask_server();
       break;
     }
@@ -255,7 +308,13 @@ static void handle_json(J *o) {
   }
   if (strcmp(str(params, "threadId"), chat.thread))
     return;
-  if (!strcmp(method, "item/agentMessage/delta")) {
+  if (chat.task == LIVE_VOICE && g_str_has_prefix(method, "thread/realtime/")) {
+    realtime_event(method, params);
+    return;
+  }
+  if (!strcmp(method, "turn/started")) {
+    safe_text(chat.turn, sizeof chat.turn, str(field(params, "turn"), "id"));
+  } else if (!strcmp(method, "item/agentMessage/delta")) {
     size_t n = strlen(chat.reply);
     safe_text(chat.reply + n, sizeof chat.reply - n, str(params, "delta"));
     dirty = true;
@@ -272,6 +331,10 @@ static void handle_json(J *o) {
     if (!strcmp(type, "fileChange"))
       status_line("Editing project files…");
   } else if (!strcmp(method, "turn/completed")) {
+    if (chat.task == LIVE_VOICE) {
+      *chat.turn = 0;
+      return;
+    }
     const char *s = str(field(params, "turn"), "status");
     disconnect_chat(!strcmp(s, "completed")
                         ? "Done. Open Files to see your work."
@@ -309,7 +372,15 @@ static void chat_io(short read_flags, short write_flags) {
     if (n < 0 && (errno == EINTR || errno == EAGAIN))
       break;
     if (n <= 0) {
-      if (chat.task == CAPTURE) {
+      if (chat.task == SELF_CHECK) {
+        shell_check =
+            strstr(chat.rx->str, "Codex workspace and read-only checks passed.")
+                ? 1
+                : -1;
+        disconnect_chat(shell_check > 0
+                            ? "Workspace check passed."
+                            : "Shell unavailable. See Account → Setup.");
+      } else if (chat.task == CAPTURE) {
         if (chat.rx->len > 1000 && !memcmp(chat.rx->str, "RIFF", 4)) {
           chat.wav = chat.rx;
           chat.rx = NULL;
@@ -336,7 +407,8 @@ static void chat_io(short read_flags, short write_flags) {
       disconnect_chat("Response too large. Open Terminal.");
       return;
     }
-    if (chat.task == CAPTURE || chat.task == TRANSCRIBE)
+    if (chat.task == CAPTURE || chat.task == TRANSCRIBE ||
+        chat.task == SELF_CHECK)
       continue;
     while (chat.rx) {
       char *nl = memchr(chat.rx->str, '\n', chat.rx->len);
@@ -364,7 +436,8 @@ static void begin_chat(int task) {
                     "-s",
                     "/bin/sh",
                     "-c",
-                    task == TRANSCRIBE
+                    task == SELF_CHECK ? "/usr/local/bin/mini-check"
+                    : task == TRANSCRIBE
                         ? "/usr/local/libexec/mini-session dictate"
                         : "/usr/local/libexec/mini-session serve",
                     "codexmini",
@@ -402,9 +475,15 @@ static void begin_chat(int task) {
   chat.tx = g_string_new(NULL);
   chat.task = task;
   chat.since = ms();
-  chat.deadline = ms() + (task == CAPTURE ? 12000
-                          : task == ASK   ? 600000
-                                          : 60000);
+  chat.deadline = ms() + (task == CAPTURE                       ? 12000
+                          : (task == ASK || task == LIVE_VOICE) ? 600000
+                                                                : 60000);
+  if (task == SELF_CHECK) {
+    // A local probe as codexmini. No account or chat data is passed to it.
+    shell_check = 0;
+    status_line("Checking workspace permissions…");
+    return;
+  }
   if (task == CAPTURE) {
     status_line("Recording for eight seconds…");
     return;

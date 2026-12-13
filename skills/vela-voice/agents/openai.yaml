@@ -1,0 +1,6 @@
+interface:
+  display_name: "Voice on Vela"
+  short_description: "Use live voice or troubleshoot dictation"
+  default_prompt: "Use $vela-voice to help me check microphone availability."
+policy:
+  allow_implicit_invocation: true

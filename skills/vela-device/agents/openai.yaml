@@ -1,0 +1,6 @@
+interface:
+  display_name: "Control this iPad"
+  short_description: "Open apps and review system operations"
+  default_prompt: "Use $vela-device to check battery and open Settings."
+policy:
+  allow_implicit_invocation: true

@@ -83,10 +83,11 @@ static void library(void) {
   silk(g, W, H, .44);
   txt(42, 54, 36, 720, WHITE, L, W - 310, "App Library");
   button(HOME, W - 127, 29, 98, 47, WHITE, INK, "Done");
-  glass(38, 105, W - 76, 58, 24, .4);
+  glass(38, 105, W - 235, 58, 24, .4);
   txt(68, 134, 19, 530, WHITE, L, W - 120, "Search all Linux apps");
-  chevron(W - 70, 134, 1, WHITE);
-  hit(SEARCH, 38, 105, W - 76, 58);
+  chevron(W - 228, 134, 1, WHITE);
+  hit(SEARCH, 38, 105, W - 235, 58);
+  button(MY_APPS,W-183,105,145,58,WHITE,BLUE,"My apps");
   int apps[] = {CALENDAR, CLOCK,    NOTES,   CALC, STORE, FILES,   TERMINAL,
                 CODEX,    SETTINGS, CONTROL, WIFI, BT,    CONVERT, SKETCH,
                 FOCUS,    PAIRS,    GLOW,    TRIO, WEB};

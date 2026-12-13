@@ -25,85 +25,96 @@
              "riscv64" => Ok(TargetArch::riscv64),
              _ => Err(Error::InvalidTargetArch(input.to_string())),
          }
---- a/src/codex-rs/linux-sandbox/src/landlock.rs
-+++ b/src/codex-rs/linux-sandbox/src/landlock.rs
-@@ -173,30 +173,30 @@
-     // Build rule map.
-     let mut rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
- 
--    deny_syscall(&mut rules, libc::SYS_ptrace);
--    deny_syscall(&mut rules, libc::SYS_io_uring_setup);
--    deny_syscall(&mut rules, libc::SYS_io_uring_enter);
--    deny_syscall(&mut rules, libc::SYS_io_uring_register);
-+    deny_syscall(&mut rules, i64::from(libc::SYS_ptrace));
-+    deny_syscall(&mut rules, i64::from(libc::SYS_io_uring_setup));
-+    deny_syscall(&mut rules, i64::from(libc::SYS_io_uring_enter));
-+    deny_syscall(&mut rules, i64::from(libc::SYS_io_uring_register));
- 
-     match mode {
-         NetworkSeccompMode::Restricted => {
--            deny_syscall(&mut rules, libc::SYS_connect);
--            deny_syscall(&mut rules, libc::SYS_accept);
--            deny_syscall(&mut rules, libc::SYS_accept4);
--            deny_syscall(&mut rules, libc::SYS_bind);
--            deny_syscall(&mut rules, libc::SYS_listen);
--            deny_syscall(&mut rules, libc::SYS_getpeername);
--            deny_syscall(&mut rules, libc::SYS_getsockname);
--            deny_syscall(&mut rules, libc::SYS_shutdown);
--            deny_syscall(&mut rules, libc::SYS_sendto);
--            deny_syscall(&mut rules, libc::SYS_sendmmsg);
-+            deny_syscall(&mut rules, i64::from(libc::SYS_connect));
-+            deny_syscall(&mut rules, i64::from(libc::SYS_accept));
-+            deny_syscall(&mut rules, i64::from(libc::SYS_accept4));
-+            deny_syscall(&mut rules, i64::from(libc::SYS_bind));
-+            deny_syscall(&mut rules, i64::from(libc::SYS_listen));
-+            deny_syscall(&mut rules, i64::from(libc::SYS_getpeername));
-+            deny_syscall(&mut rules, i64::from(libc::SYS_getsockname));
-+            deny_syscall(&mut rules, i64::from(libc::SYS_shutdown));
-+            deny_syscall(&mut rules, i64::from(libc::SYS_sendto));
-+            deny_syscall(&mut rules, i64::from(libc::SYS_sendmmsg));
-             // NOTE: allowing recvfrom allows some tools like: `cargo clippy`
-             // to run with their socketpair + child processes for sub-proc
-             // management.
--            // deny_syscall(&mut rules, libc::SYS_recvfrom);
--            deny_syscall(&mut rules, libc::SYS_recvmmsg);
--            deny_syscall(&mut rules, libc::SYS_getsockopt);
--            deny_syscall(&mut rules, libc::SYS_setsockopt);
-+            // deny_syscall(&mut rules, i64::from(libc::SYS_recvfrom));
-+            deny_syscall(&mut rules, i64::from(libc::SYS_recvmmsg));
-+            deny_syscall(&mut rules, i64::from(libc::SYS_getsockopt));
-+            deny_syscall(&mut rules, i64::from(libc::SYS_setsockopt));
- 
-             // For `socket` we allow AF_UNIX (arg0 == AF_UNIX) and deny
-             // everything else.
-@@ -207,8 +207,8 @@
-                 libc::AF_UNIX as u64,
-             )?])?;
- 
--            rules.insert(libc::SYS_socket, vec![unix_only_rule.clone()]);
--            rules.insert(libc::SYS_socketpair, vec![unix_only_rule]);
-+            rules.insert(i64::from(libc::SYS_socket), vec![unix_only_rule.clone()]);
-+            rules.insert(i64::from(libc::SYS_socketpair), vec![unix_only_rule]);
-         }
-         NetworkSeccompMode::ProxyRouted => {
-             // In proxy-routed mode we allow IP sockets in the isolated
-@@ -236,8 +236,8 @@
-                 SeccompCmpOp::Eq,
-                 libc::AF_UNIX as u64,
-             )?])?;
--            rules.insert(libc::SYS_socket, vec![deny_non_ip_socket]);
--            rules.insert(libc::SYS_socketpair, vec![deny_unix_socketpair]);
-+            rules.insert(i64::from(libc::SYS_socket), vec![deny_non_ip_socket]);
-+            rules.insert(i64::from(libc::SYS_socketpair), vec![deny_unix_socketpair]);
-         }
+--- a/src/codex-rs/Cargo.toml
++++ b/src/codex-rs/Cargo.toml
+@@ -30,7 +30,5 @@
+     "codex-backend-openapi-models",
+     "code-mode",
+-    "code-mode-host",
+     "code-mode-protocol",
+-    "code-mode-runtime",
+     "plugin-host",
+     "codex-home",
+@@ -123,5 +121,4 @@
+     "tool-call-id",
+     "tools",
+-    "v8-poc",
+     "websocket-auth",
+     "websocket-client",
+@@ -219,5 +216,4 @@
+ codex-code-mode = { path = "code-mode" }
+ codex-code-mode-protocol = { path = "code-mode-protocol" }
+-codex-code-mode-runtime = { path = "code-mode-runtime" }
+ codex-plugin-host = { path = "plugin-host" }
+ codex-home = { path = "codex-home" }
+@@ -591,5 +587,4 @@
+ urlencoding = "2.1"
+ uuid = "1"
+-v8 = "=152.2.0"
+ vt100 = "0.16.2"
+ vtparse = "0.6.2"
+@@ -712,5 +707,4 @@
+ tokio-tungstenite = { git = "https://github.com/openai-oss-forks/tokio-tungstenite", rev = "7a920470d62138955446b64220c7609e46ad770e" }
+ tungstenite = { git = "https://github.com/openai-oss-forks/tungstenite-rs", rev = "e19950ef7828cb311e6d51a6bedcebf0192e055c" }
+-v8 = { git = "https://github.com/openai-oss-forks/rusty_v8.git", rev = "90a65f887a0c0f048f3784afbcb320b373c8a2e0" }
+
+ # Uncomment to debug local changes.
+--- a/src/codex-rs/linux-sandbox/src/seccomp.rs
++++ b/src/codex-rs/linux-sandbox/src/seccomp.rs
+@@ -188,5 +188,5 @@
+     managed_network: Option<&ManagedNetworkSandboxContext>,
+ ) -> std::result::Result<(), SandboxErr> {
+-    fn deny_syscall(rules: &mut BTreeMap<i64, Vec<SeccompRule>>, nr: i64) {
++    fn deny_syscall(rules: &mut BTreeMap<i64, Vec<SeccompRule>>, nr: libc::c_long) {
+         add_syscall_rules(rules, nr, vec![]); // empty rule vec = unconditional match
      }
- 
-@@ -249,6 +249,8 @@
-             TargetArch::x86_64
+@@ -194,5 +194,5 @@
+     fn add_syscall_rules(
+         rules: &mut BTreeMap<i64, Vec<SeccompRule>>,
+-        nr: i64,
++        nr: libc::c_long,
+         syscall_rules: Vec<SeccompRule>,
+     ) {
+@@ -222,5 +222,5 @@
+             }
+         }
+-        rules.insert(nr, syscall_rules);
++        rules.insert(i64::from(nr), syscall_rules);
+     }
+
+@@ -361,4 +361,6 @@
          } else if cfg!(target_arch = "aarch64") {
              TargetArch::aarch64
-+        } else if cfg!(all(target_arch = "arm", target_endian = "little")) {
++        } else if cfg!(target_arch = "arm") {
 +            TargetArch::arm
          } else {
              unimplemented!("unsupported architecture for seccomp filter");
-         },
+--- a/src/codex-rs/feedback/src/lib.rs
++++ b/src/codex-rs/feedback/src/lib.rs
+@@ -378,5 +378,6 @@
+         }
+
+-        self.buf.retain_back(self.max - data.len());
++        let excess = self.buf.len().saturating_sub(self.max - data.len());
++        self.buf.drain(..excess);
+         self.buf.extend(data.iter().copied());
+     }
+--- a/src/codex-rs/core/src/context/world_state/top_level_tools.rs
++++ b/src/codex-rs/core/src/context/world_state/top_level_tools.rs
+@@ -502,5 +502,5 @@
+
+ impl IncrementalToolsUpdate<'_> {
+-    pub(crate) const KIND: &str = "tools.incremental_update";
++    pub(crate) const KIND: &'static str = "tools.incremental_update";
+ }
+
+--- a/pagable/src/pagable_arc.rs
++++ b/pagable/src/pagable_arc.rs
+@@ -738,3 +738,6 @@
+ static_assertions::assert_eq_size!(PagableArcInner<[usize; 4]>, [usize; 8]);
+-#[cfg(target_pointer_width = "32")]
++// Linux ARMv7 musl with the pinned toolchain lays this type out in 40 bytes.
++#[cfg(all(target_arch = "arm", target_os = "linux", target_env = "musl"))]
++static_assertions::assert_eq_size!(PagableArcInner<[usize; 4]>, [usize; 10]);
++#[cfg(all(target_pointer_width = "32", not(all(target_arch = "arm", target_os = "linux", target_env = "musl"))))]
+ static_assertions::assert_eq_size!(PagableArcInner<[usize; 4]>, [usize; 12]);

@@ -7,6 +7,10 @@ D=$(mktemp -d "$B/package.XXXXXX")
 dst=$D/files/usr/local
 mkdir -p "$dst/bin" "$dst/libexec/cascadia-osd" "$dst/share/cascadia-mini" "$dst/share/applications" "$D/files/etc/xdg/waybar-cascadia"
 cp integration/install integration/restore integration/AGENTS-template "$D"
+mkdir -p "$D/files/etc/codex/skills" "$dst/share/vela"
+cp -R "$root"/skills/vela-* "$D/files/etc/codex/skills/"
+cp "$root/sdk/touch/counter.lua" "$root/sdk/touch/week.lua" "$dst/share/vela/"
+cp "$B/arm/vela-app" integration/vela-open integration/vela-control "$dst/bin/"
 cp integration/mini-check integration/mini-start integration/mini-hide-keyboard integration/mini-codex integration/cascadia-desktop-settings "$dst/bin/"
 cp ../rotation-lock.sh "$dst/bin/rotation-lock"
 cp "$root/LICENSE" "$dst/share/cascadia-mini/COPYING"

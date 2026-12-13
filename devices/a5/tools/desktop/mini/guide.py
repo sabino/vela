@@ -1,4 +1,5 @@
 """Build the illustrated guide from raw ARM Wayland captures and locker previews."""
+# Archived Cascadia prototype guide. Generate the current Vela manual with scripts/guide.cjs.
 from pathlib import Path
 import sys
 from reportlab.pdfgen.canvas import Canvas

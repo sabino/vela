@@ -1,0 +1,434 @@
+// Vela's on-device touch SDK. No user code runs in the desktop process.
+#define _GNU_SOURCE
+#include "package.h"
+#include <errno.h>
+#include <grp.h>
+#include <gtk/gtk.h>
+#include <lauxlib.h>
+#include <lua.h>
+#include <lualib.h>
+#include <math.h>
+#include <pwd.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+
+static char source[VELA_CODE_MAX + 1], state[16385], project[48], statefile[64];
+static VelaTile tile;
+static lua_State *vm;
+static cairo_t *cr;
+static int budget, shapes;
+static size_t used;
+static bool running;
+
+static void fail(const char *reason) {
+  fprintf(stderr, "vela-app: %s\n", reason);
+  exit(1);
+}
+static void *alloc_lua(void *data, void *p, size_t old, size_t n) {
+  if (!p)
+    old = 0;
+  if (!n) {
+    used -= old;
+    free(p);
+    return NULL;
+  }
+  if (n > 8 * 1024 * 1024 || used - old + n > 8 * 1024 * 1024)
+    return NULL;
+  void *q = realloc(p, n);
+  if (q)
+    used = used - old + n;
+  return q;
+}
+static void guard(lua_State *L, lua_Debug *unused) {
+  if (--budget < 0)
+    luaL_error(L, "Frame budget exceeded");
+}
+static double number(lua_State *L, int i) {
+  double n = luaL_checknumber(L, i);
+  if (!isfinite(n) || fabs(n) > 16384)
+    luaL_error(L, "Invalid coordinate");
+  return n;
+}
+static void color(lua_State *L, int i) {
+  if (!cr || ++shapes > 4096)
+    luaL_error(L, "Draw only inside icon or draw, at most 4096 shapes");
+  unsigned c = luaL_checkinteger(L, i);
+  cairo_set_source_rgb(cr, ((c >> 16) & 255) / 255., ((c >> 8) & 255) / 255.,
+                       (c & 255) / 255.);
+}
+static int rectangle(lua_State *L) {
+  double x = number(L, 1), y = number(L, 2), w = number(L, 3), h = number(L, 4),
+         r = number(L, 5);
+  if (w < 0 || h < 0 || r < 0)
+    return luaL_error(L, "Negative size");
+  color(L, 6);
+  r = MIN(r, MIN(w, h) / 2);
+  cairo_new_sub_path(cr);
+  cairo_arc(cr, x + w - r, y + r, r, -M_PI_2, 0);
+  cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI_2);
+  cairo_arc(cr, x + r, y + h - r, r, M_PI_2, M_PI);
+  cairo_arc(cr, x + r, y + r, r, M_PI, 3 * M_PI_2);
+  cairo_close_path(cr);
+  cairo_fill(cr);
+  return 0;
+}
+static int circle(lua_State *L) {
+  color(L, 4);
+  cairo_arc(cr, number(L, 1), number(L, 2), MAX(0, number(L, 3)), 0, 2 * M_PI);
+  cairo_fill(cr);
+  return 0;
+}
+static int line(lua_State *L) {
+  color(L, 6);
+  cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+  cairo_set_line_width(cr, CLAMP(number(L, 5), .1, 512));
+  cairo_move_to(cr, number(L, 1), number(L, 2));
+  cairo_line_to(cr, number(L, 3), number(L, 4));
+  cairo_stroke(cr);
+  return 0;
+}
+static int text(lua_State *L) {
+  size_t len;
+  const char *s = luaL_checklstring(L, 1, &len);
+  if (len > 1024 || !g_utf8_validate(s, len, NULL))
+    return luaL_error(L, "Invalid label");
+  double x = number(L, 2), y = number(L, 3), size = CLAMP(number(L, 4), 6, 192);
+  int weight = CLAMP(luaL_optinteger(L, 6, 500), 100, 900);
+  color(L, 5);
+  PangoLayout *layout = pango_cairo_create_layout(cr);
+  PangoFontDescription *font =
+      pango_font_description_from_string("Inter, Sans");
+  pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
+  pango_font_description_set_weight(font, weight);
+  pango_layout_set_font_description(layout, font);
+  pango_layout_set_alignment(layout, PANGO_ALIGN_CENTER);
+  pango_layout_set_text(layout, s, len);
+  int w, h;
+  pango_layout_get_pixel_size(layout, &w, &h);
+  cairo_move_to(cr, x - w / 2., y - h / 2.);
+  pango_cairo_show_layout(cr, layout);
+  pango_font_description_free(font);
+  g_object_unref(layout);
+  return 0;
+}
+static int save(lua_State *L) {
+  size_t n;
+  const char *s = luaL_checklstring(L, 1, &n);
+  if (n > sizeof state - 1 || !g_utf8_validate(s, n, NULL))
+    return luaL_error(L, "State must be UTF-8 up to 16 KiB");
+  if (running &&
+      (!g_file_set_contents_full(statefile, s, n,
+                                 G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL)))
+    return luaL_error(L, "Could not save");
+  return 0;
+}
+static void call(int arguments) {
+  budget = 1500;
+  shapes = 0;
+  if (lua_pcall(vm, arguments, 0, 0) != LUA_OK)
+    fail(lua_tostring(vm, -1) ?: "Lua error");
+}
+static void prepare(int n) {
+  vm = lua_newstate(alloc_lua, NULL);
+  if (!vm)
+    fail("Memory");
+  luaL_requiref(vm, "_G", luaopen_base, 1);
+  lua_pop(vm, 1);
+  luaL_requiref(vm, "math", luaopen_math, 1);
+  lua_pop(vm, 1);
+  luaL_requiref(vm, "string", luaopen_string, 1);
+  lua_pop(vm, 1);
+  luaL_requiref(vm, "table", luaopen_table, 1);
+  lua_pop(vm, 1);
+  luaL_requiref(vm, "utf8", luaopen_utf8, 1);
+  lua_pop(vm, 1);
+  const char *excluded[] = {"load",  "loadfile", "dofile",
+                            "print", "warn",     "collectgarbage",
+                            "pcall", "xpcall",   "setmetatable"};
+  for (size_t i = 0; i < G_N_ELEMENTS(excluded); i++) {
+    lua_pushnil(vm);
+    lua_setglobal(vm, excluded[i]);
+  }
+  lua_register(vm, "rect", rectangle);
+  lua_register(vm, "circle", circle);
+  lua_register(vm, "line", line);
+  lua_register(vm, "text", text);
+  lua_register(vm, "save", save);
+  lua_pushstring(vm, state);
+  lua_setglobal(vm, "state");
+  lua_sethook(vm, guard, LUA_MASKCOUNT, 1000);
+  if (luaL_loadbufferx(vm, source, n, "app", "t"))
+    fail(lua_tostring(vm, -1));
+  call(0);
+  lua_getglobal(vm, "title");
+  const char *title = lua_tostring(vm, -1);
+  if (!title || lua_rawlen(vm, -1) >= sizeof tile.title ||
+      strlen(title) != lua_rawlen(vm, -1))
+    fail("Set a short title");
+  g_strlcpy(tile.title, title, sizeof tile.title);
+  lua_pop(vm, 1);
+  if (!vela_title(tile.title))
+    fail("Title must be 1 to 24 printable characters");
+  lua_getglobal(vm, "tap");
+  if (!lua_isfunction(vm, -1))
+    fail("Define tap(x,y,w,h)");
+  lua_pop(vm, 1);
+}
+static void render(cairo_t *ctx, int w, int h, bool icon) {
+  cr = ctx;
+  cairo_set_source_rgb(cr, 1, 1, 1);
+  cairo_paint(cr);
+  lua_getglobal(vm, icon ? "icon" : "draw");
+  if (!icon) {
+    lua_pushinteger(vm, w);
+    lua_pushinteger(vm, h);
+  }
+  call(icon ? 0 : 2);
+  if (!shapes || cairo_status(cr) != CAIRO_STATUS_SUCCESS)
+    fail("Empty or failed drawing");
+  cr = NULL;
+}
+static gboolean draw(GtkWidget *widget, cairo_t *ctx, gpointer unused) {
+  render(ctx, gtk_widget_get_allocated_width(widget),
+         gtk_widget_get_allocated_height(widget), false);
+  return TRUE;
+}
+static gboolean tap(GtkWidget *widget, GdkEventButton *e, gpointer unused) {
+  if (e->button != 1 || e->type != GDK_BUTTON_RELEASE)
+    return FALSE;
+  lua_getglobal(vm, "tap");
+  lua_pushnumber(vm, e->x);
+  lua_pushnumber(vm, e->y);
+  lua_pushinteger(vm, gtk_widget_get_allocated_width(widget));
+  lua_pushinteger(vm, gtk_widget_get_allocated_height(widget));
+  call(4);
+  gtk_widget_queue_draw(widget);
+  return TRUE;
+}
+static void show(void) {
+  gtk_init(NULL, NULL);
+  GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+  gtk_window_set_title(GTK_WINDOW(win), tile.title);
+  gtk_window_maximize(GTK_WINDOW(win));
+  GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0),
+            *canvas = gtk_drawing_area_new();
+  GtkWidget *bar = gtk_header_bar_new(),
+            *done = gtk_button_new_with_label("Done");
+  gtk_widget_set_size_request(done, 96, 46);
+  gtk_header_bar_set_title(GTK_HEADER_BAR(bar), tile.title);
+  gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), done);
+  gtk_container_add(GTK_CONTAINER(win), box);
+  gtk_window_set_titlebar(GTK_WINDOW(win), bar);
+  gtk_box_pack_start(GTK_BOX(box), canvas, TRUE, TRUE, 0);
+  gtk_widget_add_events(canvas,
+                        GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
+  g_signal_connect(canvas, "draw", G_CALLBACK(draw), NULL);
+  g_signal_connect(canvas, "button-release-event", G_CALLBACK(tap), NULL);
+  g_signal_connect_swapped(done, "clicked", G_CALLBACK(gtk_widget_destroy),
+                           win);
+  g_signal_connect(win, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+  gtk_widget_show_all(win);
+  gtk_main();
+}
+// Preconnect once as the seat owner. Lower privileges before touching project
+// data.
+static void seat(void) {
+  struct passwd *u = getpwnam("codexmini");
+  if (!u || !u->pw_uid || !u->pw_gid)
+    fail("Missing project user");
+  int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+  struct sockaddr_un path = {.sun_family = AF_UNIX};
+  const char *dir = getenv("XDG_RUNTIME_DIR") ?: "/tmp/xdg-0",
+             *name = getenv("WAYLAND_DISPLAY") ?: "wayland-0";
+  if (fd < 0 || *name == '/' ||
+      snprintf(path.sun_path, sizeof path.sun_path, "%s/%s", dir, name) >=
+          (int)sizeof path.sun_path ||
+      connect(fd, (void *)&path, sizeof path) || setgroups(0, NULL) ||
+      setgid(u->pw_gid) || setuid(u->pw_uid))
+    fail("Seat unavailable");
+  clearenv();
+  char buf[24];
+  snprintf(buf, sizeof buf, "%d", fd);
+  setenv("WAYLAND_SOCKET", buf, 1);
+  setenv("HOME", "/home/mini", 1);
+  setenv("GDK_BACKEND", "wayland", 1);
+  setenv("LANG", "C.UTF-8", 1);
+  setenv("NO_AT_BRIDGE", "1", 1);
+  setenv("XDG_RUNTIME_DIR", "/home/mini/.run", 1);
+  if (chdir(VELA_PROJECTS) ||
+      (mkdir("/home/mini/.run", 0700) && errno != EEXIST))
+    fail("Projects unavailable");
+}
+static int read_regular(const char *path, char *buf, size_t cap) {
+  int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0)
+    return -1;
+  struct stat st;
+  int n = -1;
+  if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size >= 0 &&
+      st.st_size < (off_t)cap && read(fd, buf, st.st_size) == st.st_size) {
+    n = st.st_size;
+    buf[n] = 0;
+  }
+  close(fd);
+  return n;
+}
+int main(int argc, char **argv) {
+  umask(077);
+  const char *op = argc > 1 ? argv[1] : "help", *id = argc > 2 ? argv[2] : "";
+  running = !strcmp(op, "open");
+  if (!geteuid()) {
+    if (!running || !vela_id(id))
+      fail("Run development commands as the project user");
+    seat();
+  }
+  if (!strcmp(op, "example")) {
+    int n = read_regular(getenv("VELA_TEMPLATE")
+                             ?: "/usr/local/share/vela/counter.lua",
+                         source, sizeof source);
+    if (n <= 0)
+      fail("Template unavailable");
+    fwrite(source, 1, n, stdout);
+    return 0;
+  }
+  if (!strcmp(op, "list")) {
+    GDir *dir = g_dir_open(VELA_APPS, 0, NULL);
+    if (!dir)
+      return 0;
+    const char *file;
+    while ((file = g_dir_read_name(dir)))
+      if (g_str_has_suffix(file, ".vela") && strlen(file) <= 37) {
+        char name[40];
+        g_strlcpy(name, file, strlen(file) - 4);
+        if (vela_id(name))
+          puts(name);
+      }
+    g_dir_close(dir);
+    return 0;
+  }
+  if (!vela_id(id) || argc != 3)
+    fail("Usage: vela-app new|check|install|open|remove ID, or vela-app list");
+  snprintf(project, sizeof project, "%s.lua", id);
+  snprintf(statefile, sizeof statefile, VELA_APPS "/%s.state", id);
+  char bundle[64];
+  snprintf(bundle, sizeof bundle, VELA_APPS "/%s.vela", id);
+  if (!strcmp(op, "new")) {
+    const char *template =
+        getenv("VELA_TEMPLATE") ?: "/usr/local/share/vela/counter.lua";
+    int n = read_regular(template, source, sizeof source);
+    if (n <= 0)
+      fail("Missing template");
+    int fd = open(project, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+    if (fd < 0 || write(fd, source, n) != n || close(fd))
+      fail("Cannot create project, check for an existing file");
+    puts(project);
+    return 0;
+  }
+  if (!strcmp(op, "remove")) {
+    if (unlink(bundle))
+      fail("App not removed");
+    puts("App removed. Source and state retained.");
+    return 0;
+  }
+  if (running) {
+    int dir = open(VELA_APPS, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC);
+    int n = vela_read(dir, id, &tile, source);
+    if (n <= 0)
+      fail("Invalid or missing app");
+    close(dir);
+    read_regular(statefile, state, sizeof state);
+    prepare(n);
+    show();
+    return 0;
+  }
+  bool create = !strcmp(op, "create"), update = !strcmp(op, "update");
+  if (update || !strcmp(op, "read")) {
+    int fd = open(VELA_APPS, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int len = vela_read(fd, id, &tile, source);
+    if (len < 1)
+      fail("No installed app by that ID");
+    close(fd);
+    if (!update) {
+      fwrite(source, 1, len, stdout);
+      return 0;
+    }
+    // Keep hand edits made since the last install.
+    char *old = g_malloc(VELA_CODE_MAX + 1);
+    if (read_regular(project, old, VELA_CODE_MAX + 1) != len ||
+        memcmp(old, source, len))
+      fail("Source changed. Review your project before updating.");
+    g_free(old);
+  }
+  bool install = create || update || !strcmp(op, "install");
+  if (!install && strcmp(op, "check"))
+    fail("Unknown operation");
+  int n;
+  if (create || update) {
+    n = fread(source, 1, sizeof source, stdin);
+    if (n > VELA_CODE_MAX || ferror(stdin) || !g_utf8_validate(source, n, NULL))
+      fail("Invalid source");
+  } else
+    n = read_regular(project, source, sizeof source);
+  if (n < 1)
+    fail("Expected ID.lua up to 256 KiB");
+  prepare(n);
+  memcpy(tile.magic, "VELA01\0", 8);
+  for (int i = 0; i < 3; i++) {
+    int w = i == 0   ? 80
+            : i == 1 ? 1024
+                     : 768,
+        h = i == 0   ? 80
+            : i == 1 ? 670
+                     : 926;
+    cairo_surface_t *surface =
+        i ? cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h)
+          : cairo_image_surface_create_for_data(
+                (unsigned char *)tile.pixels, CAIRO_FORMAT_RGB24, 80, 80, 320);
+    cairo_t *ctx = cairo_create(surface);
+    render(ctx, w, h, i == 0);
+    cairo_destroy(ctx);
+    cairo_surface_flush(surface);
+    if (!install) {
+      char png[72];
+      snprintf(png, sizeof png, "%s-%s.png", id,
+               i == 0   ? "icon"
+               : i == 1 ? "landscape"
+                        : "portrait");
+      if (cairo_surface_write_to_png(surface, png) != CAIRO_STATUS_SUCCESS)
+        fail("Could not write preview");
+    }
+    cairo_surface_destroy(surface);
+  }
+  lua_getglobal(vm, "test");
+  call(0);
+  lua_close(vm);
+  puts("Passed icon, landscape, portrait and test()");
+  if (install) {
+    if (mkdir(VELA_APPS, 0700) < 0 && errno != EEXIST)
+      fail("Cannot create VelaApps");
+    if (create) {
+      struct stat st;
+      if (!lstat(bundle, &st))
+        fail("ID already installed");
+      int fd = open(project,
+                    O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+      if (fd < 0)
+        fail("Choose an unused ID");
+      if (write(fd, source, n) != n || close(fd))
+        fail("Could not save project");
+    } else if (update && !g_file_set_contents_full(
+                             project, source, n, G_FILE_SET_CONTENTS_CONSISTENT,
+                             0600, NULL))
+      fail("Could not update project");
+    size_t size = sizeof tile + n;
+    char *bytes = g_malloc(size);
+    memcpy(bytes, &tile, sizeof tile);
+    memcpy(bytes + sizeof tile, source, n);
+    if (!g_file_set_contents_full(bundle, bytes, size,
+                                  G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL))
+      fail("Install failed");
+    g_free(bytes);
+    printf("Installed %s in App Library / My apps\n", id);
+  }
+  return 0;
+}
