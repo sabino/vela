@@ -1,0 +1,44 @@
+#!/bin/sh
+# Load only the locally tested module on its matching Cascadia kernel.
+set -eu
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+cd /usr/local/libexec/vela-p105-mic
+test "$(id -u)" = 0
+exec 9>/run/vela-p105-mic.lock
+flock -n 9 || exit 0
+[ ! -e /etc/cascadia/disable-vela-mic ] || exit 0
+tr '\000' '\n' </proc/device-tree/compatible | grep -qx apple,p105ap
+# A kernel with its own driver manages its own sound configuration.
+if [ ! -d /sys/module/vela_p105_mic ]; then
+    if grep -q iPadMiniMic /proc/asound/cards ||
+       [ -d /proc/device-tree/soc@30000000/audio-controller@4190000 ]; then
+        echo 'The system already has microphone support.'
+        exit 0
+    fi
+fi
+sha256sum -cs checksums || { echo 'Kernel or module changed. Skipped microphone overlay.'; exit 1; }
+if [ ! -d /sys/module/vela_p105_mic ]; then
+    insmod ./vela_p105_mic.ko activate=1
+fi
+i=0
+until grep -q iPadMiniMic /proc/asound/cards; do
+    i=$((i+1))
+    [ "$i" -lt 50 ] || { echo 'Microphone did not register.'; exit 1; }
+    sleep 0.1
+done
+# Stage 1 reinstates its original ALSA file on every boot. Only replace
+# that exact file after capture is available. Preserve local modifications.
+if ! cmp -s asound.conf /etc/asound.conf; then
+    if ! cmp -s stock.conf /etc/asound.conf || [ -L /etc/asound.conf ]; then
+        echo 'Custom ALSA settings preserved. Use plughw:iPadMiniMic,0.'
+        exit 0
+    fi
+    next=$(mktemp /etc/asound.XXXXXX)
+    trap 'rm -f "$next"' EXIT
+    cp asound.conf "$next"
+    chmod 644 "$next"
+    mv "$next" /etc/asound.conf
+fi
+echo 'P105 microphone ready.'

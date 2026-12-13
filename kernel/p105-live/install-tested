@@ -1,0 +1,32 @@
+#!/bin/sh
+# Run locally as root *after* the exact driver has passed a sound test.
+# $1 is the original ALSA configuration saved before the test.
+set -eu
+umask 077
+cd "$(dirname "$0")"
+dir=/usr/local/libexec/vela-p105-mic
+startup=/etc/xdg/labwc/autostart
+test "$(id -u)" = 0
+test -f "$1"
+test ! -e "$dir"
+test ! -L "$dir"
+test -f "$startup" && test ! -L "$startup"
+grep -qx Y /sys/module/vela_p105_mic/parameters/activate
+grep -q iPadMiniMic /proc/asound/cards
+test "$(wc -c < /sys/kernel/notes)" -ge 36
+cmp asound.conf /etc/asound.conf
+sha256sum -cs module.sha256
+mkdir -m 755 "$dir"
+install -m 644 vela_p105_mic.ko asound.conf "$dir/"
+install -m 644 "$1" "$dir/stock.conf"
+install -m 755 start "$dir/start"
+(cd "$dir" && sha256sum /sys/kernel/notes vela_p105_mic.ko stock.conf asound.conf > checksums)
+"$dir/start"
+if ! grep -qF "$dir/start" "$startup"; then
+    next=$(mktemp /etc/xdg/labwc/.mic.XXXXXX)
+    trap 'rm -f "$next"' EXIT
+    cp -p "$startup" "$next"
+    printf '\n# Vela microphone for this P105 kernel\n[ ! -x %s/start ] || %s/start >/run/vela-p105-mic.log 2>&1 &\n' "$dir" "$dir" >>"$next"
+    sh -n "$next"
+    mv "$next" "$startup"
+fi
