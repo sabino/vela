@@ -75,11 +75,35 @@ m="$PWD/devices/a5/tools/desktop/mini"
 "$ARM_RUN" "$b/fetch"
 ```
 
-## Hardware acceptance still required
+## Physical iPad mini
+
+On 13 December 2026 the verified 1.1.0 archive passed installer preflight and installation on a Wi-Fi P105 running Cascadia ARMv7 with 469 MiB of usable RAM. The existing labwc, Waybar, Wi-Fi and button processes continued running during the motion update. A wake and subsequent timed screen blank worked. All six pinned packages rendered on the device. Week passed its local app validation. The launcher and lock binaries from the current source supersede those two files in the installed release.
+
+Codex CLI 0.177.4 started as the unprivileged user. An app-server session initialized, listed the four skills and opened a temporary thread. WebKit launched. The local kernel lacks namespaces for the standard workspace sandbox, so the shell check failed and the sandbox was kept enabled. The [separate microphone test](kernel/p105-live/) verified real playback and capture. Authenticated model responses, live voice and transcription remain untested.
+
+### Motion timings
+
+The P105 reported a 768 × 1024 panel at 60 Hz with a 768 × 984 work area. EGL reported PowerVR SGX543MP2, OpenGL ES 2.0 and Cascadia Mesa 26.1.8. On-device previews timed the client’s calls to commit or swap while each effect was active. Idle gaps were excluded. This counts client updates and cannot establish scanout cadence, touch latency or power draw.
+
+| Preview in portrait | Mean interval |
+| --- | ---: |
+| Initial shared-memory build, all effects | 67.5 ms |
+| GPU build, all effects including rate-limited wiggle | 23.8 ms |
+| Home entrance | 19.7 ms |
+| Page movement in either direction | 19.0–19.2 ms |
+| Calendar opening and closing | 19.3–19.4 ms |
+| Month changes | 18.7–18.8 ms |
+| Stationary editing | 32.2 ms |
+
+This complete 198-interval GPU run preceded the final texture replacement and demo drag changes. The final build also passed the host, QEMU Cortex-A9 and physical ARM gesture tests. An interrupted preview returned control. In a 140-second sample after deployment, the final client measured about 19 MiB proportional memory, 27.6 MiB resident, and 9.5 MiB private dirty after interaction. Across two clock updates the private dirty figure went from 9,692 to 9,704 KiB. CPU ticks did not advance over a quiet 20-second interval. These figures exclude separate applications and do not account for every GPU allocation.
+
+The playback clip is a deterministic rendering of the Settings tour at 50 samples per second, with a sample clock and battery. The native test source is [tests/motion-film.c](tests/motion-film.c). The [gesture suite](devices/a5/tools/desktop/mini/motion-test.c) covers cancellations, cross-page and dock swaps, persistent ordering, lock interruption, reduced motion and both orientations.
+
+## Remaining hardware acceptance
 
 1. Check the board and free space, run the installer with --check, save the recovery path and start a fresh labwc session. Verify existing network and input services and test restoration with a known working SSH connection.
 2. Open every dock and library entry. Test physical Power, Home, swipe, double tap on and off, and both timeouts. Measure wake latency, memory, CPU and power on battery. The dark screen alone does not prove digitizer rails are off.
 3. Test Wi-Fi reconnect, time correction, Bluetooth pairing and sound using real accessories. Test the optional driver build separately from the desktop.
 4. Run mini-check on the target kernel. Verify the microphone with arecord -l. Use an owner-controlled sign-in for the browser, a live workspace edit, a touch app build and update, live voice, transcription and sign-out. Verify that closing the heavy apps releases memory. Treat the device as a single-user system.
 
-Performance figures for the physical iPad and live service compatibility remain unmeasured.
+Long-duration battery use and live service compatibility still need measurement.

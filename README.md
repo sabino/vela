@@ -8,7 +8,13 @@ A native touch desktop and app platform for the first Wi-Fi iPad mini running Ca
 
 ## Hardware preview
 
-The target is P105, Alpine ARMv7 hard-float and a working Cascadia labwc session. Existing iOS installations, partitioning, boot firmware and kernel deployment are outside the installer. The actual ARM programs ran in emulation. A physical P105 test of this release is pending. Treat the slide lock as a gesture guard. It has no passcode.
+The target is P105, Alpine ARMv7 hard-float and a working Cascadia labwc session. Existing iOS installations, partitioning, boot firmware and kernel deployment are outside the installer. Vela 1.1.0 and the subsequent motion build ran on a physical P105. See the [test record](VERIFICATION.md#physical-ipad-mini). Treat the slide lock as a gesture guard. It has no passcode.
+
+## Home and motion
+
+The current source adds two Home pages and a movable dock. Swipe sideways, or tap either page dot. Hold for just under half a second and drag an icon onto another to trade places. Pause at the edge to cross pages. Tap **Done** to finish. Settings → Display includes **Preview motion** and **Reduce motion**.
+
+On the iPad the launcher uses OpenGL ES 2 on the PowerVR SGX543MP2. The [replay](https://sabino.pro/vela/images/motion.mp4) uses the same layout and timing with sample data on the software renderer. The [illustrated guide](https://sabino.pro/vela/guide.html#motion) covers both. The fixed v1.1.0 archive predates these changes. See [build instructions](devices/a5/tools/desktop/mini/README.md) for the source preview.
 
 ## Ask Codex to build an app
 

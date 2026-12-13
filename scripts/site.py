@@ -27,7 +27,7 @@ def page(key, section):
 <div>{nav}</div><a class="btn small" href="install.html"{install}>Install Vela</a></nav></header>
 <main>{section}</main>
 <footer><a href="{repo}">Source on GitHub ↗</a><a href="{repo}/releases/tag/v1.1.0">Releases</a><a href="{repo}/blob/main/UPSTREAM.md">Cascadia changes</a><a href="guide.html#checks">Test results</a><a href="apps/index.json">Catalog JSON</a>
-<p>Vela 1.1.0 · Hardware preview for P105. Independent Linux project built on Project Cascadia. Screens captured from ARMv7 programs in emulation using sample data.</p></footer></body></html>"""
+<p>Vela 1.1.0 · Hardware preview for P105. Independent Linux project built on Project Cascadia. Illustrations use sample data from ARMv7 emulation and the native motion preview.</p></footer></body></html>"""
     (out/f'{key}.html').write_text(html+'\n')
 
 
