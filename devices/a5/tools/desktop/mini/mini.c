@@ -95,6 +95,7 @@ enum {
   APPTAB,
   GAMETAB,
   POWER_OFF,
+  PREVIEW_MOTION,
   STYLE = 160,
   KEY = 200,
   OPTION = 300,
@@ -331,7 +332,7 @@ static void txt(double x, double y, double size, int weight, Color c, int align,
 static void hit(int id, double x, double y, double w, double h) {
   if (nh < COUNT(hits))
     hits[nh++] = (struct Hit){id, x, y, w, h};
-  if (pressed == id)
+  if (pressed == id && page != HOME)
     box(x + 2, y + 2, w - 4, h - 4, 15, INK, .12);
 }
 static int at(double x, double y) {
@@ -492,6 +493,7 @@ static void open_browser(const char *mode) {
   launch("vela-web", mode);
 }
 #include "chat.h"
+static void note_launch(int id);
 static void go(int id) {
   if (id != CODEX)
     interrupt_audio();
@@ -501,6 +503,13 @@ static void go(int id) {
     return;
   if (id >= CONVERT && id <= TRIO && !installed[id - CONVERT])
     id = STORE;
+  if (page == HOME) {
+    if (id != HOME)
+      note_launch(id);
+    home_cancel();
+    if (id == HOME)
+      turn_page(0, ms());
+  }
   page = id;
   pending_remove = pending_desktop = -1;
   if (id == SETTINGS || id == CODEX)
@@ -512,10 +521,26 @@ static void go(int id) {
   key_focus = -1;
   dirty = true;
 }
+static void preview_motion(void);
 static void action(int id) {
   dirty = true;
   key_focus = -1;
   if(page==CODEX && device.key && !device.project && id!=ALLOW_DEVICE && id!=DENY_DEVICE && id!=HOME) return;
+  if (page == HOME) {
+    if (id == PAGE_ONE || id == PAGE_TWO) {
+      turn_page(id - PAGE_ONE, ms());
+      return;
+    }
+    if (!desk.arranging && !reduce && (id == WEB || id == TERMINAL ||
+        id == FILES || id == WIFI || id == BT)) {
+      desk.launching = id;
+      desk.pulse = ms();
+    }
+    if (id == FINISH_EDIT || (desk.arranging && id != HOME)) {
+      home_cancel();
+      return;
+    }
+  }
   if(id==MY_APPS){shelf_page=0;go(MY_APPS);return;}
   if(page==MY_APPS && id>=LOCAL_APP && id<LOCAL_APP+12){
     if(local_installed(on_shelf[id-LOCAL_APP]))launch("vela-open",on_shelf[id-LOCAL_APP]);
@@ -594,6 +619,9 @@ static void action(int id) {
     return;
   }
   switch (id) {
+  case PREVIEW_MOTION:
+    preview_motion();
+    break;
   case POWER_OFF:
     launch("shutdown-menu", NULL);
     break;
@@ -713,13 +741,22 @@ static void action(int id) {
     break;
   }
 }
-static void draw(cairo_surface_t *surface) {
+static void draw_start(cairo_surface_t *surface) {
   g = cairo_create(surface);
   cairo_set_line_cap(g, CAIRO_LINE_CAP_ROUND);
   cairo_set_line_join(g, CAIRO_LINE_JOIN_ROUND);
   layout = pango_cairo_create_layout(g);
   font = pango_font_description_from_string("Inter");
   pango_layout_set_single_paragraph_mode(layout, true);
+  nh = 0;
+}
+static void draw_end(void){
+  pango_font_description_free(font);
+  g_object_unref(layout);
+  cairo_destroy(g);
+ }
+static void draw(cairo_surface_t *surface) {
+  draw_start(surface);
   nh = 0;
   dirty = refreshing = false;
   if (H < 680) {
@@ -778,7 +815,7 @@ static void draw(cairo_surface_t *surface) {
       home_screen();
       break;
     }
-  if (pressed >= 0 && pressed != TOUCH && pressed != BRIGHT) {
+  if (pressed >= 0 && !(page == HOME && desk.held >= 0) && pressed != TOUCH && pressed != BRIGHT) {
     for (int i = nh - 1; i >= 0; --i) {
       struct Hit h = hits[i];
       if (h.id == pressed && press_x >= h.x && press_x < h.x + h.w &&
@@ -800,16 +837,18 @@ static void draw(cairo_surface_t *surface) {
     box(W / 2 - 218, y, 436, 54, 27, INK, .96);
     txt(W / 2, y + 27, 16, 560, WHITE, C, 403, notice);
   }
-  pango_font_description_free(font);
-  g_object_unref(layout);
-  cairo_destroy(g);
+  draw_end();
   cairo_surface_flush(surface);
 }
+#include "preview.h"
 static void begin(double x, double y) {
+  stop_tour();
   press_x = x;
   press_y = y;
   pressed = at(x, y);
   key_focus = -1;
+  if (page == HOME && H >= 680)
+    home_down(x, y, ms());
   if (pressed == BRIGHT)
     set_brightness(x);
   if (pressed == TOUCH)
@@ -817,6 +856,8 @@ static void begin(double x, double y) {
   dirty = true;
 }
 static void motion(double x, double y) {
+  if (desk.tracking && page == HOME)
+    home_move(x, y, ms());
   if (pressed == BRIGHT) {
     set_brightness(x);
     dirty = true;
@@ -829,6 +870,10 @@ static void motion(double x, double y) {
 static void end(double x, double y, bool cancel) {
   int a = pressed;
   pressed = -1;
+  if (home_up(x, y, cancel, ms())) {
+    dirty = true;
+    return;
+  }
   dirty = true;
   if (cancel)
     return;
@@ -845,7 +890,12 @@ static void end(double x, double y, bool cancel) {
     action(a);
 }
 static void keypress(xkb_keysym_t sym, const char *s) {
+  stop_tour();
   dirty = true;
+  if (page == HOME && (sym == XKB_KEY_Left || sym == XKB_KEY_Right)) {
+    turn_page(desk.sheet + (sym == XKB_KEY_Right ? 1 : -1), ms());
+    return;
+  }
   if (sym == XKB_KEY_Escape) {
     if (edit)
       edit = 0;
@@ -893,14 +943,16 @@ static int lookup(const char *s) {
       return i;
   return -1;
 }
+#include "transitions.h"
 #include "session.h"
+#include "gpu.h"
 int main(int argc, char **argv) {
   config = getenv("MINI_CONFIG") ?: CONFIG;
   offline = argc > 1 && !strcmp(argv[1], "--render");
   umask(0077);
   signal(SIGPIPE, SIG_IGN);
   if (!offline && argc > 1)
-    return send_request(lookup(argv[1]));
+    return send_request(!strcmp(argv[1], "motion") ? PREVIEW_MOTION : lookup(argv[1]));
   inter();
   prefs();
   tick();

@@ -96,8 +96,9 @@ static void settings(void) {
     sw(x, 352, w, "Dim wallpaper", DARK, dim);
     sw(x, 426, w, "Reduce motion", REDUCED, reduce);
     txt(x + 4, 512, 15, 480, MUTED, L, w - 8,
-        "Reduce motion pauses the charging animation.");
-    button(LOCK_NOW, x, 567, w, 55, INK, WHITE, "Lock now");
+        "Stops transitions, icon wiggles and charging motion.");
+    button(PREVIEW_MOTION, x, 567, w / 2 - 6, 55, BLUE, WHITE, "Preview motion");
+    button(LOCK_NOW, x + w / 2 + 6, 567, w / 2 - 6, 55, INK, WHITE, "Lock now");
   } else if (section == BATTERY) {
     grad(x, 151, w, 177, 23, 0x113950, 0x134330);
     power_ring(x + 76, 239, 44);

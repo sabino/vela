@@ -39,7 +39,7 @@ struct frame {
     cairo_surface_t *image;
     void *memory;
     size_t length;
-    bool busy, full;
+    bool busy, full, stale_slider;
 };
 
 struct screen {
@@ -59,7 +59,8 @@ struct screen {
     unsigned int seat_id;
     bool resident, preview, powered, live, dragging, tracking, touch_active;
     bool glass, dim, reduce, charging, dirty, slider_dirty, painted, reported;
-    double first_x, first_y, x, y, travel;
+    double first_x, first_y, x, y, travel, return_from;
+    int64_t return_at;
     int64_t active_at, next_frame, next_refresh, deadline;
     char name[256], clock[16], date[80];
 };
@@ -285,6 +286,16 @@ static void slider(cairo_t *cr, const struct screen *s)
     cairo_set_line_width(cr, 1);
     cairo_set_source_rgb(cr, .32, .39, .42);
     cairo_stroke(cr);
+    if (s->travel > 0) {
+        double fraction = s->travel / (width - 90);
+        rounded(cr, left + 5, top + 5, 75 + s->travel, 54, s->glass ? 27 : 11);
+        cairo_pattern_t *trail = cairo_pattern_create_linear(left, 0, left + 50 + s->travel, 0);
+        cairo_pattern_add_color_stop_rgba(trail, 0, .14, .38, .95, .11);
+        cairo_pattern_add_color_stop_rgba(trail, 1, .25, .95, .87, .34 + .38 * fraction);
+        cairo_set_source(cr, trail);
+        cairo_fill(cr);
+        cairo_pattern_destroy(trail);
+    }
     if (s->travel < 20)
         label(cr, left + (width + 80) / 2, top + 32, 20, "slide to unlock",
           .83, .86, .88, PANGO_WEIGHT_NORMAL);
@@ -438,19 +449,21 @@ static void render(struct screen *s, int64_t now)
     cairo_t *cr = cairo_create(frame->image);
     int radius = ceil(gauge_radius(s) * 1.12 + 22);
     int gx = s->width / 2 - radius, gy = floor(s->height * .503) - radius;
-    bool full = frame->full, draw_slider = full || s->slider_dirty;
+    bool full = frame->full, draw_slider = full || s->slider_dirty || frame->stale_slider;
+    bool current = !s->reduce && !s->glass && s->charging && s->powered;
     int sx = floor((s->width - track_width(s)) / 2) - 2;
     int sy = floor(track_top(s)) - 2;
     int sw = ceil(track_width(s)) + 4;
     if (!full) {
-        cairo_rectangle(cr, gx, gy, 2 * radius, 2 * radius);
+        if (current)
+            cairo_rectangle(cr, gx, gy, 2 * radius, 2 * radius);
         if (draw_slider)
             cairo_rectangle(cr, sx, sy, sw, 68);
         cairo_clip(cr);
     }
     cairo_set_source_surface(cr, s->plate, 0, 0);
     cairo_paint(cr);
-    if (!s->reduce && !s->glass && s->charging && s->powered)
+    if (current)
         draw_current(cr, s, now);
     if (draw_slider)
         slider(cr, s);
@@ -460,17 +473,18 @@ static void render(struct screen *s, int64_t now)
     if (full)
         wl_surface_damage(s->surface, 0, 0, s->width, s->height);
     else {
-        wl_surface_damage(s->surface, gx, gy, 2 * radius, 2 * radius);
+        if (current)
+            wl_surface_damage(s->surface, gx, gy, 2 * radius, 2 * radius);
         if (draw_slider)
             wl_surface_damage(s->surface, sx, sy, sw, 68);
     }
     wl_surface_commit(s->surface);
     frame->busy = true;
-    frame->full = false;
+    frame->full = frame->stale_slider = false;
     if (s->slider_dirty)
         for (size_t i = 0; i < 2; ++i)
             if (&s->buffers[i] != frame)
-                s->buffers[i].full = true;
+                s->buffers[i].stale_slider = true;
     s->dirty = s->slider_dirty = false;
     s->next_frame = now + FRAME_MS;
     if (!s->painted && !s->preview) {
@@ -496,6 +510,7 @@ static void hide(struct screen *s)
     s->width = s->height = 0;
     s->painted = s->tracking = s->dragging = s->touch_active = false;
     s->reported = false;
+    s->return_at = 0;
     s->travel = 0;
 }
 
@@ -503,6 +518,11 @@ static void drag_begin(struct screen *s, double x, double y)
 {
     s->deadline = milliseconds() + s->visible_ms;
     double left = (s->width - track_width(s)) / 2, top = track_top(s);
+    if (s->return_at) {
+        s->return_at = 0;
+        s->travel = 0;
+        s->slider_dirty = s->dirty = true;
+    }
     s->first_x = x;
     s->first_y = y;
     s->tracking = true;
@@ -532,7 +552,13 @@ static void drag_end(struct screen *s, bool cancelled)
     bool unlock = !cancelled && s->dragging && s->travel >= track_width(s) - 102;
     s->deadline = milliseconds() + s->visible_ms;
     s->tracking = s->dragging = false;
-    s->travel = 0;
+    if (!unlock && !cancelled && s->powered && !s->reduce && s->travel > 2) {
+        s->return_from = s->travel;
+        s->return_at = milliseconds();
+    } else {
+        s->return_at = 0;
+        s->travel = 0;
+    }
     s->slider_dirty = s->dirty = true;
     if (unlock) {
         if (!s->preview)
@@ -764,6 +790,7 @@ static void sync_state(struct screen *s, bool prepare_wake)
     if (!powered) {
         s->tracking = s->dragging = s->touch_active = false;
         s->travel = 0;
+        s->return_at = 0;
         s->slider_dirty = true;
     }
     s->powered = powered;
@@ -797,11 +824,20 @@ static int schedule(struct screen *s)
     }
     if (!s->powered)
         s->reported = false;
+    if (s->powered && s->return_at) {
+        double k = s->reduce ? 0 : clamp(1 - (now - s->return_at) / 175., 0, 1);
+        s->travel = s->return_from * k * k * k;
+        if (!k)
+            s->return_at = 0;
+        s->dirty = s->slider_dirty = true;
+    }
     if (!s->painted || (s->powered && (s->dirty || (!s->reduce && !s->glass && s->charging && now >= s->next_frame))))
         render(s, now);
     if (!s->powered)
         return s->resident ? -1 : REFRESH_MS;
     int64_t next = s->next_refresh;
+    if (s->return_at && now + 16 < next)
+        next = now + 16;
     if (!s->preview && s->painted && !s->reported && s->deadline < next)
         next = s->deadline;
     if (!s->reduce && !s->glass && s->charging && s->next_frame < next)

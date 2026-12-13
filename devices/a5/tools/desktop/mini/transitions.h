@@ -1,0 +1,184 @@
+// Only two short-lived images are needed to animate between native views.
+// They are released on the final frame, on interruption, and on lock.
+struct scene {
+  int page, panel, editor;
+};
+static struct scene visible = {-1, 0, 0};
+static cairo_surface_t *last_image;
+static bool entering = true;
+enum transition { STILL, OPEN_CARD, CLOSE_CARD, PUSH, POP, RISE, RESUME_VIEW };
+static struct {
+  enum transition kind;
+  int64_t start;
+  int duration, left, top;
+  double x, y;
+  cairo_surface_t *old, *next;
+} animation;
+static double launch_x, launch_y;
+static struct scene current_scene(void) {
+  int panel = page == SETTINGS   ? section
+              : page == STORE    ? game_tab
+              : page == CALENDAR ? month_delta
+              : page == NOTES    ? book
+              : page == MY_APPS  ? shelf_page
+              : page == CODEX    ? chat.view
+                                 : 0;
+  return (struct scene){page, panel, edit};
+}
+static void stop_transition(void) {
+  discard(&animation.old);
+  discard(&animation.next);
+  animation.kind = STILL;
+}
+static void note_launch(int id) {
+  launch_x = W * .5;
+  launch_y = H * .76;
+  for (int i = 0; i < slot_count; i++) {
+    struct slot s = slots[i];
+    if (s.id == id && (s.sheet < 0 || s.sheet == desk.sheet)) {
+      launch_x = s.x;
+      launch_y = s.y;
+      break;
+    }
+  }
+  if (at(press_x, press_y) == id && press_y < grid_top()) {
+    launch_x = press_x;
+    launch_y = press_y;
+  }
+}
+static void prepare_transition(enum transition kind) {
+  stop_transition();
+  animation.kind = kind;
+  animation.duration = kind == OPEN_CARD ? 295 : kind == CLOSE_CARD ? 265 : 230;
+  animation.x = CLAMP(launch_x, 42., W - 42.);
+  animation.y = CLAMP(launch_y, 42., H - 42.);
+  bool panel = visible.page == page && visible.editor == edit;
+  animation.left = panel && page == SETTINGS ? MIN(308, W * .33) + 7 : 0;
+  animation.top = !panel             ? 0
+                  : page == STORE    ? 144
+                  : page == CALENDAR ? 157
+                                     : 77;
+}
+static void begin_transition(enum transition kind) {
+  prepare_transition(kind);
+  animation.old = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);
+  animation.next = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);
+  if (cairo_surface_status(animation.old) ||
+      cairo_surface_status(animation.next)) {
+    stop_transition();
+    return;
+  }
+  cairo_t *copy = cairo_create(animation.old);
+  cairo_set_source_surface(copy, last_image, 0, 0);
+  cairo_paint(copy);
+  cairo_destroy(copy);
+  draw(animation.next);
+  animation.start = ms();
+}
+static void card(cairo_t *cr, double extent, cairo_surface_t *app) {
+  double w = round(74 + (W - 74) * extent), h = round(74 + (H - 74) * extent);
+  double x = round((animation.x - 37) * (1 - extent)),
+         y = round((animation.y - 37) * (1 - extent));
+  double r = MIN(18 + extent * 22, (1 - extent) * 180);
+  cairo_save(cr);
+  g = cr;
+  path(x, y, w, h, r);
+  cairo_translate(cr, x, y);
+  cairo_scale(cr, w / W, h / H);
+  cairo_set_source_surface(cr, app, 0, 0);
+  cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_NEAREST);
+  cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
+  cairo_fill(cr);
+  cairo_restore(cr);
+}
+static void transition_frame(cairo_surface_t *image, int64_t now) {
+  double t =
+      CLAMP((now - animation.start) / (double)animation.duration, 0., 1.);
+  cairo_t *cr = cairo_create(image);
+  if (t >= 1) {
+    cairo_set_source_surface(cr, animation.next, 0, 0);
+    cairo_paint(cr);
+    stop_transition();
+  } else if (animation.kind == OPEN_CARD || animation.kind == CLOSE_CARD) {
+    bool open = animation.kind == OPEN_CARD;
+    cairo_set_source_surface(cr, open ? animation.old : animation.next, 0, 0);
+    cairo_paint(cr);
+    double u = open ? t : 1 - t;
+    card(cr, 1 - pow(1 - u, 2.45), open ? animation.next : animation.old);
+  } else {
+    int x = animation.left, y = animation.top;
+    double k = 1 - ease(t);
+    int dx = animation.kind == RISE
+                 ? 0
+                 : round((W - x) * k) * (animation.kind == PUSH ? 1 : -1);
+    int dy = animation.kind == RISE ? round(H * k) : 0;
+    cairo_set_source_surface(cr, animation.next, 0, 0);
+    cairo_paint(cr);
+    cairo_rectangle(cr, x, y, W - x, H - y);
+    cairo_clip(cr);
+    int offset = animation.kind == PUSH  ? x - W
+                 : animation.kind == POP ? W - x
+                                         : 0;
+    cairo_set_source_surface(cr, animation.old, dx + offset,
+                             dy - (animation.kind == RISE ? H : 0));
+    cairo_rectangle(cr, x + dx + offset,
+                    y + dy - (animation.kind == RISE ? H : 0), W - x, H - y);
+    cairo_fill(cr);
+    cairo_set_source_surface(cr, animation.next, dx, dy);
+    cairo_rectangle(cr, x + dx, y + dy, W - x, H - y);
+    cairo_fill(cr);
+  }
+  cairo_destroy(cr);
+  cairo_surface_flush(image);
+}
+static enum transition choose_transition(struct scene target) {
+  if (reduce || covered || locked || H < 680 || visible.page < 0 || entering)
+    return STILL;
+  if (target.page != visible.page) {
+    if (target.page == HOME)
+      return CLOSE_CARD;
+    if (visible.page == HOME)
+      return OPEN_CARD;
+    return target.page == LIBRARY ? POP : PUSH;
+  }
+  if (target.editor != visible.editor)
+    return target.editor ? RISE : POP;
+  if (target.panel != visible.panel)
+    return target.panel > visible.panel ? PUSH : POP;
+  return STILL;
+}
+static cairo_surface_t *steady[2];
+static bool present(cairo_surface_t *image, int64_t now) {
+  bool wiggle = desk.arranging && !desk.tracking && !desk.settle &&
+                !desk.drop && !desk.entrance && home_moving() &&
+                !animation.kind;
+  if (!wiggle || dirty || !cache.plate)
+    steady[0] = steady[1] = NULL;
+  if (wiggle && (steady[0] == image || steady[1] == image)) {
+    wiggle_frame(image, now);
+    last_image = image;
+    return true;
+  }
+  struct scene target = current_scene();
+  enum transition k = choose_transition(target);
+  if (dirty && animation.kind)
+    stop_transition();
+  if (k != STILL)
+    begin_transition(k);
+  if (entering && page == HOME && !reduce && !covered && H >= 680)
+    desk.entrance = now;
+  entering = false;
+  if (animation.kind)
+    transition_frame(image, MAX(now, animation.start));
+  else {
+    home_advance(now);
+    draw(image);
+  }
+  if (page != HOME)
+    forget_home();
+  visible = current_scene();
+  last_image = image;
+  if (wiggle)
+    steady[steady[0] ? 1 : 0] = image;
+  return false;
+}

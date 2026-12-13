@@ -10,3 +10,5 @@ cc -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -I"$out" -I"$here"
 ./tests
 cc -std=gnu11 -O1 -Wall -Wextra -Werror -I"$out" -I"$here" "$here/lock-test.c" "$out/layer-shell.c" "$out/xdg-shell.c" $(pkg-config --cflags --libs pangocairo wayland-client fontconfig) -lm -o lock-tests
 ./lock-tests
+cc -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -I"$out" -I"$here" "$here/motion-test.c" "$out/layer-shell.c" "$out/foreign.c" "$out/xdg-shell.c" $(pkg-config --cflags --libs pangocairo wayland-client fontconfig xkbcommon libcurl json-c) -lm -o motion-tests
+./motion-tests

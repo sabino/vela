@@ -4,7 +4,7 @@ An ARMv7 touch desktop for the P105 first-generation iPad mini running Cascadia 
 
 ## Status
 
-Physical installation is pending. All screenshots were captured from ARM programs under QEMU. The desktop ran with the Alpine labwc and Waybar binaries, synthetic battery and Wi-Fi data, a sample name and sample note. The two lock styles used the real renderer in its preview mode. The 512 MiB VM uses an ARM Debian test kernel and a minimal musl user space. It does not emulate the Apple panel, digitizer, PMU or kernel drivers. Its timings are not tablet timings.
+The v1.1.0 package and a later motion build ran on a physical P105. See the [hardware record](../../../../../VERIFICATION.md#physical-ipad-mini). Release screenshots used ARM programs under QEMU. The desktop ran with the Alpine labwc and Waybar binaries, synthetic battery and Wi-Fi data, a sample name and sample note. The two lock styles used the real renderer in its preview mode. The 512 MiB VM uses an ARM Debian test kernel and a minimal musl user space. It does not emulate the Apple panel, digitizer, PMU or kernel drivers. Its timings are not tablet timings.
 
 ## Install and recover
 
@@ -33,6 +33,15 @@ To restore files, run the exact printed command, for example sh /root/mini-befor
 * Use the Codex button or mini-codex status, login, new, resume, files or logout. The launcher uses a clean environment and an unprivileged account with /home/mini/Projects and /home/mini/.codex. The terminal runs locally. Online inference requires network access and independent device sign-in. A file indicator does not prove a live sign-in. Use Check sign-in. Treat prompts, files and tool results as potentially shared. Grant approvals deliberately. Exit a session to reclaim memory.
 * For a problem, inspect /tmp/cascadia-mini.log, /tmp/waybar.log, /tmp/cascadia-idle-lock.log and /tmp/cascadia-osd-keys.log. A previous Settings program is preserved as /usr/local/libexec/cascadia-settings-legacy when available.
 
+## Motion in the current source
+
+The released v1.1.0 archive predates the motion changes. The preview runs in the existing native client. It adds no polling service. The launcher uses the Wayland frame callback only during motion. On the tested tablet it loads EGL and GLES at runtime, draws the widgets into a cached background and batches the icons and labels into one texture. It uses one ordinary app texture and a second during panel changes. Resizing, locking or covering the desktop cancels gestures and releases the window and textures. An EGL failure switches to the two-buffer Cairo path. Launch with VELA_SOFTWARE=1 to force that path. The lock slider uses small damage rectangles. An interrupted slide glides back over 175 ms.
+
+* Tap either page dot or swipe horizontally. Arrow keys change pages. Hold an app icon for 430 ms, then drag it over another icon to swap. The same gesture works between the dock and the grid. Pause for 370 ms inside the outer 32 pixels to carry an icon between pages. Release away from a destination to cancel. Tap Done, empty space or Home to leave editing. Home again from the second page returns to the first.
+* The home-order file stores the dock first, then both pages. It contains one app name per line. A completed swap writes it atomically. The launcher ignores duplicates and unavailable names. Unfamiliar files cannot specify executables.
+* Settings → Display → Preview motion or `cascadia-mini motion` runs a short tour while Vela is unlocked and visible. The tour visits Calendar and returns Home. It sends no synthetic seat input and writes no layout. A tap stops it. Launch the shell with MINI_MOTION_STATS=1 to print timings during the tour only. Reduce motion keeps paging and rearrangement available without easing, wiggle or the charging sweep.
+* Vela animates its own views. Independent Linux windows remain under labwc control. Their icons lift briefly when tapped. The launcher pauses when covered.
+
 ## Build and verify
 
 Run commands from devices/a5/tools/desktop/mini. The sources use Wayland scanner and protocols, Cairo, Pango, Fontconfig, GLib, xkbcommon, libcurl and json-c. The wallpaper is generated from silk.c. The Inter font and license are supplied under assets at the top level of the checkout. The old charging generator needs Python, PyGObject, GTK 3 bindings and pycairo on the build host only. The running shell uses native C.
@@ -51,7 +60,7 @@ cp "$B"/arm/*.pkg "$B/arm/share/"
 ./arm-test.sh
 ```
 
-The cross wrapper needs Clang, lld, an Alpine hard-float sysroot with libc headers, startup objects, libgcc.a and development headers, and the target shared libraries in CASCADIA_ROOT. Build ../../p105-keys.c with a 32-bit ARM Linux compiler using -Os -static -s and place it at $B/arm/p105-keys. A compatible ARM build is also in the binary package.
+For the GPU path the build sysroot also needs EGL/egl.h, GLES2/gl2.h and wayland-egl.h. Builds without those headers keep software rendering. The cross wrapper needs Clang, lld, an Alpine hard-float sysroot with libc headers, startup objects, libgcc.a and development headers, and the target shared libraries in CASCADIA_ROOT. Build ../../p105-keys.c with a 32-bit ARM Linux compiler using -Os -static -s and place it at $B/arm/p105-keys. A compatible ARM build is also in the binary package.
 
 Codex uses upstream 0.177.4 with the ARM changes in port/armv7.patch. See port/PORT-NOTICE for scope. The CLI sandbox requires bubblewrap, namespaces and seccomp. For the Rust build, install toolchain 1.98.0 with armv7-unknown-linux-musleabihf, Clang, llvm-ar, llvm-strip, rust-lld, pkgconf, patch and QEMU user mode. The offline smoke test uses host bubblewrap to mount the admin skills in isolation. Provide static OpenSSL, libcap, libatomic, liblzma, bzip2 and zlib archives with pkg-config data in the ARM sysroot. Use a fresh disk-backed build directory with at least 8 GiB available. The build defaults to one Cargo job and one Rayon worker. On a shared computer, run it in a separate resource-limited service. Keep the compiler cache on disk so a cancelled build can reuse completed dependencies.
 
