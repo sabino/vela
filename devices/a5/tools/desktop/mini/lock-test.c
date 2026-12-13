@@ -1,7 +1,17 @@
+#define _GNU_SOURCE
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+static int blank_requests;
+static int request_blank(const char *command) {
+  assert(!strcmp(command, "/usr/local/sbin/cascadia-idle-lock --blank"));
+  return ++blank_requests == 1 ? 1 : 0;
+}
+#define system request_blank
 #define main lock_main
 #include "../lockscreen-native/lockscreen.c"
 #undef main
-#include <assert.h>
+#undef system
 int main(void) {
   assert(DEFAULT_VISIBLE_MS == 10000);
   for (int portrait = 0; portrait < 2; portrait++) {
@@ -47,6 +57,14 @@ int main(void) {
     s.glass = false;
     s.charging = false;
     assert(schedule(&s) > 2000);
+    s.preview = s.resident = false;
+    s.deadline = milliseconds() - 1;
+    blank_requests = 0;
+    assert(schedule(&s) > 2000);
+    assert(!s.reported && s.deadline == s.next_refresh && blank_requests == 1);
+    assert(schedule(&s) > 2000 && blank_requests == 1);
+    s.deadline = milliseconds() - 1;
+    assert(schedule(&s) > 2000 && s.reported && blank_requests == 2);
   }
   puts("PASS lock gesture, cancellation, wake deadline, charging schedule and "
        "screen-off sleep");

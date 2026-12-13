@@ -787,13 +787,13 @@ static int schedule(struct screen *s)
     if (s->powered && !s->preview && s->painted && !s->reported && now >= s->deadline) {
         if (s->resident) {
             pid_t parent = getppid();
-            if (parent > 1)
-                kill(parent, SIGUSR2);
+            s->reported = parent > 1 && kill(parent, SIGUSR2) == 0;
         } else {
-            (void)system("/usr/local/sbin/cascadia-idle-lock --blank");
+            s->reported = system("/usr/local/sbin/cascadia-idle-lock --blank") == 0;
         }
-        s->reported = true;
         s->next_refresh = now + REFRESH_MS;
+        if (!s->reported)
+            s->deadline = s->next_refresh;
     }
     if (!s->powered)
         s->reported = false;
