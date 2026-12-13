@@ -12,8 +12,8 @@ import tarfile
 import tempfile
 import urllib.request
 
-SHA = "33f0029b32d62857685e0e0c180b64ec0ee9bcb74722d1198f71d898bfe6b3c2"
-URL = "https://github.com/sabino/vela/releases/download/v1.0.1/vela-armv7.tar.gz"
+SHA = "0e3b799e1482c1d103e15045082be1aad51bd0c16b087b3151186d1b979d756a"
+URL = "https://github.com/sabino/vela/releases/download/v1.1.0/vela-armv7.tar.gz"
 CHECK = r"""
 set -eu
 test "$(id -u)" = 0 && test -f /etc/alpine-release &&
@@ -27,7 +27,7 @@ work=$(mktemp -d /root/vela-stage.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 cat > bundle
-echo '33f0029b32d62857685e0e0c180b64ec0ee9bcb74722d1198f71d898bfe6b3c2  bundle' | sha256sum -c -
+echo '0e3b799e1482c1d103e15045082be1aad51bd0c16b087b3151186d1b979d756a  bundle' | sha256sum -c -
 tar -xzf bundle
 sh ./install
 """
@@ -44,9 +44,13 @@ def verify(path):
         manifest = tar.extractfile("./SHA256SUMS")
         for line in manifest:
             sha, name = line.decode().strip().split(None, 1)
-            if hashlib.sha256(tar.extractfile("./" + name).read()).hexdigest() != sha:
+            member_hash = hashlib.sha256()
+            with tar.extractfile("./" + name) as member:
+                for chunk in iter(lambda: member.read(131072), b""):
+                    member_hash.update(chunk)
+            if member_hash.hexdigest() != sha:
                 sys.exit("Invalid bundle member " + name)
-    print("Verified Vela 1.0.1 and its file manifest.", flush=True)
+    print("Verified Vela 1.1.0 and its file manifest.", flush=True)
 
 
 def main():

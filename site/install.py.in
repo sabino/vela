@@ -13,7 +13,7 @@ import tempfile
 import urllib.request
 
 SHA = "RELEASE_HASH"
-URL = "https://github.com/sabino/vela/releases/download/v1.0.1/vela-armv7.tar.gz"
+URL = "https://github.com/sabino/vela/releases/download/v1.1.0/vela-armv7.tar.gz"
 CHECK = r"""
 set -eu
 test "$(id -u)" = 0 && test -f /etc/alpine-release &&
@@ -44,9 +44,13 @@ def verify(path):
         manifest = tar.extractfile("./SHA256SUMS")
         for line in manifest:
             sha, name = line.decode().strip().split(None, 1)
-            if hashlib.sha256(tar.extractfile("./" + name).read()).hexdigest() != sha:
+            member_hash = hashlib.sha256()
+            with tar.extractfile("./" + name) as member:
+                for chunk in iter(lambda: member.read(131072), b""):
+                    member_hash.update(chunk)
+            if member_hash.hexdigest() != sha:
                 sys.exit("Invalid bundle member " + name)
-    print("Verified Vela 1.0.1 and its file manifest.", flush=True)
+    print("Verified Vela 1.1.0 and its file manifest.", flush=True)
 
 
 def main():

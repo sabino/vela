@@ -85,7 +85,7 @@ chmod -R 755 "$root"
 (cd "$root"; find . | cpio --quiet -H newc -o --owner 0:0) | gzip -1 >"$tmp/initrd"
 cp "$vm/netboot/vmlinuz" "$tmp/"
 docker run --rm --network none --memory=850m --memory-swap=1024m --cpus=1.25 -v "$tmp":/vm:ro -w /vm --entrypoint timeout "${VELA_VM_IMAGE:-vela-virt:local}" \
-  260 qemu-system-arm -M virt -cpu cortex-a15 -m 512 -smp 2 -display none -monitor none -serial stdio \
+  260 qemu-system-arm -accel tcg,tb-size=64 -M virt -cpu cortex-a15 -m 512 -smp 2 -display none -monitor none -serial stdio \
   -kernel vmlinuz -initrd initrd -append 'console=ttyAMA0 rdinit=/boot rootfstype=ramfs earlycon=pl011,0x09000000 random.trust_cpu=on panic=1' \
   -no-reboot -nic none > "$tmp/log" 2>&1 || { tail -25 "$tmp/log"; exit 2; }
 grep -q GUEST_READY "$tmp/log" || { tail -20 "$tmp/log"; exit 2; }

@@ -1,38 +1,70 @@
-# Vela 1.0.1 verification record
+# Vela 1.1.0 verification record
 
 The release targets the original P105 Wi-Fi model. Tests used disposable profiles, ARMv7 Alpine userspace under QEMU, a headless labwc compositor and a separate ARM VM for Codex sandbox checks. No live OpenAI credentials, user projects or real power data were used.
 
 | Area | Observed result |
 | --- | --- |
 | Shell, portrait and landscape | Host and Cortex-A9 ARM suites passed hit testing, editor bounds, Unicode save and deletion, calculator arithmetic and errors, timer settings, six installs, launches and confirmed removals. |
-| Lock | Cancelled drags, successful unlock, charging schedule, deadline and screen-off sleep passed. |
+| Lock | Cancelled drags, successful unlock, charging schedule, deadline, retry after a failed blank request and screen-off sleep passed. |
 | Tools | Host and ARM passed distance, temperature, swap, signed values, weight, drawing bounds, 10,000 points, undo, clear and all four Focus durations including pause, resume and expiration. |
 | Games | Host and ARM passed 50 shuffles of Pairs, 999 solvable Glow boards and Trio solo, win, draw and restart checks. |
-| Distribution | All six modules were retrieved by the ARM HTTPS client. All six unmodified packages matched the embedded digests and all six one-byte mutations were rejected. |
-| SDK | Generated a counter from the template, replayed three taps, checked both layouts and built an ARMv7 hard-float module with run exported. The standalone archive passed a new project, Zig cross-build, ARM render, wrong-machine rejection and previous-file preservation. The live desktop player handled three pointer clicks. Scripted SDL events verified rotation, both screenshot dimensions and exit. |
-| Codex | In a network-disabled ARM container, the real CLI app server accepted the touch client's request, streamed a local test reply, listed the saved thread and restored the exchange. A signed-out voice attempt failed closed. The same touch client ran against the unprivileged CLI inside a 512 MiB ARM VM. A scripted tool request wrote arm-test.txt in Projects and the client reopened the thread. [VM transcript](tests/workspace-vm.txt). See [the VM log](devices/a5/tools/desktop/mini/port/vm/verified.txt). |
-| Dictation | Host and ARM checked transcript decoding, failure responses and size limits. |
-| Browser | An ARM WebKit process under velaweb rendered a self-contained page in headless labwc. JavaScript updated its text and a pointer click changed the button to 42. The first test used an isolated network. A separate networked test loaded the published Pages site and selected the Games filter. In the 1.0.1 build Vela Web followed the authentication redirects and loaded the OpenAI sign-in form. The ARM emulation container used 466 MiB during this check. This includes emulation overhead and is not an iPad memory measurement. No credentials were entered. |
-| Keyboard | No duplicate on rapid toggles. Landscape and portrait used the expected bottom 220 and 300 pixels, with hide, show and close confirmed. |
-| Installer | The Alpine ARM preflight loaded the CLI and rendered Calculator. A disposable installation backed up existing Settings, created Projects and restored the original autostart on rollback. A loopback OpenSSH guest tested the host installer. An ARM guest ran the on-device download. Both used a board identification fixture because Docker supplies no P105 device tree. |
-| Site | Five pages rendered at widths 390, 768, 1024 and 1360. Store filter counts and expandable instructions passed. The PDF was rendered and checked across 18 pages. |
+| Store | The ARM HTTPS client fetched all six modules with the embedded digests. It rejected a one-byte mutation in every module. |
+| Admin skills | The ARM app server reported all four Vela skills enabled under admin scope. A local Responses fixture saw the iPad tools and skill names. Each skill passed the skill format validator. |
+| Touch chat | The real C client drove the ARM app server through a local Responses service. A scripted tool call installed Week, listed apps and opened Calculator. After a history lookup and resume it read Week and installed a new heading. Both the saved Lua and the installed package matched the expected source. The test used prepared Lua code. An additional run launched the [updated Week window](docs/images/week-update.png) via the device tool on a private ARM labwc desktop and verified a saved tap. |
+| App builder | ARM tests checked template loading, icons, both orientations, creation, conflicts, failure preservation, reading and reinstalling. Count and Week ran as separate apps under headless labwc. Input changed their saved state. The Week screenshots show the running ARM app. |
+| Device access | A disposable ARM environment exercised a foreground root approval for an identity check, denial, expiration and cancellation on lock. The settings helper changed both timers, double tap, reduced motion and dimming. Brightness used a temporary file in place of a backlight. These tests make no claim about physical power behavior. |
+| Live voice | The app server exchanged 4,800 bytes of synthetic PCM, a transcript and a background agent request with a loopback WebSocket. The request reached the device status tool. The test verified microphone mute and lock teardown separately. The ARM ALSA utilities recorded and played 24 kHz mono samples against a virtual 48 kHz stereo device. |
+| Dictation | ARM arecord produced an eight-second 16 kHz WAV with 256,044 bytes. Host and ARM checked transcript decoding, failure responses and size limits. A signed-out attempt failed closed. |
+| Workspace | In a 512 MiB ARM guest with a Debian test kernel, no swap and no network interface, both the CLI and touch chat wrote a project file. The guest read its contents and verified read-only and parent-directory denials. The touch client restored the conversation and Codex exited. See the [touch client log](tests/workspace-vm.txt) and [CLI transcript](devices/a5/tools/desktop/mini/port/vm/verified.txt). |
+| Installer | The SSH installer used a disposable ARM OpenSSH guest, checked the manifest, opened the CLI and rendered Calculator. Installation verified a local counter under the project user and restored the original labwc autostart on rollback. The installer tests substitute a board identifier because Docker supplies no P105 device tree. |
+| Site | Five pages rendered at widths 390, 768, 1024 and 1360. Store filters and expandable instructions passed. The updated PDF was rendered and checked across 22 pages. |
 
-The P105 kernel and device tree [compiled with the Vela overlay](kernel/BUILD.md). The separate Mesa overlay was source-tested only.
+From a clean SDK extraction, the host runner built against Lua 5.4.9 and GTK 3, rendered the 80 × 80 icons and two layout previews, installed Count and Week and read both sources back intact.
+
+The Vela shell executable is about 217 KiB and the Lua app runner about 170 KiB. The separately launched, statically linked Codex CLI is 226.3 MiB on disk (237,242,848 bytes). These sizes exclude shared libraries and artwork. The desktop package includes neither a replacement kernel nor the optional V8 Code Mode helper. Run **Codex → Account → Setup → Test workspace** on the installed system before relying on sandboxed commands. A kernel without user namespaces can still use the dedicated app builder. See the [kernel build record](kernel/BUILD.md).
+
+The [GitHub Actions build](https://github.com/sabino/vela/actions/runs/49068591278) cross-compiled Codex 0.177.4 in 34 minutes and 15 seconds from [the ARM patch](https://github.com/sabino/vela/blob/4c29db1f650ddbee80752f58b94bf507598a1460/devices/a5/tools/desktop/mini/port/armv7.patch). The binary reported its version under Cortex-A9 emulation and passed the C client, local voice and touch app tests on the hosted runner. Its SHA-256 is `ee9a01abce169c2d2fea2fc61776de464f9f966a2d8f31cb0af80e6b59ae8813`. This digest covers only the CLI. Use [SHA256SUMS](docs/SHA256SUMS) for the installer archive.
+
+The touch test sampled resident memory every half-second. The largest sample for one Codex process was 121,516 KiB (118.7 MiB). This includes shared pages. Concurrent processes can use more memory. Physical tablet measurements remain pending. The guest kept its root filesystem in RAM. The QEMU translation cache on the host was capped at 64 MiB for both guest tests.
+
+## Earlier 1.0.1 checks
+
+The native SDK generated a counter and replayed three taps. Its desktop player handled rotation, screenshot export and exit. The keyboard passed rapid toggles and used 220 pixels in landscape and 300 in portrait. An ARM WebKit process opened the published store, selected Games and followed redirects to the OpenAI sign-in form. That emulation container used 466 MiB during the check. No credentials were entered. The separate Mesa overlay was source-tested only.
 
 ## Run the tests
 
-Follow the [build notes](devices/a5/tools/desktop/mini/README.md) first. For the following commands, set CROSS and ARM_RUN to absolute paths and CASCADIA_ROOT to a trusted extracted P105 desktop root. The assistant test needs the ARM image built from scripts/Dockerfile and ARM binfmt. Use a developer account.
+### GitHub Actions
+
+The [ARMv7 workflow](https://github.com/sabino/vela/actions/workflows/arm.yml) uses a fresh standard Ubuntu runner and builds an Alpine ARMv7 sysroot from public packages. It needs no tablet files or user credentials. Select **Run workflow** and choose one of the following options.
+
+| Option | Additional checks |
+| --- | --- |
+| **skip** | Run only the desktop, lock screen, apps, device controls and audio checks used on pushes and pull requests. |
+| **release** | Verify the release archive and its manifest, then run the included CLI with the C client, a local Responses fixture and synthetic voice. Publishing a release triggers this automatically. |
+| **rebuild** | Build the pinned upstream Codex source with the ARM patch, run the same client tests and keep the CLI, licenses and checksum as a workflow artifact for two days. |
+
+Both Codex options also boot a 512 MiB ARM guest with no network interface and check that the sandbox permits a project write while blocking a write outside the project. The workflow has read-only repository access. It does not publish releases or install anything on an iPad.
+
+### Local checks
+
+Follow the [build notes](devices/a5/tools/desktop/mini/README.md) first. For the following commands, set CROSS and ARM_RUN to absolute paths and CASCADIA_ROOT to a trusted extracted P105 desktop root. The assistant, integration and audio tests use ARM binfmt and an Alpine ARMv7 test image tagged vela-arm-test:local with the dependencies in scripts/Dockerfile. Run as a developer account. The offline skills test uses host bubblewrap, QEMU user mode and Python 3. The round trip uses Node with the ws package, host build dependencies and the generated Wayland protocol sources. The loopback services run with isolated test credentials.
 
 ```sh
 tests/apps.sh
 tests/player.sh
+tests/integration.sh
+tests/audio.sh
 tests/assistant.sh
+python3 devices/a5/tools/desktop/mini/port/smoke.py devices/a5/build/mini/arm/codex
+node tests/roundtrip.cjs devices/a5/build/mini/arm/codex --arm
 python3 tests/test-desktop-session.py --root "$CASCADIA_ROOT"
 python3 scripts/catalog.py
 python3 docs/install.py --verify-only
 ```
 
-The full-system test requires the checked netboot inputs from the port directory. Build the image from the port/vm Dockerfile as vela-virt:local and run tests/workspace-vm.sh with the directory containing the two checked VM files.
+For the optional window check, set VELA_TEST_SEAT to the absolute runtime directory of a disposable headless labwc compositor with a wayland-0 socket and run tests/assistant.sh. Use a private test compositor only. Tap a day after the updated Week window opens. The script checks the saved state before it disposes of the guest.
+
+The full-system test requires the checked netboot inputs from the port directory. Build the image from the port/vm Dockerfile as vela-virt:local and run tests/workspace-vm.sh with the directory containing the two checked VM files. Both tests require host cpio, gzip and split. The guest switches from initramfs to a writable tmpfs root for bubblewrap. It copies the executable in chunks so that it fits in the original 512 MiB memory budget. The root filesystem occupies guest memory and differs from a physical NAND installation.
 
 The ARM test for the public HTTPS catalog uses the generated protocol sources and embedded release hashes.
 
@@ -48,6 +80,6 @@ m="$PWD/devices/a5/tools/desktop/mini"
 1. Check the board and free space, run the installer with --check, save the recovery path and start a fresh labwc session. Verify existing network and input services and test restoration with a known working SSH connection.
 2. Open every dock and library entry. Test physical Power, Home, swipe, double tap on and off, and both timeouts. Measure wake latency, memory, CPU and power on battery. The dark screen alone does not prove digitizer rails are off.
 3. Test Wi-Fi reconnect, time correction, Bluetooth pairing and sound using real accessories. Test the optional driver build separately from the desktop.
-4. Run mini-check on the target kernel. Verify the microphone with arecord -l. Use an owner-controlled sign-in for the browser, a live workspace edit, transcription and sign-out. Verify that closing the heavy apps releases memory. Treat the device as a single-user system.
+4. Run mini-check on the target kernel. Verify the microphone with arecord -l. Use an owner-controlled sign-in for the browser, a live workspace edit, a touch app build and update, live voice, transcription and sign-out. Verify that closing the heavy apps releases memory. Treat the device as a single-user system.
 
 Performance figures for the physical iPad and live service compatibility remain unmeasured.

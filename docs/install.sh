@@ -10,7 +10,7 @@ tr '\000' '\n' < /proc/device-tree/compatible | grep -qx 'apple,p105ap' ||
 work=$(mktemp -d /root/vela-stage.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
-url=https://github.com/sabino/vela/releases/download/v1.0.1/vela-armv7.tar.gz
+url=https://github.com/sabino/vela/releases/download/v1.1.0/vela-armv7.tar.gz
 python3 - "$url" <<'PYTHON'
 import shutil, sys, urllib.request
 with urllib.request.urlopen(sys.argv[1], timeout=60) as response, open('bundle','wb') as out:
@@ -18,6 +18,6 @@ with urllib.request.urlopen(sys.argv[1], timeout=60) as response, open('bundle',
         sys.exit('HTTPS required')
     shutil.copyfileobj(response, out)
 PYTHON
-echo '33f0029b32d62857685e0e0c180b64ec0ee9bcb74722d1198f71d898bfe6b3c2  bundle' | sha256sum -c -
+echo '0e3b799e1482c1d103e15045082be1aad51bd0c16b087b3151186d1b979d756a  bundle' | sha256sum -c -
 tar -xzf bundle
 sh ./install "$@"

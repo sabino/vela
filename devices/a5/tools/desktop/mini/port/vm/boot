@@ -3,7 +3,9 @@
 set -eu
 B=/bin/busybox.static
 $B mkdir /guest
-$B mount -t tmpfs tmpfs /guest
+# The CLI and UI libraries can exceed tmpfs's default half-RAM file limit.
+# This sets a ceiling, without reserving memory or increasing guest RAM.
+$B mount -t tmpfs -o size=320m tmpfs /guest
 $B cp -a /bin /etc /home /lib /run /sbin /tmp /usr /dev /proc /sys /init /reply /guest/
 for f in /client /test; do
     [ ! -f "$f" ] || $B cp "$f" /guest/

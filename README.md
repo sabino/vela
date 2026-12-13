@@ -2,13 +2,21 @@
 
 A native touch desktop and app platform for the first Wi-Fi iPad mini running Cascadia Linux. Vela keeps labwc and adds a Wayland home screen, a resident gesture lock, Settings, a small app store and a Codex workspace. This independent project builds on [Project Cascadia](https://github.com/rzxvx/Project-Cascadia).
 
-[Install](https://sabino.pro/vela/install.html) · [App Store](https://sabino.pro/vela/store.html) · [Illustrated guide](https://sabino.pro/vela/guide.html) · [PDF](https://sabino.pro/vela/Vela-Guide.pdf) · [C SDK](https://sabino.pro/vela/sdk.html) · [Release](https://github.com/sabino/vela/releases/tag/v1.0.1)
+[Install](https://sabino.pro/vela/install.html) · [App Store](https://sabino.pro/vela/store.html) · [Illustrated guide](https://sabino.pro/vela/guide.html) · [PDF](https://sabino.pro/vela/Vela-Guide.pdf) · [SDK](https://sabino.pro/vela/sdk.html) · [Release](https://github.com/sabino/vela/releases/tag/v1.1.0)
 
 ![Landscape Home, ARM test capture](docs/images/home.png)
 
 ## Hardware preview
 
 The target is P105, Alpine ARMv7 hard-float and a working Cascadia labwc session. Existing iOS installations, partitioning, boot firmware and kernel deployment are outside the installer. The actual ARM programs ran in emulation. A physical P105 test of this release is pending. Treat the slide lock as a gesture guard. It has no passcode.
+
+## Ask Codex to build an app
+
+Open **Codex → Account → Setup** to check the four skills and microphone card. Tap **Test workspace** to check shell permissions offline. See the [kernel notes](kernel/BUILD.md) if your current system lacks user namespaces.
+
+In a new chat try “Build a weekly habit tracker, give it an icon, test it and install it here.” The [touch SDK](sdk/touch/) checks the drawings and app tests, then installs into App Library → My apps. See [Week](sdk/touch/week.lua), the [four skills](skills/) and the [walkthrough](https://sabino.pro/vela/guide.html#build).
+
+Use Voice to choose experimental live audio or dictation with review. System status and built-in launches use local tool calls. A root command requires an unlocked, foreground review of that exact command. Its output is shared with the model. A swipe lock cannot authenticate the owner.
 
 ## One script
 
@@ -27,11 +35,13 @@ Use `--check` to run only the device preflight or `--verify-only` to check the d
 | [Desktop and lock](devices/a5/tools/desktop/mini/) | Event-driven C, Cairo, Pango and Wayland. The lock waits when the display is blank. The two default timers are 30 seconds idle and 10 seconds after wake. |
 | [Store](docs/apps/index.json) | Convert, Sketch, Focus, Pairs, Glow and Trio. The six ARMv7 modules total 23,644 bytes and have build-time SHA-256 pins and local copies. |
 | [SDK](sdk/) | A C ABI, starter, two-orientation player and an ARM package command. See the [app sources](apps/). |
-| [Codex](devices/a5/tools/desktop/mini/port/) | Independent ARM build of Codex 0.106.0. Chat starts the local app server on demand as codexmini. Model access and transcription use an online service. Use mini-check before sign-in. |
+| [Codex](devices/a5/tools/desktop/mini/port/) | Independent ARM build of Codex 0.177.4. Chat starts the local app server on demand as codexmini. Model access and transcription use an online service. Use mini-check before sign-in. |
 | [Browser and voice](native/) | An ephemeral single-tab GTK/WebKit browser with a separate user. Optional WebKit dependencies install on first use with confirmation. Eight-second dictation needs a working ALSA microphone and compatible account. |
 | [Cascadia integration](UPSTREAM.md) | Network, time, Bluetooth, keyboard, shutdown, rotation and charging helpers. A separate build overlay covers the microphone, sensors, SGX, zram, USB and cache changes. |
 
 ## Reproduce and inspect
+
+Open [ARMv7 on GitHub Actions](https://github.com/sabino/vela/actions/workflows/arm.yml) to build without using the tablet or a local workstation. Pushes and pull requests exercise the desktop, lock screen, SDK, games, device controls and audio on an Ubuntu runner with ARM emulation. Choose **Run workflow → rebuild** to cross-compile Codex from source. The **release** check uses the checksum-pinned CLI from the public package. Both run offline chat and voice tests with scripted responses. Neither needs a ChatGPT account.
 
 Use the [build notes](devices/a5/tools/desktop/mini/README.md), [verification record](VERIFICATION.md) and [source attribution](UPSTREAM.md). The [installer templates](site/) and [site generator](scripts/site.py) produce the static website under docs. No analytics or server process is required. The site and catalog use GitHub Pages. Package downloads from the device use the public GitHub repository over HTTPS.
 

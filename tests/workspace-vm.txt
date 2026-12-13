@@ -1,10 +1,11 @@
 GUEST_READY
 Linux (none) 6.12.117+deb13-armmp #1 SMP Debian 6.12.117-1 (2026-11-12) armv7l Linux
               total        used        free      shared  buff/cache   available
-Mem:            486          21         372          93          94         368
+Mem:            486          42         195         248         249         192
 Swap:             0           0           0
-codex-cli 0.106.0
-Codex workspace and read-only checks passed.
+[   38.835347] hrtimer: interrupt took 11914016 ns
+task=7 state=Workspace check passed. reply=
+PASS Setup workspace checks passed with four skills
 FIXTURE request 1, tool exec_command, result received no
 FIXTURE request 2, tool exec_command, result received yes
 task=1 state=Done. Open Files to see your work. reply=Fixture complete
@@ -12,9 +13,10 @@ task=2 state=Choose a session. reply=Fixture complete
 task=3 state=Last exchange restored. reply=Fixture complete
 task=5 state=Transcription failed. Check login and network. reply=Fixture complete
 PASS: ARM Codex app server, local response, history, resume and signed-out voice
+Largest sampled Codex RSS in guest (KiB) 121516
+CODEX_EXIT_OK
               total        used        free      shared  buff/cache   available
-Mem:            486          11         382          93          94         378
+Mem:            486          11         224         250         251         221
 Swap:             0           0           0
 CHAT_PROJECT_WRITE_OK
 GUEST_END 0
-[   32.314914] reboot: Power down
