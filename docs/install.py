@@ -12,9 +12,9 @@ import tarfile
 import tempfile
 import urllib.request
 
-SHA = "99c1494cb6263e333987016f34b1f1d8a9baea65e2e52f5e2bf34becc521fc0a"
-UPGRADE = "80de53bac29815d3f002dae7415ba5114d1abadc0bab0271c18383c1e3e7f7e4"
-URL = "https://github.com/sabino/vela/releases/download/v1.3.1/vela-armv7.tar.gz"
+SHA = "8028c0f0e2f0ee6295f6678599784af52191844df0f4842e415f0102cd964cd7"
+UPGRADE = "2071ab1115b3aa4889f385307b04e5b2af01ae3c5bfb2ba4cba313bd80c7edc1"
+URL = "https://github.com/sabino/vela/releases/download/v1.3.1-r1/vela-armv7.tar.gz"
 CHECK = r"""
 set -eu
 test "$(id -u)" = 0 && test -f /etc/alpine-release &&
