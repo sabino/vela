@@ -320,6 +320,8 @@ static bool pm_app(const PMRow *r) {
 static const char *pm_title(const PMRow *r) {
   if (r->screenpad_editor)
     return "Screenpad";
+  if (!strcmp(r->name, "vela-opaline"))
+    return "YouTube";
   if (!strcmp(r->name, "librewolf"))
     return "LibreWolf";
   if (!strcmp(r->name, "codex"))
@@ -335,6 +337,8 @@ static const char *pm_title(const PMRow *r) {
   return r->service > 0 ? pm_units[r->service].title : r->name;
 }
 static int pm_badge(const PMRow *r) {
+  if (!strcmp(r->name, "vela-opaline"))
+    return OPALINE;
   if (!strcmp(r->name, "codex"))
     return CODEX;
   if (!strcmp(r->name, "supertux2") || !strcmp(r->name, "supertux") ||

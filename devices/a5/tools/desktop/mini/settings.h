@@ -258,22 +258,18 @@ static void settings(void) {
     for (int i = 0; i < catalog_count; i++)
       if (available(EXTERNAL + i))
         list[n++] = EXTERNAL + i;
-    int count = MIN(12, (H - 222) / 62);
-    app_offset = CLAMP(app_offset, 0, MAX(0, (n - 1) / count * count));
-    for (int i = 0; i < count && i + app_offset < n; i++) {
-      int id = list[app_offset + i], y = 114 + 62 * i;
+    list_begin(&app_offset, x, 114, w + 9, H - 164, n * 62);
+    for (int i = app_offset / 62; i < n; i++) {
+      int id = list[i], y = 114 + 62 * i - app_offset;
+      if (y >= H - 50)
+        break;
       box(x, y, w, 58, 16, WHITE, 1);
       icon(id, x + 33, y + 29, 38);
       txt(x + 68, y + 29, 17, 540, INK, L, w - 158, app_title(id));
       txt(x + w - 19, y + 29, 15, 610, BLUE, R, 70, "Open");
       hit(id, x, y, w, 58);
     }
-    if (app_offset)
-      button(APP_PREV, x, H - 89, 104, 48, WHITE, BLUE, "Previous");
-    if (app_offset + count < n)
-      button(APP_NEXT, x + w - 104, H - 89, 104, 48, WHITE, BLUE, "Next");
-    txt(x + w / 2, H - 65, 15, 500, MUTED, C, w - 218,
-        fmt("%d – %d of %d", app_offset + 1, MIN(n, app_offset + count), n));
+    list_end();
   } else if (section == DEVELOPER) {
     row(x, 116, w, "Touch SDK", "Lua 5.4", MY_APPS);
     row(x, 186, w, "Projects", "Files", PROJECT);
@@ -458,15 +454,6 @@ static bool preference_action(int id) {
   }
   if (id >= OPTION + GENERAL && id < OPTION + SETTINGS_END) {
     settings_section(id - OPTION);
-    return true;
-  }
-  if (id == SCROLL_EARLIER || id == SCROLL_LATER) {
-    scroll_settings(settings_offset +
-                    (id == SCROLL_LATER ? 1 : -1) * (H - 260));
-    return true;
-  }
-  if (id == APP_PREV || id == APP_NEXT) {
-    app_offset += (id == APP_PREV ? -1 : 1) * MIN(12, (H - 222) / 62);
     return true;
   }
   if (id == EDIT_LAYOUT || id == OPEN_WIDGETS) {

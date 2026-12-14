@@ -103,18 +103,50 @@ static void library(void) {
   for (int i = 0; i < catalog_count; i++)
     if (available(EXTERNAL + i))
       list[n++] = EXTERNAL + i;
-  int cols = H > W ? 5 : 6, rows = H > W ? 6 : 4, per = cols * rows;
-  library_page = CLAMP(library_page, 0, (n - 1) / per);
-  for (int i = 0; i < per && i + per * library_page < n; i++) {
-    int id = list[i + per * library_page];
-    tile(id, 28 + (i % cols + .5) * (W - 56) / cols,
-         164 + (i / cols + .5) * (H - 246) / rows - 8, 64);
+  int cols = H > W ? 5 : 6, step = H > W ? 126 : 121;
+  list_begin(&library_page, 22, 162, W - 44, H - 218,
+             ((n + cols - 1) / cols) * step);
+  for (int i = library_page / step * cols; i < n; i++) {
+    int yy = 162 + i / cols * step - library_page;
+    if (yy >= H - 56)
+      break;
+    tile(list[i], 28 + (i % cols + .5) * (W - 56) / cols, yy + step / 2 - 9,
+         64);
   }
-  if (library_page > 0)
-    button(LIB_BACK, 35, H - 69, 131, 47, WHITE, BLUE, "Previous");
-  if ((library_page + 1) * per < n)
-    button(LIB_MORE, W - 166, H - 69, 131, 47, WHITE, BLUE, "Next");
-  txt(W * .5, H - 46, 16, 560, WHITE, C, W - 340,
-      fmt("%d apps    ·    %d of %d", n, library_page + 1,
-          (n + per - 1) / per));
+  list_end();
+  txt(W * .5, H - 35, 16, 560, WHITE, C, W - 110, fmt("%d apps", n));
+  box(W * .5 - 71, H - 14, 142, 5, 3, WHITE, .82);
+  hit(HOME, W * .5 - 120, H - 30, 240, 30);
+}
+// My Apps uses the same validated catalog and cached icons as Home. Never
+// walk the directory or revalidate each package on every scroll frame.
+static void shelf(void) {
+  refresh_catalog();
+  header("My apps", BG, INK);
+  button(LIBRARY, W - 153, 15, 133, 48, WHITE, BLUE, "App Library");
+  int list[MAX_EXTERNAL], n = 0;
+  for (int i = 0; i < catalog_count; i++)
+    if (catalog[i].project && available(EXTERNAL + i))
+      list[n++] = EXTERNAL + i;
+  if (!n) {
+    txt(W / 2, H / 2 - 90, 30, 680, INK, C, W - 80, "Build your first app");
+    txt(W / 2, H / 2 - 37, 18, 480, MUTED, C, W - 80,
+        "Ask Codex to create and install an app for this iPad.");
+    button(CODEX, W / 2 - 118, H / 2 + 18, 236, 56, BLUE, WHITE, "Open Codex");
+    return;
+  }
+  int cols = H > W ? 3 : 4, step = 157;
+  list_begin(&shelf_page, 24, 91, W - 48, H - 196,
+             (n + cols - 1) / cols * step);
+  for (int i = shelf_page / step * cols; i < n; i++) {
+    int y = 91 + i / cols * step - shelf_page;
+    if (y >= H - 105)
+      break;
+    double x = 42 + (i % cols + .5) * (W - 84.) / cols;
+    icon(list[i], x, y + 60, 80);
+    txt(x, y + 124, 17, 570, INK, C, (W - 84.) / cols - 18, app_title(list[i]));
+    hit(list[i], x - 74, y + 11, 148, 134);
+  }
+  list_end();
+  button(CODEX, W / 2 - 109, H - 94, 218, 48, BLUE, WHITE, "Create with Codex");
 }

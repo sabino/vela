@@ -39,7 +39,6 @@ static int compare_files(const void *a, const void *b) {
     return x->folder ? -1 : 1;
   return g_ascii_strcasecmp(x->name, y->name);
 }
-static int file_rows(void) { return MAX(3, (H - 283) / 63); }
 static void clear_files(void) {
   if (files.fd >= 0)
     close(files.fd);
@@ -133,7 +132,7 @@ static void open_document(int i) {
     for (int j = 0; j < audio.count; j++)
       if (!strcmp(name, audio.list[j].name)) {
         audio.selected = j;
-        audio.start = j / audio_rows() * audio_rows();
+        audio.start = MAX(0, j * 63 - (H - 200) / 2);
         break;
       }
     g_free(name);
@@ -181,11 +180,7 @@ static void file_action(int id) {
     files.selected = -1;
     g_clear_pointer(&files.text, g_free);
     files.scroll = 0;
-  } else if (id == DOC_PREV || id == DOC_NEXT)
-    files.start += (id == DOC_NEXT ? 1 : -1) * file_rows();
-  else if (id == DOC_UP || id == DOC_DOWN)
-    files.scroll += (id == DOC_DOWN ? 1 : -1) * (H - 230);
-  else if (id == DOC_FONT)
+  } else if (id == DOC_FONT)
     files.font = files.font == 24 ? 16 : files.font + 2;
   else if (id == DOC_COPY && files.text)
     copy_text(files.text);
@@ -225,19 +220,12 @@ static void files_view(void) {
     pango_layout_set_font_description(p, reader);
     pango_font_description_free(reader);
     pango_layout_get_pixel_size(p, NULL, &files.height);
-    files.scroll = CLAMP(files.scroll, 0, MAX(0, files.height - h));
-    cairo_save(g);
-    cairo_rectangle(g, x, y, w, h);
-    cairo_clip(g);
+    list_begin(&files.scroll, x, y, w + 15, h, files.height);
     cairo_move_to(g, x, y - files.scroll);
     src(lettering(INK), 1);
     pango_cairo_show_layout(g, p);
-    cairo_restore(g);
+    list_end();
     g_object_unref(p);
-    if (files.scroll)
-      button(DOC_UP, 32, H - 85, 132, 50, BG, BLUE, "Previous");
-    if (files.height > files.scroll + h)
-      button(DOC_DOWN, W - 164, H - 85, 132, 50, BG, BLUE, "Next");
     button(DOC_COPY, W / 2 - 71, H - 85, 142, 50, BG, BLUE, "Copy text");
     return;
   }
@@ -272,10 +260,11 @@ static void files_view(void) {
         reading ? "Add text or Markdown files to Books."
                 : "Open File manager to add files.");
   }
-  int rows = file_rows();
-  files.start = CLAMP(files.start, 0, MAX(0, (files.count - 1) / rows * rows));
-  for (int j = 0; j < rows && j + files.start < files.count; j++) {
-    int n = files.start + j, y = 161 + 63 * j;
+  list_begin(&files.start, x, 161, w + 10, H - 210, files.count * 63);
+  for (int n = files.start / 63; n < files.count; n++) {
+    int y = 161 + 63 * n - files.start;
+    if (y >= H - 49)
+      break;
     struct file_info *item = files.items + n;
     if (item->folder)
       icon(FILES, x + 23, y + 30, 38);
@@ -296,10 +285,7 @@ static void files_view(void) {
     line(x + 54, y + 61, x + w, y + 61, 1, lettering(MUTED), .16);
     hit(DOC_CHOOSE + n, x, y, w, 62);
   }
-  if (files.start)
-    button(DOC_PREV, x, H - 94, 115, 48, BG, BLUE, "Previous");
-  if (files.start + rows < files.count)
-    button(DOC_NEXT, W - 144, H - 94, 115, 48, BG, BLUE, "Next");
+  list_end();
   box(W * .5 - 70, H - 14, 140, 5, 3, lettering(INK), .77);
   hit(HOME, W * .5 - 100, H - 30, 200, 30);
 }

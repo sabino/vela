@@ -31,7 +31,6 @@ static struct scene current_scene(void) {
               : page == STORE    ? game_tab
               : page == CALENDAR ? month_delta
               : page == NOTES    ? book
-              : page == MY_APPS  ? shelf_page
               : page == CODEX    ? chat.view
                                  : 0;
   return (struct scene){page, panel, edit};

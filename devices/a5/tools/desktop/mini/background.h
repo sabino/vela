@@ -23,7 +23,7 @@ static void retire_clients(void) {
       continue;
     if (a->fd >= 0)
       close(a->fd);
-    if (a->game || !strcmp(a->key, "browser"))
+    if (a->game || !strcmp(a->key, "browser") || !strcmp(a->key, "opaline"))
       clear_launch(a->key);
     if (a->controller) {
       struct app_job *game = client_for("desktop/supertux-screenpad.desktop");
@@ -31,7 +31,7 @@ static void retire_clients(void) {
         game->pad_failed = true;
     } else if (p > 0 && WIFEXITED(status) && WEXITSTATUS(status) != 0 &&
                (a->game || WEXITSTATUS(status) >= 126 ||
-                !strcmp(a->key, "browser")))
+                !strcmp(a->key, "browser") || !strcmp(a->key, "opaline")))
       message("Couldn’t open the app.");
     *a = (struct app_job){0};
   }

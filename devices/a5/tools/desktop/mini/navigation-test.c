@@ -58,17 +58,11 @@ static void store_checks(void) {
          !register_app(SETTINGS, false));
   int games[] = {catalog_id("desktop/supertux-screenpad.desktop"),
                  catalog_id("desktop/neverball.desktop")};
-  int apps[] = {CLOCK,
-                NOTES,
-                MUSIC,
-                PHOTOS,
-                CALENDAR,
-                BOOKS,
-                TASKS,
-                WEB,
-                games[0],
-                games[1],
-                catalog_id("desktop/screenpad-editor.desktop")};
+  int apps[] = {
+      OPALINE,  CLOCK,    NOTES,
+      MUSIC,    PHOTOS,   CALENDAR,
+      BOOKS,    TASKS,    WEB,
+      games[0], games[1], catalog_id("desktop/screenpad-editor.desktop")};
   for (int i = 0; i < COUNT(apps); i++) {
     int id = apps[i];
     assert(id > 0 && listed(id));
@@ -226,6 +220,110 @@ static void gesture_checks(void) {
   assert(!start_navigation(NAV_LEFT, 0, 350, ms()));
   locked = false;
 }
+static void reach_end(int *offset) {
+  struct list_area a = {0};
+  paint_fixture("");
+  for (int i = 0; i < lists.count; ++i)
+    if (lists.areas[i].offset == offset)
+      a = lists.areas[i];
+  assert(a.offset && a.max > 0);
+  *offset = 0;
+  paint_fixture("");
+  int current = page;
+  double x = a.x + a.w / 2, y = a.y + a.h - 32;
+  begin(x, y);
+  motion(x + 1, y - 65);
+  assert(lists.drag && *offset == MIN(a.max, 65));
+  end(x + 1, y - 65, false);
+  assert(page == current);
+  if (lists.coast)
+    list_advance(lists.coast + 1000);
+  paint_fixture("");
+  for (int step = 0; *offset < a.max && step < 18; step++) {
+    begin(x, y);
+    motion(x, a.y + 16);
+    end(x, a.y + 16, false);
+    paint_fixture("");
+  }
+  assert(*offset == a.max && page == current);
+  if (lists.coast)
+    list_advance(lists.coast + 1000);
+}
+static void list_checks(void) {
+  go(SETTINGS);
+  settings_section(APPLICATIONS);
+  reach_end(&app_offset);
+  int pos = app_offset, side = settings_offset;
+  paint_fixture("applications-end");
+  action(SWITCHER);
+  // The original view must be found by identity even if the ordering changes.
+  recent_visit(CALC);
+  paint_fixture("");
+  assert(page == SWITCHER && tasks.parked);
+  action(HOME);
+  assert(page == SETTINGS && section == APPLICATIONS && app_offset == pos &&
+         settings_offset == side && !tasks.parked);
+  action(LIBRARY);
+  reach_end(&library_page);
+  pos = library_page;
+  action(MY_APPS);
+  action(HOME);
+  assert(page == LIBRARY && library_page == pos);
+  action(HOME);
+  assert(page == SETTINGS);
+  go(CALENDAR);
+  begin(430, 315);
+  end(220, 312, false);
+  assert(month_delta == 1);
+  selected = 21;
+  action(SWITCHER);
+  paint_fixture("");
+  action(HOME);
+  assert(page == CALENDAR && month_delta == 1 && selected == 21);
+  action(SWITCHER);
+  paint_fixture("");
+  for (int i = 0; i < tasks.total; i++)
+    if (tasks.cards[i].id == CALENDAR)
+      switcher_action(SWITCH_CLOSE + i);
+  action(HOME);
+  assert(page == HOME);
+  go(TIPS);
+  tip_page = 0;
+  paint_fixture("");
+  begin(W * .65, 340);
+  end(W * .31, 339, false);
+  assert(tip_page == 1);
+  go(CLOCK);
+  clock_app.tab = WORLD_TIME;
+  reach_end(&clock_app.start);
+  go(PHOTOS);
+  replace_album(g_new0(struct media_file, 67), 67);
+  reach_end(&photos.scroll);
+  assert(photos.offset > 0 && photos.offset < photos.count);
+  target(PICTURE_ITEM + photos.count - photos.offset - 1);
+  go(CODEX);
+  reset_models();
+  models.count = 14;
+  models.loaded = true;
+  models.items[0].count = 11;
+  chat.view = MODEL_MENU;
+  reach_end(&models.start);
+  target(MODEL_SELECT + 13);
+  reach_end(&models.level_start);
+  target(EFFORT_SELECT + 10);
+  finger_tap(MODEL_SELECT + 13);
+  assert(models.selected == 13);
+  chat.view = 0;
+  go(HOME);
+  show_panel(SEARCH, false);
+  strcpy(input, "a");
+  reach_end(&first_result);
+  assert(panel == SEARCH && *input);
+  close_panel();
+  go(HOME);
+  puts("PASS touch scrolling to last rows, dual model lists, swipe navigation "
+       "and Home returning to the parked view or safely handling a close");
+}
 int main(void) {
   offline = true;
   inter();
@@ -250,6 +348,7 @@ int main(void) {
     store_checks();
     entrance_check();
     gesture_checks();
+    list_checks();
   }
   puts("PASS App Store lifecycle, widgets, Search, previous/next app, draft, "
        "Home, swipe-and-hold, flick to dismiss and Close All");

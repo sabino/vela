@@ -117,10 +117,6 @@ static void clock_action(int id) {
     clock_app.tab = id;
     return;
   }
-  if (id == TIME_EARLIER || id == TIME_LATER) {
-    clock_app.start = clock_app.start ? 0 : 4;
-    return;
-  }
   if (id == DISMISS_ALARM || id == SNOOZE) {
     clock_app.ringing = false;
     if (id == SNOOZE)
@@ -207,8 +203,12 @@ static void clock_view(void) {
                                    "Tokyo",     "Paris",    "Dubai",
                                    "Singapore", "Sydney"};
     GDateTime *now = g_date_time_new_now_utc();
-    for (int i = 0; i < 4; i++) {
-      int index = i + clock_app.start, y = 159 + i * MIN(118, (H - 323) / 4);
+    int step = MIN(118, (H - 276) / 4);
+    list_begin(&clock_app.start, x, 154, w + 16, H - 274, COUNT(cities) * step);
+    for (int index = clock_app.start / step; index < COUNT(cities); index++) {
+      int y = 159 + index * step - clock_app.start;
+      if (y >= H - 120)
+        break;
       GTimeZone *tz = g_time_zone_new_identifier(zones[index]);
       if (!tz)
         continue;
@@ -225,9 +225,7 @@ static void clock_view(void) {
       g_time_zone_unref(tz);
     }
     g_date_time_unref(now);
-    button(clock_app.start ? TIME_EARLIER : TIME_LATER, W / 2 - 89, H - 169,
-           178, 45, 0x28282a, 0xffa321,
-           clock_app.start ? "Previous cities" : "More cities");
+    list_end();
   } else if (tab == STOPWATCH_TAB) {
     int64_t total = elapsed + (watch_at ? ms() - watch_at : 0);
     txt(W / 2, cy - 91, MIN(95, w * .14), 310, WHITE, C, w,

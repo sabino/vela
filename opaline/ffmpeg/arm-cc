@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Header and CRT overlay for Vela's Alpine armhf sysroot, not the host libc.
+set -eu
+sys=$ARM_SYSROOT/usr
+gccdir=$(dirname "$(find "$sys" -name libgcc.a -print -quit)")
+cc=(clang --target=armv7-alpine-linux-musleabihf "--sysroot=$ARM_SYSROOT"
+    -B"$gccdir" -L"$gccdir" -march=armv7-a -mcpu=cortex-a9 -mfpu=neon
+    -mfloat-abi=hard -fuse-ld=lld -Qunused-arguments)
+for arg in "$@"; do
+  case "$arg" in
+    -c|-S|-E|-v|--version|-dump*|-print*) exec "${cc[@]}" "$@" ;;
+  esac
+done
+libc=$sys/lib/libc.so
+[ -e "$libc" ] || libc=$ARM_SYSROOT/lib/ld-musl-armhf.so.1
+args=()
+for arg in "$@"; do
+    case "$arg" in
+      -lm|-lpthread|-ldl|-lrt) ;;  # musl provides these symbols directly
+      *) args+=("$arg") ;;
+    esac
+done
+exec "${cc[@]}" -nostdlib -no-pie -Wl,--dynamic-linker=/lib/ld-musl-armhf.so.1 \
+  -Wl,--as-needed -Wl,--gc-sections "$sys/lib/crt1.o" "$sys/lib/crti.o" \
+  "${args[@]}" "$gccdir/libgcc.a" "$libc" "$sys/lib/crtn.o"

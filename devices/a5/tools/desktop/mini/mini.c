@@ -78,6 +78,7 @@ enum {
   SHORTCUTS,
   MAPS,
   TASKS,
+  OPALINE,
   BATTERY,
   DISPLAY,
   PADLOCK,
@@ -128,15 +129,15 @@ enum {
   BROWSE = 800
 };
 static const char *names[] = {
-    "Home",        "Calendar",  "Clock",        "Notes",       "Calculator",
-    "App Store",   "Settings",  "Controls",     "App Library", "Files",
-    "Terminal",    "Codex",     "Search",       "Convert",     "Sketch",
-    "Focus",       "Pairs",     "Glow",         "Trio",        "Browser",
-    "Wi-Fi",       "Bluetooth", "Camera",       "Photos",      "Magnifier",
-    "Reminders",   "Contacts",  "Journal",      "Music",       "Voice Memos",
-    "Books",       "Weather",   "Freeform",     "Games",       "Tips",
-    "Shortcuts",   "Maps",      "Task Manager", "Battery",     "Display",
-    "Lock Screen", "About",     "Apps",         "Back"};
+    "Home",      "Calendar",    "Clock",        "Notes",       "Calculator",
+    "App Store", "Settings",    "Controls",     "App Library", "Files",
+    "Terminal",  "Codex",       "Search",       "Convert",     "Sketch",
+    "Focus",     "Pairs",       "Glow",         "Trio",        "Browser",
+    "Wi-Fi",     "Bluetooth",   "Camera",       "Photos",      "Magnifier",
+    "Reminders", "Contacts",    "Journal",      "Music",       "Voice Memos",
+    "Books",     "Weather",     "Freeform",     "Games",       "Tips",
+    "Shortcuts", "Maps",        "Task Manager", "YouTube",     "Battery",
+    "Display",   "Lock Screen", "About",        "Apps",        "Back"};
 static const char *ids[] = {
     "home",      "calendar",  "clock",    "notes",   "calculator",
     "store",     "settings",  "controls", "library", "files",
@@ -145,15 +146,15 @@ static const char *ids[] = {
     "wifi",      "bluetooth", "camera",   "photos",  "magnifier",
     "reminders", "contacts",  "journal",  "music",   "memos",
     "books",     "weather",   "freeform", "games",   "tips",
-    "shortcuts", "maps",      "tasks"};
+    "shortcuts", "maps",      "tasks",    "opaline"};
 static const Color colors[] = {
     0x225ae3, 0xf63856, 0x272935, 0xe6aa16, 0xff9100, 0x0079fb, 0x818a9d,
     0x2f295d, 0x897cfa, 0x3692fe, 0x17191f, 0x101426, 0x3674ec, 0x14b28a,
     0xe94b65, 0xff7245, 0x4142c9, 0x095659, 0xe0258a, 0x1786ff, 0x137ffe,
     BLUE,     0x8997a4, 0xff5c64, 0x3f434d, 0x0092ff, 0x92949a, 0xa33ed8,
     0xfa3753, 0xfe4145, 0xff8a20, 0x2094fa, 0x478bff, 0xf43363, 0xffbc20,
-    0x682aa3, 0x42ba68, 0x058d87, 0x23b763, 0x3b8afe, 0x11a399, 0x858da1,
-    0x5862ef, BLUE};
+    0x682aa3, 0x42ba68, 0x058d87, 0xf12243, 0x23b763, 0x3b8afe, 0x11a399,
+    0x858da1, 0x5862ef, BLUE};
 enum { LOCATION = 8500 };
 enum {
   GENERAL = 5000,
@@ -583,6 +584,7 @@ static void toggle(int id, int x, int y, bool on) {
   dot(x - 54 + (on ? 38 : 16), y, 13.5, WHITE, 1);
   hit(id, x - 72, y - 25, 88, 50);
 }
+#include "scroll-list.h"
 #include "addin.h"
 #include "calculator.h"
 static char draft[4097];
@@ -779,17 +781,38 @@ static void return_editor(int id) {
   note.cursor = CLAMP(d->cursor, 0, (int)strlen(input));
   g_clear_pointer(&d->text, g_free);
 }
+static int library_source, shelf_source;
 static void go(int id) {
+  list_reset();
   int source = page;
   int serial = covered ? foreground_serial() : 0;
+  if (page == SWITCHER && id == SWITCHER && !serial) {
+    dismiss_switcher();
+    return;
+  }
   if (page != id)
     finish_recent();
   if (id > HOME && id < COUNT(ids) && !registered(id))
     id = STORE;
   if (id == HOME || id == SWITCHER)
     park_editor();
-  if (page == SWITCHER && id != SWITCHER)
+  if (page == SWITCHER && id != SWITCHER) {
     leave_tasks();
+    if (tasks.parked) {
+      tasks.parked = false;
+      page = tasks.origin;
+      if (id == page && !tasks.origin_closed && !locked) {
+        // No second view, reload or scroll reset when cancelling the grid.
+        recent_visit(id);
+        if (id == CAMERA || id == MAGNIFIER)
+          camera_begin();
+        return_editor(id);
+        key_focus = -1;
+        dirty = true;
+        return;
+      }
+    }
+  }
   if (id != CODEX) {
     clear_metrics();
     interrupt_audio();
@@ -798,6 +821,38 @@ static void go(int id) {
     tick_time();
   if (edit && !commit_edit())
     return;
+  if (id == SWITCHER) {
+    tasks.origin = source;
+    tasks.origin_serial = serial;
+    tasks.origin_closed = false;
+    tasks.parked = !serial && source != HOME && source != SWITCHER;
+    if (tasks.parked) {
+      if (source == FREEFORM)
+        finish_stroke(false);
+      if (source == SETTINGS)
+        drop_rail();
+      if (source == MUSIC || source == MEMOS)
+        sound_stop();
+      if (source == CAMERA || source == MAGNIFIER)
+        camera_end();
+      if (source == PHOTOS)
+        pause_movie();
+      if (source == STORE)
+        shop_clear();
+      page = SWITCHER;
+      leave_tasks();
+      tasks.first = 0;
+      rebuild_tasks();
+      target_card(source, 0);
+      key_focus = -1;
+      dirty = true;
+      return;
+    }
+  }
+  if (id == LIBRARY && source != MY_APPS && source != LIBRARY)
+    library_source = native_task(source) ? source : HOME;
+  if (id == MY_APPS && source != MY_APPS)
+    shelf_source = native_task(source) || source == LIBRARY ? source : HOME;
   if (id >= CONVERT && id <= TRIO && !installed[id - CONVERT])
     id = STORE;
   if (page == HOME) {
@@ -859,14 +914,14 @@ static void go(int id) {
     load_records(id);
   if (id == PHOTOS) {
     photos.from_camera = photos.open_latest = false;
-    photos.offset = photos.album = 0;
+    photos.offset = photos.scroll = photos.album = 0;
     scan_photos();
   }
   pending_remove = pending_desktop = -1;
   if ((id == HOME || id == LIBRARY || id == GAMES) && catalog_watch < 0 &&
       !offline)
     catalog_stale = true;
-  if (id == LIBRARY)
+  if (id == LIBRARY && source != MY_APPS)
     library_page = 0;
 
   if (id == SETTINGS) {
@@ -905,7 +960,14 @@ static void action(int id) {
     return;
   }
   if (id == HOME && !panel) {
-    go(HOME);
+    if (page == SWITCHER)
+      dismiss_switcher();
+    else if (page == LIBRARY)
+      go(library_source);
+    else if (page == MY_APPS)
+      go(shelf_source);
+    else
+      go(HOME);
     return;
   }
   key_focus = -1;
@@ -959,7 +1021,7 @@ static void action(int id) {
       return;
     }
     if (!desk.arranging && !reduce &&
-        (id == WEB || id == TERMINAL ||
+        (id == WEB || id == OPALINE || id == TERMINAL ||
          (id >= EXTERNAL && id < EXTERNAL + catalog_count))) {
       desk.launching = id;
       desk.pulse = ms();
@@ -991,10 +1053,6 @@ static void action(int id) {
     launch_entry(catalog[id - EXTERNAL].key);
     return;
   }
-  if (id == LIB_MORE || id == LIB_BACK) {
-    library_page += id == LIB_MORE ? 1 : -1;
-    return;
-  }
   if (page == WEATHER && !edit && id >= LOCATION && id < LOCATION_PICK + 6) {
     weather_action(id);
     return;
@@ -1002,17 +1060,6 @@ static void action(int id) {
   if (id == MY_APPS) {
     shelf_page = 0;
     go(MY_APPS);
-    return;
-  }
-  if (page == MY_APPS && id >= LOCAL_APP && id < LOCAL_APP + 12) {
-    if (local_installed(on_shelf[id - LOCAL_APP]))
-      launch_entry(fmt("my/%s", on_shelf[id - LOCAL_APP]));
-    else
-      message("App unavailable. Reinstall from Projects.");
-    return;
-  }
-  if (page == MY_APPS && (id == PREV_APPS || id == NEXT_APPS)) {
-    shelf_page += id == NEXT_APPS ? 1 : -1;
     return;
   }
   if ((page == NOTES || writing_text()) && id >= NOTE_NEW && id < RECORD_EDIT) {
@@ -1173,6 +1220,10 @@ static void action(int id) {
   case MAPS:
     open_browser("maps");
     break;
+  case OPALINE:
+    if (begin_external("opaline"))
+      launch("vela-opaline", NULL);
+    break;
   case WEB:
     open_browser(NULL);
     break;
@@ -1311,6 +1362,7 @@ static void draw_end(void) {
 }
 static void draw(cairo_surface_t *surface) {
   draw_start(surface);
+  lists.count = 0;
   nh = 0;
   dirty = refreshing = false;
   if (panel || page == CONTROL || page == SEARCH) {
@@ -1496,6 +1548,7 @@ static void begin(double x, double y) {
   if (x < SIDE_BAND && start_navigation(NAV_LEFT, x, y, ms()))
     return;
   pressed = at(x, y);
+  list_down(x, y, ms());
   preview_begin(pressed);
   erased = false;
   erase_at = pressed == EDIT + 31 ? ms() + 410 : 0;
@@ -1549,6 +1602,8 @@ static void motion(double x, double y) {
   preview_motion_key(x, y);
   if (erase_at && at(x, y) != EDIT + 31)
     erase_at = 0;
+  if (list_move(y, ms()))
+    return;
   if (panel || edge_pending) {
     panel_move(x, y);
     return;
@@ -1624,6 +1679,10 @@ static void end(double x, double y, bool cancel) {
   }
   int a = pressed;
   pressed = -1;
+  if (list_up(cancel, ms())) {
+    dirty = true;
+    return;
+  }
   if (page == SWITCHER) {
     release_task(x, y, a, cancel);
     return;
@@ -1675,14 +1734,27 @@ static void end(double x, double y, bool cancel) {
     go(HOME);
     return;
   }
-  if ((page == BOOKS || page == FILES) && files.text &&
-      fabs(press_y - y) > 37) {
-    files.scroll += press_y - y;
+  double dx = x - press_x, dy = y - press_y;
+  if (!edit && fabs(dx) > 54 && fabs(dx) > fabs(dy) * 1.3) {
+    if (page == PHOTOS && photos.index >= 0)
+      media_action(dx < 0 ? PICTURE_NEXT : PICTURE_PREV);
+    else if (page == TIPS)
+      collection_action(dx < 0 ? TIP_NEXT : TIP_BACK);
+    else if (page == CALENDAR)
+      action(dx < 0 ? UP : DOWN);
+    else if (a == TOUCH)
+      extra(SKETCH - CONVERT, RELEASE, x, y);
     return;
   }
-  if (page == PHOTOS && fabs(x - press_x) > 62 &&
-      fabs(x - press_x) > 1.4 * fabs(y - press_y)) {
-    media_action(x < press_x ? PICTURE_NEXT : PICTURE_PREV);
+  if (!edit && fabs(dy) > 54 && fabs(dy) > fabs(dx) * 1.3) {
+    if (page == CODEX && chat.view == SHOW_RECENT && !chat.task)
+      chat_action(dy < 0 ? HISTORY_OLDER : HISTORY_NEWER);
+    else if (page == CALENDAR)
+      action(dy < 0 ? UP : DOWN);
+    else if (page == TIPS)
+      collection_action(dy < 0 ? TIP_NEXT : TIP_BACK);
+    else if (a == TOUCH)
+      extra(SKETCH - CONVERT, RELEASE, x, y);
     return;
   }
   if (a == TOUCH) {
@@ -1721,7 +1793,7 @@ static void keypress(xkb_keysym_t sym, const char *s) {
     if (edit)
       cancel_edit();
     else
-      go(HOME);
+      action(HOME);
     return;
   }
   if (sym == XKB_KEY_Tab) {
@@ -1763,6 +1835,8 @@ static void keypress(xkb_keysym_t sym, const char *s) {
   }
 }
 static int lookup(const char *s) {
+  if (!strcmp(s, "youtube"))
+    return OPALINE;
   if (!strcmp(s, "switcher"))
     return SWITCH_REQUEST;
   if (!strcmp(s, "keyboard"))

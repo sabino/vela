@@ -793,7 +793,8 @@ static bool gpu_render(int64_t now) {
   }
   if (api.glGetError() != GL_NO_ERROR)
     return false;
-  bool animated = animation.kind || home_moving() || rail.coasting;
+  bool animated = animation.kind || home_moving() || rail.coasting ||
+                  lists.coast || lists.drag;
   if (board.down || animated || settings_drag || desk.swipe ||
       (desk.tracking && desk.moved)) {
     pending_frame = wl_surface_frame(surface);

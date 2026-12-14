@@ -14,7 +14,8 @@ import urllib.request
 
 SHA = "RELEASE_HASH"
 UPGRADE = "UPGRADE_HASH"
-URL = "https://github.com/sabino/vela/releases/download/v1.4.0/vela-armv7.tar.gz"
+COMPACT = "COMPACT_HASH"
+URL = "https://github.com/sabino/vela/releases/download/v1.4.1/vela-armv7.tar.gz"
 CHECK = r"""
 set -eu
 test "$(id -u)" = 0 && test -f /etc/alpine-release &&
@@ -24,12 +25,17 @@ tr '\000' '\n' < /proc/device-tree/compatible | grep -qx 'apple,p105ap' ||
 """
 TRANSFER = r"""
 umask 077
+if [ "PROFILE" = "compact" ]; then
+    test "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -gt 265000 ||
+        { echo "Close apps before preparing the compact install." >&2; exit 1; }
+fi
 work=$(mktemp -d STAGE_DIR/vela-stage.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 cat > bundle
 echo 'BUNDLE_SHA  bundle' | sha256sum -c -
 tar -xzf bundle
+rm bundle
 sh ./install
 """
 
@@ -51,7 +57,7 @@ def verify(path, expected=SHA):
                     member_hash.update(chunk)
             if member_hash.hexdigest() != sha:
                 sys.exit("Invalid bundle member " + name)
-    print("Verified Vela 1.4.0 and its file manifest.", flush=True)
+    print("Verified Vela 1.4.1 and its file manifest.", flush=True)
 
 
 def main():
@@ -60,12 +66,17 @@ def main():
     parser.add_argument("-i", "--identity", help="local SSH key file")
     parser.add_argument("-p", "--port", type=int)
     parser.add_argument("--archive", type=pathlib.Path, help="use a local release archive")
-    parser.add_argument("--upgrade", action="store_true", help="reuse the matching installed Codex CLI and stage in RAM")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--upgrade", action="store_true", help="reuse the matching installed Codex CLI and stage in RAM")
+    mode.add_argument("--compact", action="store_true", help="install Codex as a smaller read-only SquashFS image")
     parser.add_argument("--check", action="store_true", help="preflight without installing")
     parser.add_argument("--verify-only", action="store_true", help="verify the download without SSH")
     args = parser.parse_args()
     url = URL.replace("vela-armv7.tar.gz", "vela-upgrade-armv7.tar.gz") if args.upgrade else URL
     expected = UPGRADE if args.upgrade else SHA
+    if args.compact:
+        url = URL.replace("vela-armv7.tar.gz", "vela-compact-armv7.tar.gz")
+        expected = COMPACT
     if not args.verify_only:
         if not args.host or not re.fullmatch(r"[A-Za-z0-9:][A-Za-z0-9._:%-]*", args.host):
             parser.error("Provide an iPad address or use --verify-only")
@@ -87,7 +98,8 @@ def main():
         verify(path, expected)
         if args.verify_only:
             return
-        transfer = TRANSFER.replace("STAGE_DIR", "/tmp" if args.upgrade else "/root")
+        transfer = TRANSFER.replace("STAGE_DIR", "/tmp" if args.upgrade or args.compact else "/root")
+        transfer = transfer.replace("PROFILE", "compact" if args.compact else "classic")
         script = CHECK + transfer.replace("BUNDLE_SHA", expected).rstrip()
         if args.check:
             script += " --check"

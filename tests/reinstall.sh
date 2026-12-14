@@ -36,7 +36,7 @@ cp /etc/xdg/labwc/rc.xml /expected-rc
 cd /fixture
 mkdir -p files/usr/local/bin files/usr/local/libexec files/usr/local/share/vela files/usr/local/share/cascadia-mini files/etc/codex/skills
 cp /helpers/install /helpers/restore /helpers/AGENTS-template .
-cp /arm/vela-app /arm/cascadia-mini /helpers/cascadia-desktop-settings files/usr/local/bin/
+cp /arm/vela-app /arm/cascadia-mini /arm/vela-opaline /helpers/cascadia-desktop-settings files/usr/local/bin/
 cp /helpers/mini-autostart /helpers/mini-session /arm/vela-gecko /helpers/vela-install-gecko files/usr/local/libexec/
 cp -R /helpers/browser files/usr/local/share/vela/
 cp /arm/Inter.ttf files/usr/local/share/cascadia-mini/
@@ -54,6 +54,8 @@ deploy(){
 }
 deploy
 first=$backup
+test "$(id -u opaline)" != 0
+test "$(stat -c %U:%a /home/opaline)" = opaline:700
 test -x /usr/local/libexec/vela-gecko
 test "$(wc -l </usr/local/share/vela/browser/packages)" -eq 20
 test "$(grep -c /usr/local/bin/mini-start /etc/xdg/labwc/autostart)" -eq 1

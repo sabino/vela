@@ -42,7 +42,7 @@ static const int defaults[] = {
     NOTES,   CALC,      STORE,     WEB,      CONTROL, WIFI,      BT,
     CONVERT, SKETCH,    FOCUS,     PAIRS,    GLOW,    TRIO,      CAMERA,
     PHOTOS,  MAGNIFIER, REMINDERS, CONTACTS, JOURNAL, MUSIC,     MEMOS,
-    BOOKS,   WEATHER,   FREEFORM,  GAMES,    TIPS,    SHORTCUTS, MAPS, TASKS};
+    BOOKS,   WEATHER,   FREEFORM,  GAMES,    TIPS,    SHORTCUTS, MAPS, TASKS, OPALINE};
 struct slot {
   int id, x, y, size, sheet, cell, w, h;
   bool small;

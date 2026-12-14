@@ -66,10 +66,6 @@ static void tips_view(void) {
   txt(x + 31, y + 226, 29, 700, INK, L, w - 62, t->title);
   paragraph(x + 32, y + 268, w - 64, 92, t->body, 18);
   button(TIP_OPEN, x + 30, y + 374, w - 60, 53, BLUE, WHITE, t->label);
-  if (tip_page)
-    button(TIP_BACK, x, y + 479, 138, 51, WHITE, BLUE, "Previous");
-  if (tip_page + 1 < COUNT(tips))
-    button(TIP_NEXT, x + w - 138, y + 479, 138, 51, WHITE, BLUE, "Next");
   for (int i = 0; i < COUNT(tips); i++)
     dot(W / 2 + (i - (COUNT(tips) - 1) * .5) * 17, y + 505, 4, lettering(BLUE),
         i == tip_page ? 1 : .23);
@@ -79,7 +75,7 @@ static void games_view(void) {
   refresh_catalog();
   int ids[MAX_EXTERNAL + 6], n = 0;
   for (int j = 0; j < catalog_count; j++)
-    if (catalog[j].game && !catalog[j].alternate && available(EXTERNAL+j))
+    if (catalog[j].game && !catalog[j].alternate && available(EXTERNAL + j))
       ids[n++] = EXTERNAL + j;
   for (int j = PAIRS; j <= TRIO; j++)
     if (installed[j - CONVERT])
@@ -97,11 +93,12 @@ static void games_view(void) {
     icon(ids[0], x + w - 95, 235, 92);
   else
     icon(GAMES, x + w - 95, 235, 91);
-  int rows = MAX(2, (H - 434) / 94), per = 2 * rows;
-  game_page = CLAMP(game_page, 0, MAX(0, (n - 1) / per));
-  for (int j = 0; j < per && game_page * per + j < n; j++) {
-    int i = ids[game_page * per + j], xx = x + j % 2 * (w + 12) / 2,
-        y = 333 + j / 2 * 94;
+  list_begin(&game_page, x, 333, w + 10, H - 383, (n + 1) / 2 * 94);
+  for (int j = game_page / 94 * 2; j < n; j++) {
+    int i = ids[j], xx = x + j % 2 * (w + 12) / 2,
+        y = 333 + j / 2 * 94 - game_page;
+    if (y >= H - 50)
+      break;
     int ww = (w - 12) / 2;
     box(xx, y, ww, 84, 20, WHITE, 1);
     icon(i, xx + 45, y + 42, 60);
@@ -110,10 +107,7 @@ static void games_view(void) {
     chevron(xx + ww - 23, y + 42, 1, lettering(MUTED));
     hit(i, xx, y, ww, 84);
   }
-  if (game_page)
-    button(GAME_PREV, x, H - 86, 113, 46, WHITE, BLUE, "Previous");
-  if ((game_page + 1) * per < n)
-    button(GAME_NEXT, x + w - 119, H - 86, 119, 46, WHITE, BLUE, "Next");
+  list_end();
 }
 static const struct quick {
   int icon;
@@ -193,9 +187,7 @@ static void collection_action(int id) {
   } else if (id == ADD_GAME) {
     go(STORE);
     game_tab = true;
-  } else if (id == GAME_NEXT || id == GAME_PREV)
-    game_page += id == GAME_NEXT ? 1 : -1;
-  else if (id == SHORTCUT_CLOSE)
+  } else if (id == SHORTCUT_CLOSE)
     shortcut_edit = -1;
   else if (id >= SHORTCUT_EDIT && id < SHORTCUT_EDIT + 8)
     shortcut_edit = id - SHORTCUT_EDIT;

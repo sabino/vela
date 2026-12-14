@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 mkdir -p dist
 m=devices/a5/tools/desktop/mini
 b=devices/a5/build/mini/arm
-for name in codex vela-app p105-keys vela-browser vela-gecko vela-voice-peer vela-dictate cascadia-mini cascadia-lockscreen autorotate; do
+for name in codex vela-app p105-keys vela-browser vela-gecko vela-voice-peer vela-dictate vela-opaline cascadia-mini cascadia-lockscreen autorotate; do
     test -x "$b/$name"
 done
 python3 scripts/catalog.py
@@ -29,13 +29,31 @@ pack vela-armv7.tar.gz
     sha256sum --quiet -c SHA256SUMS
 )
 pack vela-upgrade-armv7.tar.gz --exclude='./files/usr/local/bin/codex' --exclude='./full-manifest'
+# Same ARM executable in a page-on-demand read-only image. Keep the classic
+# archive for systems without loop and SquashFS support.
+if [ -n "${VELA_CLI_IMAGE:-}" ]; then
+    cp --reflink=auto "$VELA_CLI_IMAGE" "$bundle/codex-armv7.sqfs"
+else
+    mksquashfs "$b/codex" "$bundle/codex-armv7.sqfs" -noappend -all-root \
+        -no-xattrs -comp gzip -b 65536 -processors 1 -mkfs-time 0 -all-time 0
+fi
+(
+    cd "$bundle"
+    expected=$(cut -c1-64 required-cli)
+    test "$(unsquashfs -processors 1 -cat codex-armv7.sqfs codex | sha256sum | cut -c1-64)" = "$expected"
+    sha256sum codex-armv7.sqfs >>SHA256SUMS
+    sha256sum --quiet -c SHA256SUMS
+)
+pack vela-compact-armv7.tar.gz --exclude='./files/usr/local/bin/codex' --exclude='./full-manifest'
+rm "$bundle/codex-armv7.sqfs"
 mv "$bundle/full-manifest" "$bundle/SHA256SUMS"
 rm "$bundle/required-cli"
-(cd dist; sha256sum vela-armv7.tar.gz vela-upgrade-armv7.tar.gz > SHA256SUMS)
+(cd dist; sha256sum vela-armv7.tar.gz vela-upgrade-armv7.tar.gz vela-compact-armv7.tar.gz > SHA256SUMS)
 hash=$(awk 'NR==1 {print $1}' dist/SHA256SUMS)
 upgrade=$(awk 'NR==2 {print $1}' dist/SHA256SUMS)
+compact=$(awk 'NR==3 {print $1}' dist/SHA256SUMS)
 for suffix in sh py; do
-    sed -e "s/RELEASE_HASH/$hash/g" -e "s/UPGRADE_HASH/$upgrade/g" \
+    sed -e "s/RELEASE_HASH/$hash/g" -e "s/UPGRADE_HASH/$upgrade/g" -e "s/COMPACT_HASH/$compact/g" \
         "site/install.$suffix.in" >"docs/install.$suffix"
 done
 cp dist/SHA256SUMS docs/

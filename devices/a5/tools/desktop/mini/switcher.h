@@ -36,6 +36,9 @@ static struct {
   } pending[6];
   int64_t order, down;
   int sequence, first, total;
+  // Window serials survive reordering. Never guess the origin from card 0.
+  int origin, origin_serial;
+  bool parked, origin_closed;
   int held, shift;
   double dy;
   bool confirm, dragging;
@@ -242,6 +245,8 @@ static void activate_window(struct win *w) {
   zwlr_foreign_toplevel_handle_v1_activate(w->top, seat);
 }
 static const char *running_title(const char *key) {
+  if (!strcmp(key, "opaline"))
+    return "YouTube";
   if (!strcmp(key, "browser"))
     return "Browser";
   if (!strcmp(key, "terminal"))
@@ -252,6 +257,8 @@ static const char *running_title(const char *key) {
   return id < 0 ? NULL : app_title(id);
 }
 static int task_id(const char *key) {
+  if (!strcmp(key, "opaline"))
+    return OPALINE;
   if (!strcmp(key, "browser"))
     return WEB;
   if (!strcmp(key, "terminal"))
@@ -308,6 +315,9 @@ static void identify_window(struct win *w) {
                !g_ascii_strcasecmp(id, "vela-firefox");
   if (w->browser)
     g_strlcpy(w->key, "browser", sizeof w->key);
+  else if (!g_ascii_strcasecmp(id, "vela-opaline") ||
+           !g_ascii_strcasecmp(id, "opaline"))
+    g_strlcpy(w->key, "opaline", sizeof w->key);
   else if (!g_ascii_strcasecmp(id, "foot"))
     g_strlcpy(w->key, "terminal", sizeof w->key);
   if (!*w->key &&
@@ -366,6 +376,8 @@ static void rebuild_tasks(void) {
   tasks.total = 0;
   for (struct win *w = wins; w && tasks.total < COUNT(tasks.cards);
        w = w->next) {
+    if (w->closing)
+      continue;
     struct card *c = tasks.cards + tasks.total++;
     *c = (struct card){
         .serial = w->serial, .used = w->used, .id = task_id(w->key)};
@@ -507,12 +519,12 @@ static void switcher_view(void) {
       int top = cell.y + (tasks.held == i ? (int)tasks.dy : 0);
       int id = c.id > 0 ? c.id : LIBRARY;
       bool paused = c.serial && game_paused(c.key);
-      bool running = c.serial || (id == CODEX && (chat.task || voice_installer)) ||
-                     (id == CLOCK && (watch_at || clock_app.deadline)) ||
-                     (id == WEATHER && weather_job) ||
-                     (id == STORE && transfer >= 0) ||
-                     ((id == CAMERA || id == PHOTOS) && codex_media_busy()) ||
-                     ((id == MEMOS || id == MUSIC) && audio.recording);
+      bool running =
+          c.serial || (id == CODEX && (chat.task || voice_installer)) ||
+          (id == CLOCK && (watch_at || clock_app.deadline)) ||
+          (id == WEATHER && weather_job) || (id == STORE && transfer >= 0) ||
+          ((id == CAMERA || id == PHOTOS) && codex_media_busy()) ||
+          ((id == MEMOS || id == MUSIC) && audio.recording);
       if (running) {
         dot(x + 21, top - 37, 30, 0x34dba0, .12);
         dot(x + 21, top - 37, 26, 0x34dba0, .14);
@@ -568,14 +580,13 @@ static void switcher_view(void) {
         hit(SWITCH_CLOSE + i, x + w - 43, top - 59, 44, 44);
       }
     }
-    if (tasks.first)
-      button(SWITCH_EARLIER, 34, H - 97, 66, 48, 0x272b38, WHITE, "‹");
-    if (tasks.first + visible < tasks.total)
-      button(SWITCH_LATER, W - 100, H - 97, 66, 48, 0x272b38, WHITE, "›");
-    if (tasks.total > visible)
-      txt(W / 2., H - 74, 15, 550, WHITE, C, W - 260,
-          fmt("%d–%d of %d", tasks.first + 1, tasks.first + visible,
-              tasks.total));
+    if (tasks.total > visible) {
+      double track = MIN(184., W * .28);
+      double start = (W - track) / 2;
+      box(start, H - 64, track, 4, 2, WHITE, .2);
+      box(start + track * tasks.first / tasks.total, H - 64,
+          track * visible / tasks.total, 4, 2, WHITE, .86);
+    }
     if (tasks.confirm) {
       nh = 0;
       box(0, 0, W, H, 0, 0x03050f, .5);
@@ -597,6 +608,9 @@ static void switcher_view(void) {
   fixed_art = prev;
 }
 static void close_task(struct card c) {
+  if (c.serial ? tasks.origin_serial == c.serial
+               : !tasks.origin_serial && !*c.key && tasks.origin == c.id)
+    tasks.origin_closed = true;
   if (c.serial) {
     struct win *w = window_for_serial(c.serial);
     if (w && !w->closing) {
@@ -628,10 +642,6 @@ static void switcher_action(int id) {
     go(HOME);
     return;
   }
-  if (id == SWITCH_EARLIER || id == SWITCH_LATER) {
-    tasks.first += id == SWITCH_EARLIER ? -switch_count() : switch_count();
-    return;
-  }
   int i = id >= SWITCH_CLOSE ? id - SWITCH_CLOSE : id - SWITCH_OPEN;
   if (i < 0 || i >= tasks.total)
     return;
@@ -658,8 +668,31 @@ static void switcher_action(int id) {
   }
   if (*c.key)
     c.id = task_id(c.key);
-  if (c.id > 0)
+  if (tasks.parked && c.id == tasks.origin && !*c.key)
+    go(c.id);
+  else if (c.id > 0)
     action(c.id);
+}
+static void dismiss_switcher(void) {
+  tasks.confirm = false;
+  if (!tasks.origin_closed) {
+    rebuild_tasks();
+    for (int i = 0; i < tasks.total; i++) {
+      struct card *c = tasks.cards + i;
+      if (tasks.origin_serial ? c->serial != tasks.origin_serial
+                              : c->serial || *c->key || c->id != tasks.origin)
+        continue;
+      // Only expand a card that's actually on screen. If it scrolled off
+      // screen return directly, without jumping to another grid first.
+      switcher_action(SWITCH_OPEN + i);
+      return;
+    }
+    if (tasks.parked && (tasks.origin == LIBRARY || tasks.origin == MY_APPS)) {
+      go(tasks.origin);
+      return;
+    }
+  }
+  go(HOME);
 }
 static void move_task(double x, double y) {
   if (tasks.confirm || !tasks.total)

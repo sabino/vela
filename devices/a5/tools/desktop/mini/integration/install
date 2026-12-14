@@ -12,7 +12,20 @@ sha256sum -cs SHA256SUMS
 work=$(mktemp -d /tmp/mini-preflight.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 if [ -s required-cli ]; then
-    test -x /usr/local/bin/codex && test ! -L /usr/local/bin/codex &&
+    tag=$(cut -c1-16 required-cli)
+    case $tag in *[!0-9a-f]*) exit 2;; esac
+    test "${#tag}" = 16
+    target=/run/vela-cli-$tag/codex
+fi
+if [ -s codex-armv7.sqfs ]; then
+    test -s required-cli
+    test ! -e files/usr/local/bin/codex
+    grep -qw squashfs /proc/filesystems
+    losetup -f >/dev/null
+    test -x files/usr/local/libexec/vela-mount-codex
+elif [ -s required-cli ]; then
+    test -x /usr/local/bin/codex &&
+        { test ! -L /usr/local/bin/codex || test "$(readlink /usr/local/bin/codex)" = "$target"; } &&
         sha256sum -cs required-cli || {
         echo 'This upgrade needs the matching installed CLI. Use the full Vela release.' >&2
         exit 1
@@ -44,6 +57,20 @@ MINI_ART="$bundle/files/usr/local/share/cascadia-mini" MINI_CONFIG="$work/prefer
     files/usr/local/bin/cascadia-mini --render calculator 768 984 "$work/test.png"
 test -s "$work/test.png"
 case "${1:-}" in --check) echo 'Preflight passed'; exit 0;; "") ;; *) exit 2;; esac
+if [ -x files/usr/local/bin/vela-opaline ]; then
+    if id opaline >/dev/null 2>&1; then
+        test "$(id -u opaline)" != 0
+        test "$(id -g opaline)" != 0
+        test "$(awk -F: '$1=="opaline"{print $6}' /etc/passwd)" = /home/opaline
+    else
+        test ! -e /home/opaline
+        test ! -L /home/opaline
+        adduser -D -h /home/opaline -s /sbin/nologin opaline
+    fi
+    test ! -L /home/opaline
+    test "$(stat -c %u /home/opaline)" = "$(id -u opaline)"
+    chmod 700 /home/opaline
+fi
 if id velaweb >/dev/null 2>&1; then
     [ "$(id -u velaweb)" != 0 ] && [ "$(awk -F: '$1=="velaweb"{print $6}' /etc/passwd)" = /home/velaweb ] || exit 1
 else
@@ -72,7 +99,13 @@ backup_file(){
     f=$1
     if [ -e "/$f" ] || [ -L "/$f" ]; then
         mkdir -p "$backup/old/$(dirname "$f")"
-        cp -a "/$f" "$backup/old/$f"
+        # The installer replaces executables by rename. A hard link keeps
+        # the rollback inode without copying hundreds of megabytes to NAND.
+        if [ "$f" = usr/local/bin/codex ] && [ -f "/$f" ] && [ ! -L "/$f" ]; then
+            ln "/$f" "$backup/old/$f" || cp -a "/$f" "$backup/old/$f"
+        else
+            cp -a "/$f" "$backup/old/$f"
+        fi
     else
         echo "$f" >> "$backup/new"
     fi
@@ -117,6 +150,23 @@ while IFS= read -r rel; do
     case "$rel" in */bin/*|*/sbin/*|*/libexec/*|*/post-bound/*|*/post-renew/*) mode=755 ;; *) mode=644 ;; esac
     put "files/$rel" "${rel#./}" "$mode"
 done < "$work/sources"
+if [ -s codex-armv7.sqfs ]; then
+    compressed=usr/local/share/vela/codex-$tag.sqfs
+    if [ -e "/$compressed" ]; then
+        test ! -L "/$compressed"
+        cmp -s codex-armv7.sqfs "/$compressed"
+    else
+        put codex-armv7.sqfs "$compressed" 600
+    fi
+    /usr/local/libexec/vela-mount-codex "$tag"
+    echo "$(cut -c1-64 required-cli)  $target" | sha256sum -cs
+    if [ "$(readlink /usr/local/bin/codex || :)" != "$target" ]; then
+        backup_file usr/local/bin/codex
+        ln -s "$target" "/usr/local/bin/.vela-cli-$$"
+        mv -f "/usr/local/bin/.vela-cli-$$" /usr/local/bin/codex
+    fi
+    sha256sum -cs required-cli
+fi
 sh files/usr/local/libexec/mini-autostart </etc/xdg/labwc/autostart >"$work/autostart"
 if ! grep -q '/usr/local/sbin/cascadia-osd-keys' "$work/autostart"; then
     printf '\n/usr/local/sbin/cascadia-osd-keys >/tmp/cascadia-osd-keys.log 2>&1 &\n' >> "$work/autostart"

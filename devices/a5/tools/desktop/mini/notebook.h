@@ -222,9 +222,7 @@ static int notes_order(int *ids) {
   return n;
 }
 static void notes_view(void) {
-  int side = notes_side(), order[COUNT(notes)], n = notes_order(order),
-      rows = MAX(2, (H - 303) / 75);
-  note.start = CLAMP(note.start, 0, MAX(0, (n - 1) / rows * rows));
+  int side = notes_side(), order[COUNT(notes)], n = notes_order(order);
   bool in_list = false;
   for (int i = 0; i < n; i++)
     if (book == order[i])
@@ -248,8 +246,11 @@ static void notes_view(void) {
         (const char *[]){"All", "Pinned", "Bin"}[j]);
     hit((int[]){NOTE_LIST, NOTE_PINNED, NOTE_BIN}[j], left, 153, tab, 42);
   }
-  for (int j = 0; j < rows && note.start + j < n; j++) {
-    int i = order[j + note.start], y = 211 + 75 * j;
+  list_begin(&note.start, 16, 211, side - 20, H - 292, n * 75);
+  for (int j = note.start / 75; j < n; j++) {
+    int i = order[j], y = 211 + 75 * j - note.start;
+    if (y >= H - 81)
+      break;
     bool pin = note_flags[i] & 1;
     if (i == book)
       box(23, y, side - 34, 71, 16, dark ? 0x634e17 : 0xffdf83, 1);
@@ -273,10 +274,7 @@ static void notes_view(void) {
     hit(BROWSE + i, 23, y, side - 34, 71);
     g_free(s);
   }
-  if (note.start)
-    button(NOTE_BACK, 29, H - 77, 73, 43, WHITE, GOLD, "‹");
-  if (note.start + rows < n)
-    button(NOTE_MORE, side - 97, H - 77, 73, 43, WHITE, GOLD, "›");
+  list_end();
   txt(side / 2 + 6, H - 56, 14, 510, MUTED, C, 119,
       fmt("%d notes", n - (!note.filter && free_note() >= 0)));
   int x = side + 34;
@@ -334,10 +332,6 @@ static void notebook_action(int id) {
   if (id == NOTE_LIST || id == NOTE_PINNED || id == NOTE_BIN) {
     note.filter = id == NOTE_LIST ? 0 : id == NOTE_PINNED ? 1 : 2;
     note.start = note.scroll = 0;
-    return;
-  }
-  if (id == NOTE_BACK || id == NOTE_MORE) {
-    note.start += (id == NOTE_BACK ? -1 : 1) * MAX(2, (H - 303) / 75);
     return;
   }
   if (id == NOTE_NEW) {
@@ -466,8 +460,6 @@ static void record_action(int id) {
   records.removing = false;
   if (id == RECORD_COPY && i >= 0)
     copy_text(records.text[i]);
-  if (id == RECORD_NEXT || id == RECORD_PREV)
-    records.start += (id == RECORD_NEXT ? 1 : -1) * MAX(3, (H - 283) / 70);
   if (id >= RECORD_PICK && id < RECORD_PICK + COUNT(records.text))
     records.which = id - RECORD_PICK;
   if (id >= RECORD_CHECK && id < RECORD_CHECK + COUNT(records.text)) {
@@ -510,10 +502,11 @@ static void record_view(void) {
   }
   if (records.which < 0 || !*records.text[records.which])
     records.which = order[0];
-  int rows = MAX(3, (H - 283) / 70);
-  records.start = CLAMP(records.start, 0, (n - 1) / rows * rows);
-  for (int j = 0; j < rows && j + records.start < n; j++) {
-    int k = order[records.start + j], y = 169 + 70 * j;
+  list_begin(&records.start, 14, 169, left - 14, H - 265, n * 70);
+  for (int j = records.start / 70; j < n; j++) {
+    int k = order[j], y = 169 + 70 * j - records.start;
+    if (y >= H - 96)
+      break;
     if (k == records.which)
       box(18, y, left - 25, 65, 16, 0xdceaff, 1);
     char *s = g_strdup(records.text[k]), *body = strchr(s, '\n');
@@ -541,10 +534,7 @@ static void record_view(void) {
     hit(RECORD_PICK + k, 75, y, left - 82, 65);
     g_free(s);
   }
-  if (records.start > 0)
-    button(RECORD_PREV, 19, H - 93, 69, 49, BG, tint, "‹");
-  if (records.start + rows < n)
-    button(RECORD_NEXT, left - 77, H - 93, 69, 49, BG, tint, "›");
+  list_end();
   txt(left / 2, H - 68, 14, 490, MUTED, C, left - 146,
       reminders ? fmt("%d left", n - done) : fmt("%d saved", n));
   int x = left + 27, w = W - x - 28;

@@ -86,7 +86,7 @@ static void select_model(int index) {
     for (int k = 0; k < m->count; k++)
       if (!strcmp(m->levels[k].id, models.effort))
         models.level = k;
-  models.level_start = models.level / EFFORT_ROWS * EFFORT_ROWS;
+  models.level_start = -models.level;
 }
 static bool parse_models(J *res) {
   if (!models.items)
@@ -139,7 +139,7 @@ static bool parse_models(J *res) {
   for (int i = 0; i < models.count; i++)
     if (!strcmp(models.id, models.items[i].id))
       index = i;
-  models.start = index / MODEL_ROWS * MODEL_ROWS;
+  models.start = -index;
   select_model(index);
   if (models.loaded) {
     struct model_info *m = models.items + index;

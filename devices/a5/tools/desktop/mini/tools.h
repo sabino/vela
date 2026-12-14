@@ -13,9 +13,7 @@ static void calendar_view(void) {
   char title[56];
   strftime(title, sizeof title, "%B %Y", &d);
   txt(42, 117, 34, 710, INK, L, W - 359, title);
-  button(DOWN, W - 292, 91, 60, 52, BG, BLUE, "‹");
-  button(TODAY, W - 220, 91, 106, 52, BG, BLUE, "Today");
-  button(UP, W - 102, 91, 60, 52, BG, BLUE, "›");
+  button(TODAY, W - 150, 91, 108, 52, BG, BLUE, "Today");
   const char *n[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
   int dx = (W - 72) / 7, dy = (H - 280) / 6;
   for (int i = 0; i < 7; i++)

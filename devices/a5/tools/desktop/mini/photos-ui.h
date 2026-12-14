@@ -31,14 +31,6 @@ static void photo_controls(struct media_file *f) {
   optic_pill(W - 50, 49, 50, 50);
   optic_control(PICTURE_INFO, W - 50, 49, photos.info ? 0x92beff : WHITE,
                 photos.info);
-  if (photos.index > 0) {
-    optic_pill(51, base, 51, 51);
-    optic_control(PICTURE_PREV, 51, base, WHITE, false);
-  }
-  if (photos.index + 1 < photos.count) {
-    optic_pill(W - 51, base, 51, 51);
-    optic_control(PICTURE_NEXT, W - 51, base, WHITE, false);
-  }
   int actions[5], n = 0;
   if (photos.album != 2)
     actions[n++] = PICTURE_FAV;
@@ -199,10 +191,6 @@ static void photo_tabs(void) {
     txt(x, y + 14, 13, on ? 660 : 550, color, C, 106, tabs[i]);
     hit(LIBRARY_ALL + i, x - 56, y - 31, 112, 62);
   }
-  if (photos.offset)
-    optic_control(PICTURE_PREV, 54, y, active, false);
-  if (photos.offset + 20 < photos.count)
-    optic_control(PICTURE_NEXT, W - 54, y, active, false);
   fixed_art = prev;
 }
 static void album_view(void) {
@@ -241,17 +229,46 @@ static void album_view(void) {
               ? "Tap the heart on a photo or video to add it here."
               : "Items you remove can be restored here.");
   } else {
-    if (photos.cache_from != photos.offset) {
-      release_photos();
-      photos.cache_from = photos.offset;
+    // Preserve the overlapping rows as they move. The same twenty slots
+    // cover the visible area plus one partially exposed row on either axis.
+    int cols = photos.count < 5 ? (W > H ? 3 : 2) : (W > H ? 5 : 4);
+    int rows = (photos.count + cols - 1) / cols;
+    int height = H - start - 113;
+    int side = (W - 20) / cols;
+    int step = MAX((height + (20 / cols) - 2) / (20 / cols - 1),
+                   MIN(side, height / MIN(4, rows)));
+    if (photos.scroll < 0) {
+      int keep = -photos.scroll - 1;
+      photos.scroll = MAX(0, (keep / cols) * step - (height - step) / 2);
     }
-    int visible = MIN(20, photos.count - photos.offset);
-    int cols = visible < 5 ? (W > H ? 3 : 2) : (W > H ? 5 : 4),
-        rows = (visible + cols - 1) / cols;
-    double dx = (W - 20.) / cols, dy = MIN(dx, (H - start - 115.) / rows);
-    for (int i = 0; i < visible; i++)
-      photo_tile(i, 11 + (i % cols) * dx, start + (i / cols) * dy, dx - 3,
-                 dy - 3);
+    list_begin(&photos.scroll, 7, start, W - 13, height, rows * step);
+    int first = photos.scroll / step * cols;
+    if (photos.cache_from != first) {
+      int shift = first - photos.cache_from;
+      if (photos.cache_from < 0 || abs(shift) >= 20) {
+        for (int i = 0; i < 20; i++)
+          discard(&photos.thumb[i]);
+        memset(photos.tried, 0, sizeof photos.tried);
+      } else {
+        for (int j = 0; j < 20; j++) {
+          int i = shift < 0 ? 19 - j : j, prev = i + shift;
+          discard(&photos.thumb[i]);
+          bool keep = prev >= 0 && prev < 20;
+          photos.tried[i] = keep && photos.tried[prev];
+          if (keep)
+            photos.thumb[i] = g_steal_pointer(&photos.thumb[prev]);
+        }
+      }
+      photos.cache_from = photos.offset = first;
+    }
+    double dx = (W - 20.) / cols;
+    for (int i = 0; i < 20 && first + i < photos.count; i++) {
+      int y = start + (i / cols) * step - photos.scroll % step;
+      if (y >= start + height)
+        break;
+      photo_tile(i, 11 + (i % cols) * dx, y, dx - 3, step - 3);
+    }
+    list_end();
   }
   photo_tabs();
 }

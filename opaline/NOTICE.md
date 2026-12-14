@@ -1,0 +1,7 @@
+# Opaline for Vela
+
+An independent GPLv3 application for Linux on the P105. This is a native C port of the signed-out experience in [Opaline Legacy](https://github.com/Joeviocoe/Opaline), the iOS 9 adaptation of [Opaline](https://github.com/verback2308/Opaline). The port draws on the video renderer schemas, public watch context and anonymous playback client from the legacy Core/API and Core/Playback layers and the local Opaline Red layout. Its new UI, transport and media engine replace UIKit and AVFoundation. It is unaffiliated with Google and YouTube.
+
+The program uses SDL2, Cairo, Pango, GLib, libcurl, OpenSSL, json-c and libjpeg-turbo supplied by the system. It links a limited LGPLv2.1-or-later build of FFmpeg 8.1.4, without its encoders, protocols, command line or optional GPL components. See [the build notes](ffmpeg/README.md), [FFmpeg notices](ffmpeg/UPSTREAM-LICENSE.md), [its license](ffmpeg/COPYING.LGPLv2.1), and [Opaline’s license](COPYING). The FFmpeg archive is provided beside the application in the release. Fetch the same verified source using ffmpeg/build.sh. The unmodified archive, build flags, tests and C sources let you modify and relink the player.
+
+The Home icon and interface are drawn in code. No iOS binary, private launcher art, video file, Apple framework, sign-in token or third-party thumbnail ships in the executable. The Vela desktop and Opaline run as separate programs and communicate via normal Wayland window management.

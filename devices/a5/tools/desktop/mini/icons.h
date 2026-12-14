@@ -23,6 +23,22 @@ static void icon_vector(int id, double x, double y, double size) {
     entry_icon(id, night);
   else
     switch (id) {
+    case OPALINE: {
+      Color ink = night ? 0xff5064 : WHITE;
+      grad(-40, -40, 80, 80, 19, night ? 0x351d24 : 0xff5a66,
+           night ? 0x120b12 : 0xde052d);
+      ring(0, 0, 26, 3.8, 1, ink, 1);
+      cairo_move_to(g, -6.5, -13);
+      cairo_line_to(g, 14, 0);
+      cairo_line_to(g, -6.5, 13);
+      cairo_close_path(g);
+      src(ink, 1);
+      cairo_fill_preserve(g);
+      cairo_set_line_join(g, CAIRO_LINE_JOIN_ROUND);
+      cairo_set_line_width(g, 4);
+      cairo_stroke(g);
+      break;
+    }
     case TASKS: {
       grad(-40, -40, 80, 80, 19, night ? 0x213337 : 0x305762, 0x06161f);
       for (int j = -2; j <= 2; ++j) {

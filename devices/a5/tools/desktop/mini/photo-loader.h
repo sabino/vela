@@ -167,7 +167,7 @@ static void replace_album(struct media_file *files, int count) {
   photos.files = files;
   photos.count = count;
   photos.index = -1;
-  photos.offset = CLAMP(photos.offset, 0, MAX(0, (count - 1) / 20 * 20));
+  photos.offset = CLAMP(photos.offset, 0, MAX(0, count - 1));
   photos.cache_from = photos.offset;
   photos.loading = false;
   dirty = true;
@@ -504,7 +504,8 @@ static int library_tick(void) {
                library_io.count) {
       library_io.latest = false;
       load_picture(LOOKUP_LATEST, 0);
-    } else if (!photo_reader && page == PHOTOS && photos.index < 0) {
+    } else if (!photo_reader && page == PHOTOS && photos.index < 0 &&
+               !lists.drag && !lists.coast) {
       for (int i = 0; i < 20 && i + photos.offset < photos.count; i++)
         if (!photos.thumb[i] && !photos.tried[i]) {
           photos.tried[i] = true;

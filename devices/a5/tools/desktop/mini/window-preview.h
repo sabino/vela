@@ -47,6 +47,7 @@ static void end_preview(bool ready, bool deliver) {
   int to = grab.to;
   struct win *w = window_for_serial(grab.serial);
   bool same = !locked && !session_lock() && !private_web_entry && w &&
+              (strcmp(w->key, "opaline") || !strcmp(w->title, "Opaline")) &&
               !w->minimized && w->serial == foreground_serial();
   if (same && ready && grab.pixels && grab.buffer && !panel && grab.w == W &&
       grab.h == H && grab.rotation == preview_transform) {

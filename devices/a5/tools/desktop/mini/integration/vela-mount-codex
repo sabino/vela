@@ -1,0 +1,43 @@
+#!/bin/sh
+# A compressed executable, never a copy of a profile. Bind an immutable
+# release to its own digest so updates and recovery can coexist safely.
+set -eu
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+test "$(id -u)" = 0
+if [ "$#" = 0 ]; then
+    dest=$(readlink /usr/local/bin/codex) || exit 0
+    tag=${dest#/run/vela-cli-}
+    tag=${tag%/codex}
+    test "$dest" = "/run/vela-cli-$tag/codex" || exit 0
+else
+    tag=$1
+fi
+case $tag in *[!0-9a-f]*) exit 2;; esac
+test "${#tag}" = 16
+image=/usr/local/share/vela/codex-$tag.sqfs
+target=/run/vela-cli-$tag
+exec 8>/run/vela-cli-mount.lock
+flock 8
+test ! -L /usr/local/share/vela
+test "$(stat -c %u:%g:%a /usr/local/share/vela)" = 0:0:755
+test ! -L "$image"
+test -f "$image"
+test "$(stat -c %u:%g:%a "$image")" = 0:0:600
+test ! -L "$target"
+if ! grep -q " $target squashfs ro," /proc/mounts; then
+    mountpoint -q "$target" && exit 1
+    mkdir -p "$target"
+    test "$(stat -c %u:%g "$target")" = 0:0
+    chmod 755 "$target"
+    loop=$(losetup -f)
+    losetup -r "$loop" "$image"
+    /usr/local/libexec/vela-gecko --direct-cli "$loop" "$tag" || :
+    if ! mount -t squashfs -o ro,nosuid,nodev "$loop" "$target"; then
+        losetup -d "$loop"
+        exit 1
+    fi
+fi
+test -x "$target/codex"
+test ! -L "$target/codex"
+test "$(stat -c %u:%g:%a "$target/codex")" = 0:0:755

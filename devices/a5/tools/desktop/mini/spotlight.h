@@ -86,6 +86,7 @@ static void build_index(void) {
       "quick actions favorites",
       "directions map places openstreetmap",
       "processes services memory cpu performance task manager",
+      "youtube opaline streaming videos watch player",
       "charge",
       "brightness dark light theme keyboard appearance",
       "auto lock sleep password",
@@ -194,18 +195,19 @@ static int find_matches(void) {
   }
   char *text = g_utf8_casefold(input, -1);
   g_strstrip(text);
-  int found = 0, rows = result_rows();
+  int found = 0, rows = result_rows() + (first_result % 62 != 0);
   shown_results = 0;
   if (!store_search && registered(CALC) && *text &&
       simple_sum(text, &displayed[0])) {
-    found = shown_results = 1;
+    found = 1;
+    shown_results = first_result < 62;
   }
   for (int i = 0; i < index_count; i++)
     index_items[i].score = *text ? score_match(index_items + i, text) : 0;
   for (int j = 7; j >= 2; j--)
     for (int i = 0; i < index_count; i++) {
       struct match *m = index_items + i;
-      if (m->score == j && found++ >= first_result && shown_results < rows)
+      if (m->score == j && found++ >= first_result / 62 && shown_results < rows)
         displayed[shown_results++] = *m;
     }
   g_free(text);
@@ -368,7 +370,7 @@ static void spotlight(void) {
     shown_results = 9;
     return;
   }
-  int h = shown_results ? 59 + shown_results * 62 : 144;
+  int h = total ? 59 + MIN(total, result_rows()) * 62 : 144;
   frosted(x, y, w, h, 28);
   if (!total) {
     txt(x + w / 2, y + 58, 21, 650, INK, C, w - 56, "No matches");
@@ -380,16 +382,10 @@ static void spotlight(void) {
       first_result ? "More results"
       : total == 1 ? "Top hit"
                    : "Top matches");
-  if (first_result) {
-    chevron(x + w - 85, y + 26, -1, BLUE);
-    hit(LESS_RESULTS, x + w - 108, y + 4, 46, 44);
-  }
-  if (total > first_result + shown_results) {
-    chevron(x + w - 33, y + 26, 1, BLUE);
-    hit(MORE_RESULTS, x + w - 56, y + 4, 46, 44);
-  }
+  list_begin(&first_result, x + 4, y + 48, w - 8,
+             MIN(total, result_rows()) * 62, total * 62);
   for (int i = 0; i < shown_results; i++) {
-    int u = y + 48 + i * 62;
+    int u = y + 48 + i * 62 - first_result % 62;
     struct match *m = displayed + i;
     if (!i)
       box(x + 11, u, w - 22, 61, 18, dark ? 0x24426d : 0xcde1ff, .84);
@@ -404,4 +400,5 @@ static void spotlight(void) {
       chevron(x + w - 39, u + 30, 1, lettering(MUTED));
     hit(RESULT + i, x + 11, u, w - 22, 61);
   }
+  list_end();
 }

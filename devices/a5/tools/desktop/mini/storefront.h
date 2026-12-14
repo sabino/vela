@@ -55,6 +55,8 @@ static const char *shop_caption(int id) {
     return "Processes, memory and performance";
   case CODEX:
     return "Chat, voice and projects";
+  case OPALINE:
+    return "Opaline  ·  Native YouTube player";
   case WEB:
     return "LibreWolf · Firefox engine";
   case CAMERA:
@@ -105,6 +107,8 @@ static void shop_collect(void) {
   refresh_catalog();
   shop.n = 0;
   shop.featured = game_tab ? GAMES : WEB;
+  if (!game_tab)
+    shop.items[shop.n++] = OPALINE;
   for (int j = 0; j < catalog_count; j++) {
     const char *s = catalog[j].key;
     if (game_tab && !strcmp(s, "desktop/supertux-screenpad.desktop"))
@@ -121,7 +125,8 @@ static void shop_collect(void) {
   if (!game_tab) {
     for (int i = 0; i < COUNT(defaults); i++) {
       int id = defaults[i];
-      if (listed(id) && id != WEB && (id < CONVERT || id > TRIO))
+      if (listed(id) && id != WEB && id != OPALINE &&
+          (id < CONVERT || id > TRIO))
         shop.items[shop.n++] = id;
     }
   }
@@ -239,10 +244,6 @@ static void appstore(void) {
     int top = shop.start + (clip - ht) * shop.offset / shop.limit;
     box(x + w + 12, top, 3, ht, 1.5, MUTED, shop.drag ? .7 : .3);
   }
-  if (shop.offset)
-    button(STORE_UP, x, H - 82, 68, 46, BG, BLUE, "‹");
-  if (shop.offset < shop.limit)
-    button(STORE_DOWN, x + w - 68, H - 82, 68, 46, BG, BLUE, "›");
   const char *footer =
       pending_remove >= 0 ? "Tap Confirm to remove the package."
       : *shop.removal ? "Remove from Vela? Shared files and personal data stay "
@@ -341,13 +342,6 @@ static bool store_action(int id) {
     shop_clear();
     shop.offset = 0;
     game_tab = id == GAMETAB;
-    return true;
-  }
-  if (id == STORE_UP || id == STORE_DOWN) {
-    shop_clear();
-    shop.offset =
-        CLAMP(shop.offset + (id == STORE_UP ? -1 : 1) * shop.step * shop.rows,
-              0, shop.limit);
     return true;
   }
   if (id < GET_APP || id >= DROP_APP + EXTERNAL + MAX_EXTERNAL) {

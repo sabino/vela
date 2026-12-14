@@ -98,8 +98,16 @@ static void model_view(void) {
   txt(x + 28, y + 99, 15, 630, MUTED, L, 180, "Model");
   txt(sp + 6, y + 99, 15, 630, MUTED, L, 181, "Reasoning effort");
   int dy = MIN(50, (h - 273) / 7);
-  for (int j = 0; j < MODEL_ROWS && j + models.start < models.count; j++) {
-    int i = models.start + j, yy = y + 121 + dy * j;
+  if (models.start < 0)
+    models.start = MAX(0, (-models.start - 3) * dy);
+  if (models.level_start < 0)
+    models.level_start = MAX(0, (-models.level_start - 3) * dy);
+  list_begin(&models.start, x + 18, y + 121, left - 8, 7 * dy,
+             models.count * dy);
+  for (int i = models.start / dy; i < models.count; i++) {
+    int yy = y + 121 + dy * i - models.start;
+    if (yy >= y + 121 + 7 * dy)
+      break;
     bool active = models.selected == i;
     box(x + 18, yy, left - 15, dy - 3, 14, active ? 0xdceaff : WHITE, 1);
     txt(x + 33, yy + dy * .47, 16, active ? 630 : 510, active ? BLUE : INK, L,
@@ -113,19 +121,15 @@ static void model_view(void) {
     }
     hit(MODEL_SELECT + i, x + 18, yy, left - 15, dy - 2);
   }
-  int nav = y + 122 + dy * 6;
-  if (models.start)
-    button(MODEL_EARLIER, x + 18, nav, 89, 44, WHITE, BLUE, "Back");
-  if (models.start + MODEL_ROWS < models.count)
-    button(MODEL_LATER, x + left - 94, nav, 94, 44, WHITE, BLUE, "More");
-  txt(x + left * .5 + 8, nav + 22, 14, 520, MUTED, C, 86,
-      fmt("%d / %d", 1 + models.start / MODEL_ROWS,
-          (models.count + MODEL_ROWS - 1) / MODEL_ROWS));
+  list_end();
   if (!m->count)
     txt(sp + 10, y + 150, 15, 510, MUTED, L, ew,
         "This model sets its own effort.");
-  for (int j = 0; j < EFFORT_ROWS && j + models.level_start < m->count; j++) {
-    int i = models.level_start + j, yy = y + 121 + dy * j;
+  list_begin(&models.level_start, sp, y + 121, ew + 7, 7 * dy, m->count * dy);
+  for (int i = models.level_start / dy; i < m->count; i++) {
+    int yy = y + 121 + dy * i - models.level_start;
+    if (yy >= y + 121 + 7 * dy)
+      break;
     bool active = models.level == i;
     box(sp, yy, ew, dy - 3, 14, active ? 0xdceaff : WHITE, 1);
     txt(sp + 16, yy + dy * .47, 16, active ? 630 : 510, active ? BLUE : INK, L,
@@ -139,18 +143,12 @@ static void model_view(void) {
     hit(EFFORT_SELECT + i, sp, yy, ew, dy - 2);
   }
   int info = y + 124 + dy * 7;
-  if (m->count > EFFORT_ROWS) {
-    if (models.level_start)
-      button(EFFORT_EARLIER, sp, info, 94, 45, WHITE, BLUE, "Back");
-    if (models.level_start + EFFORT_ROWS < m->count)
-      button(EFFORT_LATER, sp + ew - 94, info, 94, 45, WHITE, BLUE, "More");
-  } else {
-    paragraph(x + 30, info + 6, w - 60, h - (info - y) - 97,
-              m->count && *m->levels[models.level].hint
-                  ? m->levels[models.level].hint
-                  : m->description,
-              15);
-  }
+  list_end();
+  paragraph(x + 30, info + 6, w - 60, h - (info - y) - 97,
+            m->count && *m->levels[models.level].hint
+                ? m->levels[models.level].hint
+                : m->description,
+            15);
   button(MODEL_AUTO, x + 22, y + h - 73, 173, 51, WHITE, INK,
          "Use thread setting");
   button(MODEL_RELOAD, x + 206, y + h - 73, 124, 51, WHITE, BLUE, "Refresh");
@@ -167,23 +165,14 @@ static bool model_action(int id) {
         if (!strcmp(models.id, models.items[i].id))
           index = i;
       select_model(index);
-      models.start = index / MODEL_ROWS * MODEL_ROWS;
+      models.start = -index;
     }
   } else if (chat.view != MODEL_MENU)
     return false;
-  else if (id == MODEL_EARLIER || id == MODEL_LATER) {
-    int n = models.start + (id == MODEL_EARLIER ? -MODEL_ROWS : MODEL_ROWS);
-    if (n >= 0 && n < models.count)
-      models.start = n;
-  } else if (id >= MODEL_SELECT && id < MODEL_SELECT + models.count)
+  else if (id >= MODEL_SELECT && id < MODEL_SELECT + models.count)
     select_model(id - MODEL_SELECT);
-  else if (id == EFFORT_EARLIER || id == EFFORT_LATER) {
-    int n = models.level_start +
-            (id == EFFORT_EARLIER ? -EFFORT_ROWS : EFFORT_ROWS);
-    if (models.loaded && n >= 0 && n < models.items[models.selected].count)
-      models.level_start = n;
-  } else if (id >= EFFORT_SELECT && models.loaded &&
-             id < EFFORT_SELECT + models.items[models.selected].count)
+  else if (id >= EFFORT_SELECT && models.loaded &&
+           id < EFFORT_SELECT + models.items[models.selected].count)
     models.level = id - EFFORT_SELECT;
   else if (id == MODEL_DONE || id == MODEL_AUTO) {
     if (save_model(id == MODEL_AUTO)) {
@@ -364,14 +353,12 @@ static void history_view(int x, int w) {
   }
   if (chat.task)
     button(STOP_CHAT, x, top + 430, w, 49, chat_fill(), BLUE, "Stop");
-  else {
-    if (chat.history_page)
-      button(HISTORY_NEWER, x, top + 430, 132, 49, chat_fill(), INK, "Newer");
-    if (chat.history_page + 1 < COUNT(chat.history_cursor) &&
-        *chat.history_cursor[chat.history_page + 1])
-      button(HISTORY_OLDER, x + w - 132, top + 430, 132, 49, chat_fill(), INK,
-             "Older");
-  }
+  else if (chat.history_page || *chat.history_cursor[1])
+    txt(x + w / 2, top + 447, 15, 510, MUTED, C, w,
+        chat.history_page + 1 < COUNT(chat.history_cursor) &&
+                *chat.history_cursor[chat.history_page + 1]
+            ? "Swipe up for older chats"
+            : "Swipe down for newer chats");
 }
 static void conversation(bool composing) {
   chat_bar(composing);

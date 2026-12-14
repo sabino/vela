@@ -101,8 +101,9 @@ static void visibility(void) {
   }
   if (v && !covered) {
     if (page == SWITCHER) {
-      leave_tasks();
-      page = HOME;
+      // Another window took focus. Release the parked native view exactly
+      // as we would if the user selected another native app.
+      go(HOME);
       flight = (typeof(flight)){0};
     }
     if (audio.recording)
@@ -164,7 +165,13 @@ static void wdone(void *d, Top *t) {
     if (!strcmp(notice, "Opening Browser…"))
       *notice = 0;
   }
-  if (w->browser && !w->sized && !locked) {
+  bool opaline = !strcmp(w->key, "opaline");
+  if (opaline) {
+    struct app_job *a = client_for("opaline");
+    if (a)
+      a->has_window = true;
+  }
+  if ((w->browser || opaline) && !w->sized && !locked) {
     w->sized = true;
     zwlr_foreign_toplevel_handle_v1_set_maximized(w->top);
   }
@@ -173,8 +180,22 @@ static void wdone(void *d, Top *t) {
   if (page == SWITCHER)
     dirty = true;
   visibility();
-  // Accept only fixed keyboard modes from the touch browser. Web field
-  // values and URLs never cross this interface.
+  // Only static field modes cross this interface. Neither video searches nor
+  // the local passcode can appear in the title or a protected preview.
+  if (opaline) {
+    bool typing = w->active && !locked && !w->minimized &&
+                  (!strcmp(w->title, "Opaline · Search") ||
+                   !strcmp(w->title, "Opaline · Protected Search"));
+    if (strcmp(w->title, "Opaline"))
+      discard(&w->preview);
+    if (typing != w->wants_keys) {
+      w->wants_keys = typing;
+      if (typing && covered && !panel)
+        show_panel(SYSTEM_KEYS, false);
+      else if (!typing && panel == SYSTEM_KEYS)
+        close_panel();
+    }
+  }
   if (!g_ascii_strcasecmp(w->app_id, "vela-browser")) {
     bool focused = w->active && !locked && !w->minimized;
     private_web_entry = focused && !strcmp(w->title, "Vela Browser · Private");
@@ -261,6 +282,10 @@ static void handle_request(int id) {
       dismiss_panel();
     else
       show_panel(id, false);
+    return;
+  }
+  if (id == HOME && (panel == SEARCH || panel == CONTROL)) {
+    dismiss_panel();
     return;
   }
   if (covered &&
@@ -453,6 +478,7 @@ static void paint(void) {
   if (pending_frame)
     return;
   advance_rail(now);
+  list_advance(now);
   preview_step(now);
   if (!dirty && !media_frame && !board.damage && !animation.kind &&
       (!home_moving() || now < next_wiggle))
@@ -510,8 +536,9 @@ static void paint(void) {
       }
     } else
       wl_surface_damage(surface, 0, 0, W, H);
-    if (board.down || rail.coasting || settings_drag || animation.kind ||
-        home_moving() || desk.swipe || (desk.tracking && desk.moved)) {
+    if (board.down || rail.coasting || lists.coast || lists.drag ||
+        settings_drag || animation.kind || home_moving() || desk.swipe ||
+        (desk.tracking && desk.moved)) {
       pending_frame = wl_surface_frame(surface);
       wl_callback_add_listener(pending_frame, &on_frame, NULL);
       if (desk.arranging && !desk.tracking && !desk.settle && !desk.drop)
@@ -623,7 +650,7 @@ static void leave(void *d, struct wl_pointer *p, uint32_t s,
                   struct wl_surface *a) {
   if (finger < 0 && pointed == a &&
       (pressed >= 0 || edge_pending || desk.tracking || navigation.edge ||
-       monitor_dragging() || shop.drag))
+       monitor_dragging() || shop.drag || lists.focus.offset))
     end(px, py, true);
   pointed = NULL;
 }
@@ -631,9 +658,11 @@ static void move_pointer(void *d, struct wl_pointer *p, uint32_t tm,
                          wl_fixed_t x, wl_fixed_t y) {
   px = wl_fixed_to_double(x);
   py = wl_fixed_to_double(y);
-  if (finger < 0 && (pressed >= 0 || desk.tracking || edge_pending ||
-                     navigation.edge || shop.drag || chat_scrolling ||
-                     settings_drag || note.dragging || monitor_dragging()))
+  if (finger < 0 &&
+      (pressed >= 0 || desk.tracking || edge_pending || navigation.edge ||
+       shop.drag || chat_scrolling || settings_drag || note.dragging ||
+       monitor_dragging() || (lists.focus.offset && !lists.coast) ||
+       (page == SWITCHER && (tasks.dragging || tasks.held >= 0))))
     motion(px, py);
 }
 static void click(void *d, struct wl_pointer *p, uint32_t s, uint32_t time,
@@ -661,6 +690,13 @@ static void axis(void *d, struct wl_pointer *p, uint32_t time, uint32_t ax,
     return;
   if (monitor_wheel(px, py, wl_fixed_to_double(v) * 4))
     return;
+  struct list_area a = list_at(px, py);
+  if (a.offset) {
+    lists.coast = 0;
+    *a.offset = CLAMP(*a.offset + (int)(wl_fixed_to_double(v) * 4), 0, a.max);
+    dirty = true;
+    return;
+  }
   if (page == STORE && !shop.confirm_browser) {
     shop.offset =
         CLAMP(shop.offset + (int)(wl_fixed_to_double(v) * 4), 0, shop.limit);

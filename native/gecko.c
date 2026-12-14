@@ -39,8 +39,13 @@
 // A buffered loop can evict live code by caching the same pages in both
 // compressed and decoded form. Configure only our own fresh read-only loop,
 // before the mount. Other kernels can continue using ordinary buffered I/O.
-static int direct_image(const char *device) {
-  const char path[] = "/usr/local/share/vela/librewolf-armv7.sqfs";
+static int direct_image(const char *device, const char *cli) {
+  char path[128] = "/usr/local/share/vela/librewolf-armv7.sqfs";
+  if (cli) {
+    if (strlen(cli) != 16 || strspn(cli, "0123456789abcdef") != 16)
+      return 2;
+    snprintf(path, sizeof path, "/usr/local/share/vela/codex-%s.sqfs", cli);
+  }
   if (getuid() || geteuid() || strncmp(device, "/dev/loop", 9) || !device[9] ||
       device[9 + strspn(device + 9, "0123456789")])
     return 2;
@@ -205,7 +210,9 @@ static void checkpoint(int lock, bool touch) {
 }
 int main(int argc, char **argv) {
   if (argc == 3 && !strcmp(argv[1], "--direct-image"))
-    return direct_image(argv[2]);
+    return direct_image(argv[2], NULL);
+  if (argc == 4 && !strcmp(argv[1], "--direct-cli"))
+    return direct_image(argv[2], argv[3]);
   if (argc > 2)
     return 2;
   const char *url = site(argc, argv);

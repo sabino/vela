@@ -506,19 +506,20 @@ static void network_rows(int x, int w) {
           saved_only);
   button(RF_REFRESH, x + w * .67, 319, w * .33, 46, WHITE, BLUE,
          job ? "Working…" : "Refresh");
-  int rows = MAX(3, MIN(8, (H - 452) / 60)), count = 0, shown = 0;
+  int count = 0;
   for (int i = 0; i < n; i++)
     if (!saved_only || r->list[i].known)
       count++;
-  radio_offset =
-      CLAMP(radio_offset, 0, count ? ((count - 1) / rows) * rows : 0);
-  for (int i = 0, seen = 0; i < n && shown < rows; i++) {
+  list_begin(&radio_offset, x, 378, w + 9, H - 426, count * 60);
+  for (int i = 0, seen = 0; i < n; i++) {
     struct peer *p = &r->list[i];
     if (saved_only && !p->known)
       continue;
-    if (seen++ < radio_offset)
+    int y = 378 + seen++ * 60 - radio_offset;
+    if (y + 56 <= 378)
       continue;
-    int y = 378 + shown++ * 60;
+    if (y >= H - 48)
+      break;
     box(x, y, w, 56, 14, WHITE, 1);
     dot(x + 21, y + 28, 5,
         p->connected ? GREEN
@@ -539,20 +540,13 @@ static void network_rows(int x, int w) {
     chevron(x + w - 21, y + 28, 1, MUTED);
     hit(RF_CHOOSE + i, x, y, w, 56);
   }
+  list_end();
   if (!count)
     txt(x + w / 2, 438, 17, 540, MUTED, C, w - 12,
         job                ? "Checking nearby devices…"
         : bt && !r->online ? "Turn on Bluetooth to look nearby."
         : saved_only       ? "No saved connections."
                            : "Nothing nearby. Tap Refresh to retry.");
-  int bottom = H - 84;
-  if (radio_offset > 0)
-    button(RF_PREV, x, bottom, 87, 43, WHITE, BLUE, "Back");
-  if (radio_offset + rows < count)
-    button(RF_NEXT, x + w - 87, bottom, 87, 43, WHITE, BLUE, "More");
-  if (count)
-    txt(x + w / 2, bottom + 21, 14, 550, MUTED, C, w - 178,
-        fmt("%d – %d  of  %d", radio_offset + 1, radio_offset + shown, count));
 }
 static void enter_password(void) {
   edit = PASSWORD;
@@ -591,22 +585,17 @@ static void password_screen(void) {
 static void rf_action(int id) {
   int bt = section == BT;
   struct radios *r = &wireless[bt];
-  int rows = MAX(3, MIN(8, (H - 452) / 60));
   if (id >= RF_CHOOSE && id < RF_CHOOSE + r->count) {
     chosen = id - RF_CHOOSE;
     return;
   }
   if (job && id != RF_BACK && id != RF_CANCEL && id != RF_SAVED &&
-      id != RF_ALL && id != RF_NEXT && id != RF_PREV) {
+      id != RF_ALL) {
     message("Waiting for the connection check…");
     return;
   }
   if (id == RF_REFRESH) {
     rf_open(bt);
-    return;
-  }
-  if (id == RF_NEXT || id == RF_PREV) {
-    radio_offset += id == RF_NEXT ? rows : -rows;
     return;
   }
   if (id == RF_ALL || id == RF_SAVED) {

@@ -23,7 +23,8 @@ static const struct section_entry topics[] = {
      "motion contrast text size transparency touch", 0},
     {BAR_SETTINGS, "Status Bar", CONTROL,
      "battery percentage clock date memory RAM CPU usage disk pressure "
-     "running apps indicators", 0},
+     "running apps indicators",
+     0},
     {CONTROL_SETTINGS, "Control Center", CONTROL, "pull down controls swipe",
      0},
     {SOUNDS, "Sounds", FOCUS, "volume mute speakers", 12},
@@ -55,8 +56,9 @@ static int row_pos(int i) {
     y += topics[j].space;
   return y + i * 52;
 }
+enum { RAIL_TOP = 147, RAIL_FOOT = 27, RAIL_LEFT = 19 };
 static int sidebar_bottom(void) {
-  return MAX(0, row_pos(COUNT(topics)) - H + 194);
+  return MAX(0, row_pos(COUNT(topics)) - H + RAIL_TOP + RAIL_FOOT);
 }
 static void scroll_settings(int offset) {
   settings_offset = CLAMP(offset, 0, sidebar_bottom());
@@ -68,8 +70,8 @@ static void reveal_section(int id) {
       int y = row_pos(i) - settings_offset;
       if (y < 0)
         scroll_settings(row_pos(i) - 6);
-      if (y + 52 > H - 194)
-        scroll_settings(row_pos(i) + 52 - (H - 194) + 6);
+      if (y + 52 > H - RAIL_TOP - RAIL_FOOT)
+        scroll_settings(row_pos(i) + 52 - (H - RAIL_TOP - RAIL_FOOT) + 6);
       break;
     }
 }
@@ -125,7 +127,7 @@ static void volume_at(double px, bool commit) {
 }
 // Paint the menu once. A gesture moves a clipped window over this texture.
 // No text shaping, icon decoding or full-frame upload in the scroll path.
-enum { RAIL_TOP = 147, RAIL_FOOT = 47, RAIL_LEFT = 19 };
+
 static struct {
   cairo_surface_t *image;
   int w, h, style, targets, revision;
@@ -157,8 +159,7 @@ static void draw_menu_texture(void) {
     if (i && !e->space)
       line(56, y, w - 9, y, .72, lettering(MUTED), dark ? .18 : .125);
     icon(e->art, 29, y + 26, 31);
-    if (large_type && w < 250 &&
-        (e->id == DISPLAY || e->id == HOME_SETTINGS)) {
+    if (large_type && w < 250 && (e->id == DISPLAY || e->id == HOME_SETTINGS)) {
       txt(55, y + 15, 16, 510, INK, L, w - 60,
           e->id == DISPLAY ? "Display &" : "Home Screen");
       txt(55, y + 37, 16, 510, INK, L, w - 60,
@@ -207,8 +208,6 @@ static void menu_targets(void) {
     if (end - start >= 15)
       hit(OPTION + topics[i].id, 21, start, side - 32, end - start);
   }
-  hit(SCROLL_EARLIER, side * .34 - 34, H - 47, 68, 32);
-  hit(SCROLL_LATER, side * .66 - 34, H - 47, 68, 32);
   rail.targets = nh;
 }
 static void retarget_rail(void) {
@@ -263,11 +262,6 @@ static void settings_sidebar(void) {
   prepare_rail();
   menu_targets();
   software_menu();
-  for (int i = 0; i < 2; i++) {
-    double x = side * (i ? .66 : .34), y = H - 31, sign = i ? 1 : -1;
-    line(x - 5, y - sign * 2, x, y + sign * 2, 1.9, lettering(MUTED), .84);
-    line(x, y + sign * 2, x + 5, y - sign * 2, 1.9, lettering(MUTED), .84);
-  }
 }
 static void start_rail(double y, int64_t now) {
   settings_origin = settings_offset;

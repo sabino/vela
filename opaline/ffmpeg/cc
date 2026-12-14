@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# cc <arm|host> <ffmpeg-work-dir> <normal compiler arguments ...>
+set -euo pipefail
+mode=$1
+root=$(realpath "$2")
+here=$(cd "$(dirname "$0")" && pwd)
+shift 2
+export TMPDIR="$root/scratch"
+libs=()
+flags=()
+case "$mode" in
+  arm)
+    cc="$here/arm-cc"
+    flags+=(-I"$ARM_SYSROOT/usr/include/SDL2")
+    libs+=("$CASCADIA_ROOT"/usr/lib/libSDL2-2.0.so.0 "$CASCADIA_ROOT"/usr/lib/libcurl.so.4)
+    ;;
+  host)
+    cc=cc
+    flags+=($(pkg-config --cflags sdl2 libcurl))
+    libs+=($(pkg-config --libs sdl2 libcurl) -lm -lpthread)
+    ;;
+  *) exit 2 ;;
+esac
+exec "$cc" -std=gnu11 -Os -D_FILE_OFFSET_BITS=64 -ffunction-sections -fdata-sections \
+    -Wl,--gc-sections -I"$here/.." -I"$root/$mode" -I"$root/ffmpeg-8.1.4" \
+    "${flags[@]}" "$@" -Wl,--start-group \
+    "$root/$mode"/libavformat/libavformat.a "$root/$mode"/libavcodec/libavcodec.a \
+    "$root/$mode"/libswresample/libswresample.a "$root/$mode"/libavutil/libavutil.a \
+    -Wl,--end-group "${libs[@]}"

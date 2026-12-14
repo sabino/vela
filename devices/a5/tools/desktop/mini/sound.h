@@ -58,7 +58,6 @@ static int compare_tracks(const void *p, const void *q) {
   return g_ascii_strcasecmp(((const struct track *)p)->name,
                             ((const struct track *)q)->name);
 }
-static int audio_rows(void) { return MAX(3, (H - 260) / 63); }
 static void release_tracks(void) {
   for (int i = 0; i < audio.count; i++)
     g_free(audio.list[i].name);
@@ -105,7 +104,7 @@ static void refresh_tracks(void) {
   audio.list = (struct track *)g_array_free(files, FALSE);
   if (page == MEMOS && audio.count)
     audio.selected = audio.count - 1;
-  audio.start = audio.selected / audio_rows() * audio_rows();
+  audio.start = MAX(0, audio.selected * 63 - (H - 200) / 2);
 }
 static void sound_child(void) {
   prctl(PR_SET_PDEATHSIG, SIGTERM);
@@ -276,7 +275,8 @@ static void play_track(int i, int64_t start) {
   audio.position = start;
   soundfile.close(source);
   close(fd);
-  audio.start = i / audio_rows() * audio_rows();
+  if (63 * i < audio.start || 63 * (i + 1) - audio.start > H - 200)
+    audio.start = MAX(0, i * 63 - (H - 200) / 2);
 }
 static void sound_tick(int64_t now) {
   if (!audio.pid)
@@ -331,8 +331,6 @@ static void sound_action(int id) {
     play_track(audio.selected + (id == AUDIO_NEXT ? 1 : -1), 0);
   else if (id == AUDIO_STOP)
     sound_stop();
-  else if (id == MUSIC_NEXT_PAGE || id == MUSIC_PREV_PAGE)
-    audio.start += (id == MUSIC_NEXT_PAGE ? 1 : -1) * audio_rows();
   else if (id == AUDIO_SEEK) {
     for (int i = 0; i < nh; i++)
       if (hits[i].id == AUDIO_SEEK) {
@@ -350,8 +348,7 @@ static const char *minutes_ms(int64_t span) {
 static void sound_view(void) {
   bool memo = page == MEMOS;
   header("", WHITE, INK);
-  int side = MIN(395, W * .45), x = side + 27, w = W - x - 29,
-      rows = audio_rows();
+  int side = MIN(395, W * .45), x = side + 27, w = W - x - 29;
   Color accent = 0xf43555;
   txt(32, 108, 31, 710, INK, L, side - 28, names[page]);
   if (!audio.recording) {
@@ -369,9 +366,11 @@ static void sound_view(void) {
                      "then tap Refresh.",
               17);
   }
-  audio.start = CLAMP(audio.start, 0, MAX(0, (audio.count - 1) / rows * rows));
-  for (int j = 0; j < rows && j + audio.start < audio.count; j++) {
-    int i = j + audio.start, y = 151 + j * 63;
+  list_begin(&audio.start, 16, 151, side - 10, H - 200, audio.count * 63);
+  for (int i = audio.start / 63; i < audio.count; i++) {
+    int y = 151 + i * 63 - audio.start;
+    if (y >= H - 49)
+      break;
     if (i == audio.selected && !audio.recording)
       box(16, y, side - 19, 59, 14, 0xffeef2, 1);
     txt(36, y + 29, 16, 560, i == audio.selected ? 0xcd2d40 : INK, L, side - 69,
@@ -379,14 +378,7 @@ static void sound_view(void) {
     if (!audio.recording)
       hit(AUDIO_ITEM + i, 16, y, side - 19, 59);
   }
-  if (!audio.recording) {
-    if (audio.start)
-      button(MUSIC_PREV_PAGE, 26, H - 78, 121, 45, chat_fill(), BLUE,
-             "Previous");
-    if (audio.start + rows < audio.count)
-      button(MUSIC_NEXT_PAGE, side - 116, H - 78, 113, 45, chat_fill(), BLUE,
-             "Next");
-  }
+  list_end();
   int cy = H / 2 - 54, cx = x + w / 2;
   box(x, 90, w, H - 137, 29, chat_fill(), 1);
   if (audio.recording || !audio.count) {

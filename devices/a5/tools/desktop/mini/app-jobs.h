@@ -23,8 +23,9 @@ static const char *other_tux_entry(const char *key) {
   return !strcmp(key, touch) ? keys : !strcmp(key, keys) ? touch : NULL;
 }
 static const char *starting_app(void) {
-  if (covered || panel || (page != HOME && page != STORE && page != LIBRARY &&
-                           page != CODEX && page != GAMES))
+  if (covered || panel ||
+      (page != HOME && page != STORE && page != LIBRARY && page != CODEX &&
+       page != GAMES))
     return NULL;
   for (int i = 0; i < COUNT(clients); ++i) {
     struct app_job *a = clients + i;
@@ -99,11 +100,14 @@ static void launch(const char *prog, const char *arg) {
   }
   bool desktop = !strcmp(prog, "gtk-launch") && arg && desktop_name(arg);
   bool browser = !strcmp(prog, "vela-web");
+  bool opaline = !strcmp(prog, "vela-opaline");
   bool pad = !strcmp(prog, "/usr/local/bin/screenpad");
   bool game = desktop && direct_game(arg) != NULL;
   char key[196] = "";
   if (browser)
     strcpy(key, "browser");
+  if (opaline)
+    strcpy(key, "opaline");
   if (pad)
     strcpy(key, "@controller");
   if (desktop)
@@ -111,7 +115,7 @@ static void launch(const char *prog, const char *arg) {
   if (!strcmp(prog, "vela-open") && arg)
     snprintf(key, sizeof key, "my/%s", arg);
   const char *other = game ? other_tux_entry(key) : NULL;
-  if (((browser || pad || game) && client_for(key)) ||
+  if (((browser || opaline || pad || game) && client_for(key)) ||
       (other && client_for(other))) {
     if (!pad)
       message("Already starting or closing…");
@@ -129,11 +133,11 @@ static void launch(const char *prog, const char *arg) {
     clear_launch(key);
     return;
   }
-  if (browser || game) {
+  if (browser || game || opaline) {
     long k = available_memory_kib();
     // SuperTux can consume ~180 MiB including its GPU allocations before
     // the first window maps. A paused game still occupies its memory.
-    long need = other ? 232 : browser ? 164 : 100;
+    long need = other ? 232 : browser ? 164 : opaline ? 76 : 100;
     if (k >= 0 && k < need * 1024L) {
       message("Close an unused app to free memory.");
       clear_launch(key);
@@ -165,7 +169,7 @@ static void launch(const char *prog, const char *arg) {
           getppid() != owner)
         _exit(126);
     }
-    if (game || browser) {
+    if (game || browser || opaline) {
       int adj = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
       if (adj >= 0) {
         (void)!write(adj, "300", 3);

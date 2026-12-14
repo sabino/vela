@@ -19,7 +19,7 @@ struct media_file {
   uint64_t bytes;
 };
 static struct {
-  int count, offset, index, album, turn, frame;
+  int count, offset, scroll, index, album, turn, frame;
   bool zoom, info, playing, immersive, opening, loading, from_camera,
       open_latest;
   int duration, pixels_w, pixels_h;
@@ -402,7 +402,7 @@ static void media_action(int id) {
   }
   if (id >= LIBRARY_ALL && id <= LIBRARY_TRASH) {
     photos.album = id - LIBRARY_ALL;
-    photos.offset = 0;
+    photos.offset = photos.scroll = 0;
     scan_photos();
     return;
   }
@@ -417,7 +417,7 @@ static void media_action(int id) {
     return;
   }
   if (id == PICTURE_BACK) {
-    photos.offset = MAX(0, photos.index / 20 * 20);
+    photos.scroll = -1 - MAX(0, photos.index);
     scan_photos();
     return;
   }
@@ -425,9 +425,6 @@ static void media_action(int id) {
     int step = id == PICTURE_NEXT ? 1 : -1;
     if (photos.index >= 0)
       open_picture(photos.index + step);
-    else if (photos.offset + step * 20 >= 0 &&
-             photos.offset + step * 20 < photos.count)
-      photos.offset += step * 20;
     return;
   }
   if (photos.index >= 0 && photos.index < photos.count && page == PHOTOS) {

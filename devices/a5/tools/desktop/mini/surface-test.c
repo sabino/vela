@@ -156,7 +156,10 @@ static void verify_catalog(void) {
   action(ICON_AUTO);
   go(LIBRARY);
   verify_screen();
-  tap(LIB_MORE);
+  begin(W / 2, H - 110);
+  motion(W / 2, 190);
+  end(W / 2, 190, false);
+  assert(library_page > 0);
   verify_screen();
   puts("PASS catalog, desktop filters, local projects, multi-page Home, widget "
        "drag, resize, restore and removal");

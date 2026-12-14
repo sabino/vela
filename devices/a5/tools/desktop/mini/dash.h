@@ -289,7 +289,8 @@ static bool panel_action(int id) {
     else if (id == K_HIDE)
       hide_keys = true;
     else if (id == MORE_RESULTS || id == LESS_RESULTS)
-      first_result += id == MORE_RESULTS ? result_rows() : -result_rows();
+      first_result = MAX(0, first_result + (id == MORE_RESULTS ? 1 : -1) *
+                                               result_rows() * 62);
     else if (id >= RESULT && id < RESULT + shown_results)
       choose_result(id - RESULT);
     else if (id >= EDIT && id < K_LAST)

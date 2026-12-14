@@ -34,6 +34,16 @@ tests/connections.sh
 scripts/companion-build.sh
 QEMU_CPU=cortex-a9 python3 tests/peer-audio.py "$ARM_RUN" "$b/arm/voice-test"
 scripts/touch-build.sh
+# Build the independent player with public, pinned sources only. Playback
+# fixtures and parser tests below require neither YouTube nor a user account.
+video="$PWD/devices/a5/build/opaline"
+opaline/ffmpeg/build.sh arm "$video"
+opaline/build.sh arm "$video" "$b/arm/vela-opaline"
+opaline/build.sh arm "$video" "$video/test-client" test-client.c
+opaline/build.sh arm "$video" "$video/test-ui" test-ui.c
+QEMU_CPU=cortex-a9 "$ARM_RUN" "$video/test-client"
+QEMU_CPU=cortex-a9 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$ARM_RUN" "$video/test-ui"
+opaline/test-decoder.sh "$video" arm
 tests/integration.sh
 tests/reinstall.sh
 tests/audio.sh

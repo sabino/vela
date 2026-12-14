@@ -50,6 +50,7 @@ static void close_panel(void) {
   edge_pending = false;
   if (!panel)
     return;
+  list_reset();
   if (panel == SEARCH) {
     store_search = settings_search = notes_search = false;
     if (edit == QUERY)
@@ -298,6 +299,7 @@ static void show_panel(int kind, bool drag) {
   }
   rail.only = false;
   rail.coasting = 0;
+  list_reset();
   if (audio.recording)
     sound_stop();
   if (cam.active)
@@ -382,9 +384,10 @@ static bool outside_panel(double x, double y) {
       return false;
     return fabs(x - W * .5) > search_width() * .5 || y < search_y() ||
            y > search_y() + 85 +
-                   (!*input         ? 233
-                    : shown_results ? 59 + shown_results * 62
-                                    : 144);
+                   (!*input ? 233
+                    : shown_results
+                        ? 59 + MIN(shown_results, result_rows()) * 62
+                        : 144);
   }
   return false;
 }
@@ -403,6 +406,10 @@ static void panel_end(double x, double y, bool cancel) {
   pop.move = true;
   int id = pressed;
   pressed = -1;
+  if (list_up(cancel, ms())) {
+    dirty = true;
+    return;
+  }
   if (pop.drag) {
     bool open = !pop.opening;
     if (!cancel) {
@@ -503,6 +510,7 @@ static void sync_bubble(bool clear) {
 }
 static bool panel_content(void) {
   struct frame f = {0};
+  lists.count = 0;
   layer_paint = true;
   nh = 0;
   if (panel != SYSTEM_KEYS) {
