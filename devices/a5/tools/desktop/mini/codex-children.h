@@ -39,10 +39,10 @@ static void reap_helpers(int64_t now) {
 }
 static bool helper_room(void) {
   reap_helpers(ms());
-  // At most seven GUI-owned children can still be active (service, device
-  // request, microphone, speaker, two clipboard clients, installer). Reserve
-  // their retirement slots.
-  return closing_count <= MAX_CLOSING_HELPERS - 7;
+  // At most eight GUI-owned children can still be active (service, device
+  // request, microphone, speaker, two clipboard clients, installer, WebRTC).
+  // Reserve their retirement slots.
+  return closing_count <= MAX_CLOSING_HELPERS - 8;
 }
 static void retire_helper(pid_t pid, bool graceful) {
   if (pid <= 1)

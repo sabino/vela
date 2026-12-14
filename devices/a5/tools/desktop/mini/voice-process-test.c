@@ -3,6 +3,7 @@
 #define VELA_SU "./server"
 #define VELA_MIC "./microphone"
 #define VELA_PLAYER "./speaker"
+#define VELA_TEST_PEER "./peer"
 #define VELA_WL_COPY "./clipboard"
 #define main vela_entry
 #include "mini.c"
@@ -74,6 +75,64 @@ static void start_fake_audio(void) {
   assert(voice.active && voice.rec > 1 && voice.play > 1);
   assert(voice.mic >= 0 && voice.speaker >= 0);
   assert(voice.mic_due > ms());
+}
+static void poll_peer(void) {
+  struct pollfd f[] = {{peer_voice.out, POLLIN, 0},
+                       {peer_voice.tx->len ? peer_voice.in : -1, POLLOUT, 0}};
+  if (poll(f, 2, 100) > 0)
+    peer_io(f[0].revents, f[1].revents);
+}
+static void test_audio_route(void) {
+  // The account selects the transport. A signalling acknowledgement
+  // alone must never turn on the microphone.
+  fake_voice(false);
+  g_string_truncate(chat.tx, 0);
+  J *account = json_tokener_parse("{\"account\":{\"type\":\"chatgpt\"}}");
+  voice_account(account);
+  json_object_put(account);
+  assert(peer_enabled() && !voice.active && !voice.rec && !voice.play);
+  pid_t pid = peer_voice.pid;
+  int64_t deadline = ms() + 5000;
+  while (peer_enabled() && !peer_voice.offered && ms() < deadline)
+    poll_peer();
+  assert(peer_voice.offered && !voice.active);
+  J *req = json_tokener_parse(chat.tx->str);
+  J *params = field(req, "params");
+  assert(!strcmp(str(params, "version"), "v3"));
+  assert(!strcmp(str(field(params, "transport"), "type"), "webrtc"));
+  assert(!strcmp(str(field(params, "transport"), "sdp"), "local-offer"));
+  assert(!json_object_get_boolean(field(params, "includeStartupContext")));
+  json_object_put(req);
+  realtime_event("thread/realtime/started", NULL);
+  assert(peer_voice.started && !voice.active && !voice.rec && !voice.play);
+  J *answer = json_tokener_parse("{\"sdp\":\"local-answer\"}");
+  realtime_event("thread/realtime/sdp", answer);
+  json_object_put(answer);
+  while (peer_enabled() && !voice.active && ms() < deadline)
+    poll_peer();
+  assert(peer_voice.ready && voice.active && voice.rec && voice.play);
+  int16_t tone[VOICE_FRAME / 2] = {0};
+  assert(peer_send(tone, sizeof tone));
+  while (peer_enabled() && voice.sound->len < VOICE_FRAME && ms() < deadline)
+    poll_peer();
+  assert(voice.sound->len == VOICE_FRAME && !reply_audible());
+  tone[0] = 3240;
+  assert(peer_send(tone, sizeof tone));
+  while (peer_enabled() && voice.sound->len < 2 * VOICE_FRAME &&
+         ms() < deadline)
+    poll_peer();
+  assert(voice.sound->len == 2 * VOICE_FRAME && reply_audible());
+  assert(!memcmp(voice.sound->str + VOICE_FRAME, tone, sizeof tone));
+  assert(peer_send(tone, sizeof tone));
+  mic_toggle();
+  assert(!peer_voice.tx->len && voice.muted && !voice.rec);
+  locked = true;
+  codex_maintenance(ms());
+  assert(!chat.task && !voice.active && !peer_enabled() && !voice.play);
+  locked = false;
+  drain_voice_helpers();
+  assert(waitpid(pid, NULL, WNOHANG) == -1 && errno == ECHILD);
+  puts("PASS WebRTC v3, readiness, silent and audible replies, mute and lock");
 }
 static void check_voice_lifecycle(void) {
   fake_voice(false);
@@ -245,6 +304,10 @@ int main(void) {
   fake_helper("server", "#!/bin/sh\nexec sleep 30\n");
   fake_helper("microphone", "#!/bin/sh\nexec sleep 30\n");
   fake_helper("speaker", "#!/bin/sh\nexec sleep 30\n");
+  fake_helper("peer",
+              "#!/bin/sh\nprintf '%s\\n' '{\"offer\":\"local-offer\"}'\n"
+              "read line\ncase \"$line\" in *local-answer*) ;;*)exit 2;;esac\n"
+              "printf '%s\\n' '{\"transport\":\"ready\"}'\nexec cat\n");
   fake_helper("clipboard", "#!/bin/sh\nset -e\ntest \"$1\" = --foreground\n"
                            "cat > copying\nmv copying copied\nexec sleep 30\n");
   pid_t unrelated = fork();
@@ -253,6 +316,7 @@ int main(void) {
     _exit(43);
   check_helper_lifecycle();
   check_serial_start();
+  test_audio_route();
   check_voice_lifecycle();
   check_clipboard_bytes();
   int status;
@@ -261,6 +325,7 @@ int main(void) {
   codex_shutdown();
   drain_voice_helpers();
   assert(!unlink("server") && !unlink("microphone") && !unlink("speaker"));
+  assert(!unlink("peer"));
   assert(!unlink("clipboard") && !unlink("copied"));
   assert(!fchdir(parent) && !close(parent) && !rmdir(dir));
   puts("PASS voice startup, mute, temporary and durable sessions, lock, "

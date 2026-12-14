@@ -507,12 +507,15 @@ static void handle_json(J *o) {
       } else {
         safe_text(chat.thread, sizeof chat.thread, received);
         if (chat.task == LIVE_VOICE)
-          realtime_start();
+          voice_route();
         else
           ask_server();
       }
       break;
     }
+    case 9:
+      voice_account(res);
+      break;
     case 8:
       if (!parse_models(res))
         break;
@@ -818,6 +821,7 @@ static void begin_chat(int task) {
 // SIGCHLD handler is needed. Check statuses before dispatching more audio.
 static void codex_maintenance(int64_t now) {
   reap_helpers(now);
+  voice_install_poll(now);
   clipboard_step(now);
   paste_step(now);
   if (chat.waiting_for_exit) {
@@ -862,7 +866,8 @@ static void codex_maintenance(int64_t now) {
     return;
   }
   if (voice.active && voice.speaking_until &&
-      now >= voice.speaking_until + 180 && !voice.sound->len) {
+      now >= voice.speaking_until + 180 &&
+      (peer_enabled() || !voice.sound->len)) {
     voice.speaking_until = 0;
     dirty = true;
   }
@@ -874,6 +879,8 @@ static void codex_maintenance(int64_t now) {
     disconnect_chat("Speaker stopped responding. Try again.");
 }
 static int codex_poll_timeout(int timeout, int64_t now) {
+  if (voice_installer)
+    timeout = timeout < 0 ? 850 : MIN(timeout, 850);
   if (closing_count)
     timeout = timeout < 0 ? 120 : MIN(timeout, 120);
   if (paste_job.pid || copy_job.fd >= 0)

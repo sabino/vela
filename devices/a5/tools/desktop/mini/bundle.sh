@@ -14,7 +14,7 @@ cp "$B/arm/vela-app" integration/vela-open integration/vela-control "$dst/bin/"
 cp integration/mini-check integration/mini-start integration/mini-hide-keyboard integration/mini-codex integration/cascadia-desktop-settings "$dst/bin/"
 cp ../rotation-lock.sh "$dst/bin/rotation-lock"
 cp "$root/LICENSE" "$dst/share/cascadia-mini/COPYING"
-cp integration/mini-session integration/mini-autostart integration/vela-install-gecko "$B/arm/vela-gecko" "$B/arm/vela-browser" "$B/arm/vela-dictate" "$dst/libexec/"
+cp integration/mini-session integration/mini-autostart integration/vela-install-gecko integration/vela-install-voice "$B/arm/vela-voice-peer" "$B/arm/vela-gecko" "$B/arm/vela-browser" "$B/arm/vela-dictate" "$dst/libexec/"
 cp integration/vela-web integration/vela-install-web "$B/arm/autorotate" "$root/platform/bin/"* "$dst/bin/"
 for phase in post-bound post-renew; do
     mkdir -p "$D/files/etc/udhcpc/$phase"

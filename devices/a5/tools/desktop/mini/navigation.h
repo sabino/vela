@@ -10,6 +10,8 @@ static struct {
 } navigation;
 static void handle_request(int id);
 static void open_target(int id);
+enum { RETURN_PREVIOUS = -14003 };
+static bool defer_external(int to);
 static void clear_navigation(void) { navigation = (typeof(navigation)){0}; }
 static bool start_navigation(int kind, double x, double y, int64_t now) {
   if (locked || (panel && panel != SYSTEM_KEYS) || clock_app.ringing ||
@@ -21,6 +23,8 @@ static bool start_navigation(int kind, double x, double y, int64_t now) {
   return true;
 }
 static void previous_task(void) {
+  if (covered && defer_external(RETURN_PREVIOUS))
+    return;
   int serial = 0;
   if (covered) {
     struct win *active = NULL;

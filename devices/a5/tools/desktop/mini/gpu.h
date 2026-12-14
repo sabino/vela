@@ -475,11 +475,8 @@ static void gpu_home(int64_t now) {
   flush_batch(gpu.atlas, true);
 }
 // A short rounded triangle fan avoids a fragment mask or a full-screen blur.
-static void gpu_card(double extent) {
-  double w = 74 + (W - 74) * extent, h = 74 + (H - 74) * extent;
-  double x = (animation.x - 37) * (1 - extent),
-         y = (animation.y - 37) * (1 - extent);
-  double r = MIN(18 + extent * 22, (1 - extent) * 180);
+static void rounded_texture(struct texture image, double x, double y, double w,
+                            double h, double r) {
   struct vertex middle = vertex(x + w / 2, y + h / 2, .5, .5), first = {0},
                 last = {0};
   for (int j = 0; j < 4; j++) {
@@ -496,7 +493,31 @@ static void gpu_card(double extent) {
     }
   }
   triangle(middle, last, first);
-  flush_batch(gpu.app, false);
+  flush_batch(image, false);
+}
+static void gpu_card(double extent) {
+  rounded_texture(gpu.app, (animation.x - 37) * (1 - extent),
+                  (animation.y - 37) * (1 - extent), 74 + (W - 74) * extent,
+                  74 + (H - 74) * extent,
+                  MIN(18 + extent * 22, (1 - extent) * 180));
+}
+static void gpu_switch(double t) {
+  bool shrink = animation.kind == TO_SWITCHER;
+  full(shrink ? gpu.app : gpu.previous);
+  struct moving_card box = switch_position(t);
+  rounded_texture(shrink ? gpu.previous : gpu.app, box.x, box.y, box.w, box.h,
+                  box.radius);
+}
+static void upload_preview(struct texture *target, cairo_surface_t *source) {
+  int w = cairo_image_surface_get_width(source),
+      h = cairo_image_surface_get_height(source);
+  cairo_surface_t *rgba = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+  cairo_t *cr = cairo_create(rgba);
+  cairo_set_source_surface(cr, source, 0, 0);
+  cairo_paint(cr);
+  cairo_destroy(cr);
+  upload(target, rgba);
+  cairo_surface_destroy(rgba);
 }
 static void gpu_panel(double t) {
   int x = animation.left, y = animation.top;
@@ -648,6 +669,7 @@ static void gpu_ink(void) {
 }
 static bool gpu_render(int64_t now) {
   enum transition kind = choose_transition(current_scene());
+  bool media_source = gpu.media;
   bool home = page == HOME && H >= 680 && !edit;
   if (board.damage) {
     if (ink_ready() && !animation.kind && !kind && !entering && gpu.app.id)
@@ -681,20 +703,30 @@ static bool gpu_render(int64_t now) {
                pressed != TOUCH && pressed != STROKE && pressed != BRIGHT &&
                !entering && !home && !kind && !video && gpu.app.id &&
                gpu.atlas.id;
-  if (dirty || entering || kind != STILL) {
+  bool keep_fold = animation.kind == TO_SWITCHER && page == SWITCHER &&
+                   !tasks.dragging && !tasks.confirm && kind == STILL;
+  if ((dirty && !keep_fold) || entering || kind != STILL) {
     if (animation.kind)
       stop_transition();
     drop_texture(&gpu.previous);
     if (kind != STILL) {
       prepare_transition(kind);
-      if (kind == PUSH || kind == POP || kind == RISE) {
+      if (kind == TO_SWITCHER &&
+          (flight.external || !gpu.app.id || media_source)) {
+        upload_preview(&gpu.previous, flight_image());
+      } else if (kind == PUSH || kind == POP || kind == RISE ||
+                 kind == TO_SWITCHER || kind == FROM_SWITCHER) {
         gpu.previous = gpu.app;
         gpu.app = (struct texture){0};
       }
     }
     if (home)
       prepare_home();
-    if (moving_menu) {
+    if (animation.reveal && reveal_preview()) {
+      upload_preview(&gpu.app, reveal_preview());
+      flight.reveal = false;
+      dirty = false;
+    } else if (moving_menu) {
       retarget_rail();
       dirty = false;
     } else if (press)
@@ -702,7 +734,9 @@ static bool gpu_render(int64_t now) {
     else if (!home || overlay)
       upload_view();
     now = ms();
-    if (entering && !reduce && H >= 680) {
+    if (kind == TO_SWITCHER)
+      flight.fold = false;
+    if (entering && !reduce && H >= 680 && kind == STILL) {
       if (home)
         desk.entrance = now;
       else {
@@ -722,13 +756,15 @@ static bool gpu_render(int64_t now) {
           ? CLAMP((now - animation.start) / (double)animation.duration, 0., 1.)
           : 1;
   if (animation.kind && t >= 1) {
-    stop_transition();
+    finish_transition();
     drop_texture(&gpu.previous);
     if (video && !gpu.media)
       upload_view();
   }
   api.glClear(GL_COLOR_BUFFER_BIT);
-  if (animation.kind == OPEN_CARD || animation.kind == CLOSE_CARD) {
+  if (animation.kind == TO_SWITCHER || animation.kind == FROM_SWITCHER) {
+    gpu_switch(t);
+  } else if (animation.kind == OPEN_CARD || animation.kind == CLOSE_CARD) {
     bool open = animation.kind == OPEN_CARD;
     gpu_home(now);
     double u = open ? t : 1 - t;

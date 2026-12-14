@@ -52,6 +52,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "desktop/mini/home-button.h"
 
 #define BL "/sys/class/backlight/apple-pmu-wled/"
 #define OSD_FIFO "/run/cascadia-osd.fifo"
@@ -711,7 +712,7 @@ int main(void)
 	int previous_off = -1;
 	bool double_tap = false;
 	struct tap_gesture tap = { .fd = -1 };
-	long last_release = 0;
+	struct home_click click = { 0 };
 	long home = 0;		/* when Home went down, while it is held and has not acted */
 	long last_tap = 0;	/* when Home last went down */
 	long locker_wait = 0;	/* do not strand touch if the overlay cannot start */
@@ -820,12 +821,25 @@ int main(void)
 				}
 			}
 		}
+		if (off || !access(SCREEN_LOCK, F_OK)) {
+			click = (struct home_click){0};
+			taps = 0;
+			home = 0;
+		} else if (click.due) {
+			long remaining = (long)(click.due - now_ms());
+			if (remaining < left)
+				left = remaining;
+		}
 		r = poll(p, 2, left > 0 ? left : 0);
 		if (r < 0)
 			continue;
 		if (r == 0) {
+			if (!off && home_click_expired(&click, now_ms()))
+				mini_home(false);
 			if (home && now_ms() >= home + HOME_HOLD_MS) {
 				rotation_lock(off, max);
+				click = (struct home_click){0};
+				taps = 0;
 				home = 0;
 			}
 			continue;
@@ -885,16 +899,15 @@ int main(void)
 
 			if (!ev.value && home && !off && t - home < HOME_HOLD_MS &&
 			    access(SCREEN_LOCK, F_OK)) {
-				bool twice = last_release && t - last_release > 35 && t - last_release <= 450;
-				mini_home(twice);
-				last_release = twice ? 0 : t;
+				if (home_click_up(&click, t))
+					mini_home(true);
 			}
 			home = 0;
 			if (!ev.value)
 				continue;
 			if (off) {
 				taps = 0;
-				last_release = 0;
+				click = (struct home_click){0};
 				wake_when_ready(off, &wake_at);
 				continue;
 			}
@@ -903,10 +916,14 @@ int main(void)
 			if (taps == HOME_TAPS) {
 				/* (and this press is not a hold: no rotation lock) */
 				taps = 0;
+				click = (struct home_click){0};
 				if (!off)
 					task_killer();
 				continue;
 			}
+			if (home_click_expired(&click, t - 1))
+				mini_home(false);
+			home_click_down(&click, t);
 			home = t;
 		}
 	}

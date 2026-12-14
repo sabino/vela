@@ -1,0 +1,42 @@
+#!/bin/sh
+# Optional, private library path for the ARM voice transport. Keep the system
+# package database, Opus, OpenSSL, GnuTLS and all global library paths intact.
+set -eu
+set -o pipefail
+umask 077
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+test "$(id -u)" = 0
+case "$(uname -m)" in armv7*) ;; *)exit 2;;esac
+exec 9>/run/vela-voice-install.lock
+flock -n 9 || exit 1
+dst=/usr/local/lib/vela-rtc-024
+test ! -L "$dst"
+test ! -e "$dst" || { test -f "$dst/ready" && exit 0;exit 3; }
+test -x /usr/local/libexec/vela-voice-peer
+test "$(df -k /usr/local | awk 'END{print $4}')" -gt 12000
+test "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -gt 60000
+(umask 022;mkdir -p /usr/local/lib)
+work=$(mktemp -d /tmp/vela-voice.XXXXXX)
+stage=
+trap 'rm -rf "$work";if [ -n "$stage" ];then rm -rf "$stage";fi' EXIT
+trap 'exit 1' INT TERM HUP
+stage=$(mktemp -d /usr/local/lib/.voice-install.XXXXXX)
+library(){
+    hash=$1; repo=$2; pkg=$3; source=$4; dest=$5
+    (ulimit -f 4096;wget -T 60 -q -O "$work/lib.apk" "https://dl-cdn.alpinelinux.org/alpine/v3.24/$repo/armv7/$pkg")
+    echo "$hash  $work/lib.apk" |sha256sum -cs
+    tar -xzOf "$work/lib.apk" "usr/lib/$source" >"$stage/$dest"
+    test -s "$stage/$dest"
+    chmod 644 "$stage/$dest"
+}
+library e028109daf709684aaaac118f24ed224192634371fb4b5a471d01a6aff6aeb45 community libdatachannel-0.24.3-r0.apk libdatachannel.so.0.24.3 libdatachannel.so.0.24
+library b316b3bbff56921c793e21cdd6868a4271bcbf70be036742604673fe05748553 community libnice-0.1.22-r0.apk libnice.so.10.14.0 libnice.so.10
+library 721ba4de26a9016a9f99fa6c0b0caf34f10bf438e7eed756102bf01ea78b9980 community libusrsctp-0.9.5.0-r2.apk libusrsctp.so.2.0.0 libusrsctp.so.2
+library 5730fe032ad55da580f47af618465a040766a4e2d8e78ad4a191b472893806cd main libsrtp-2.7.0-r0.apk libsrtp2.so.1 libsrtp2.so.1
+LD_LIBRARY_PATH="$stage:/usr/lib:/lib" /lib/ld-musl-armhf.so.1 --list /usr/local/libexec/vela-voice-peer >/dev/null
+: >"$stage/ready"
+chmod 644 "$stage/ready"
+chmod 755 "$stage"
+test ! -e "$dst"
+mv "$stage" "$dst"
+stage=

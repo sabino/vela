@@ -32,6 +32,7 @@ tests/camera-stream.sh
 tests/drawing.sh
 tests/connections.sh
 scripts/companion-build.sh
+QEMU_CPU=cortex-a9 python3 tests/peer-audio.py "$ARM_RUN" "$b/arm/voice-test"
 scripts/touch-build.sh
 tests/integration.sh
 tests/reinstall.sh

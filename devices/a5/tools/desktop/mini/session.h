@@ -27,6 +27,8 @@ static struct wl_subcompositor *sub;
 static struct wl_surface *edge, *overlay, *pointed;
 static struct wl_surface *side_strip, *floor_strip;
 static void paint_status(bool force);
+static int bar_metrics_timeout(int timeout, int64_t now);
+static struct home_click top_home;
 static bool fullscreen_media(void) {
   return !covered && (page == CAMERA || page == MAGNIFIER ||
                       (page == PHOTOS && photos.index >= 0));
@@ -98,6 +100,11 @@ static void visibility(void) {
     dirty = true;
   }
   if (v && !covered) {
+    if (page == SWITCHER) {
+      leave_tasks();
+      page = HOME;
+      flight = (typeof(flight)){0};
+    }
     if (audio.recording)
       sound_stop();
     camera_end();
@@ -171,6 +178,8 @@ static void wdone(void *d, Top *t) {
   if (!g_ascii_strcasecmp(w->app_id, "vela-browser")) {
     bool focused = w->active && !locked && !w->minimized;
     private_web_entry = focused && !strcmp(w->title, "Vela Browser · Private");
+    if (private_web_entry)
+      discard(&w->preview);
     bool typing = private_web_entry ||
                   (focused && (!strcmp(w->title, "Vela Browser · Address") ||
                                !strcmp(w->title, "Vela Browser · Typing")));
@@ -198,12 +207,18 @@ static void wclose(void *d, Top *t) {
       if (name) {
         struct recent_view *r = recent_for(task_id(w->key), w->key, true);
         r->used = w->used;
+        if (w->preview) {
+          discard(&r->preview);
+          r->preview = w->preview;
+          w->preview = NULL;
+        }
         g_strlcpy(r->title, name, sizeof r->title);
       }
     }
     if (page == SWITCHER)
       dirty = true;
     *p = (*p)->next;
+    discard(&w->preview);
     free(d);
   }
   zwlr_foreign_toplevel_handle_v1_destroy(t);
@@ -224,11 +239,13 @@ static void newwin(void *d, Manager *m, Top *t) {
 static void finish(void *d, Manager *m) {}
 static const struct zwlr_foreign_toplevel_manager_v1_listener wl_mgr = {newwin,
                                                                         finish};
+#include "window-preview.h"
 static void handle_request(int id) {
   if (session_lock())
     return;
   if (show_meter(id))
     return;
+  top_home = (struct home_click){0};
   if (id == HIDE_KEYS) {
     if (panel == SYSTEM_KEYS)
       close_panel();
@@ -246,6 +263,11 @@ static void handle_request(int id) {
       show_panel(id, false);
     return;
   }
+  if (covered &&
+      (id == SWITCH_REQUEST || id == SWITCHER ||
+       (id >= HOME && id < COUNT(ids))) &&
+      defer_external(id))
+    return;
   if (panel)
     close_panel();
   if (id == PREVIEW_MOTION) {
@@ -380,9 +402,14 @@ static void prime_wall(void) {
   }
 }
 static void lock_changed(bool state) {
+  top_home = (struct home_click){0};
   locked = state;
   lock_wall_ready = false;
   if (locked) {
+    if (grab.frame)
+      end_preview(false, false);
+    purge_previews();
+    flight = (typeof(flight)){0};
     if (audio.recording)
       sound_stop();
     camera_end();
@@ -728,6 +755,18 @@ static void seat_name(void *d, struct wl_seat *s, const char *str) {}
 static const struct wl_seat_listener slist = {caps, seat_name};
 static void global(void *d, struct wl_registry *r, uint32_t n,
                    const char *iface, uint32_t version) {
+  if (!strcmp(iface, copy_manager_iface.name) && !copy_manager) {
+    copy_manager = wl_registry_bind(r, n, &copy_manager_iface, 1);
+    preview_manager_id = n;
+  }
+  if (!strcmp(iface, "wl_output")) {
+    display_count++;
+    if (!preview_output) {
+      preview_output = wl_registry_bind(r, n, &wl_output_interface, 1);
+      preview_output_id = n;
+      wl_output_add_listener(preview_output, &output_orientation, NULL);
+    }
+  }
   if (!strcmp(iface, viewporter_interface.name))
     viewporter = wl_registry_bind(r, n, &viewporter_interface, 1);
   if (!strcmp(iface, manager_iface.name))
@@ -750,7 +789,19 @@ static void global(void *d, struct wl_registry *r, uint32_t n,
     zwlr_foreign_toplevel_manager_v1_add_listener(m, &wl_mgr, NULL);
   }
 }
-static void removed(void *d, struct wl_registry *r, uint32_t n) {}
+static void removed(void *d, struct wl_registry *r, uint32_t n) {
+  if (n == preview_manager_id && copy_manager) {
+    wl_proxy_marshal_flags(copy_manager, 2, NULL, 1, WL_MARSHAL_FLAG_DESTROY);
+    copy_manager = NULL;
+  }
+  if (n == preview_output_id && preview_output) {
+    if (grab.frame)
+      end_preview(false, false);
+    wl_output_destroy(preview_output);
+    preview_output = NULL;
+    display_count = MAX(display_count - 1, 0);
+  }
+}
 static const struct wl_registry_listener reg = {global, removed};
 static int session(void) {
   struct sockaddr_un u;
@@ -799,7 +850,7 @@ static int session(void) {
   locked = session_lock();
   (void)photo_codec();
   int64_t next = 0;
-  struct pollfd f[11 + COUNT(clients)] = {
+  struct pollfd f[13 + COUNT(clients)] = {
       {wl_display_get_fd(display), POLLIN, 0},
       {sock, POLLIN, 0},
       {infd, POLLIN, 0},
@@ -810,7 +861,9 @@ static int session(void) {
       {-1, POLLIN, 0},
       {catalog_watch, POLLIN, 0},
       {-1, POLLIN, 0},
-      {-1, POLLIN, 0}};
+      {-1, POLLIN, 0},
+      {-1, POLLIN, 0},
+      {-1, POLLOUT, 0}};
   while (live) {
     if (wl_display_dispatch_pending(display) < 0)
       break;
@@ -853,6 +906,10 @@ static int session(void) {
     }
     if (meter.until && now >= meter.until)
       meter.until = 0;
+    if (home_click_expired(&top_home, now))
+      handle_request(HOME);
+    if (grab.frame && now >= grab.expires)
+      end_preview(false, true);
     navigation_step(now);
     background_step(now);
     store_poll(now);
@@ -931,8 +988,19 @@ static int session(void) {
     if (navigation.due)
       timeout = MIN(timeout, MAX(1, navigation.due - ms()));
     timeout = monitor_timeout(timeout, ms());
+    timeout = bar_metrics_timeout(timeout, ms());
+    if (grab.frame) {
+      int wait = (int)CLAMP(grab.expires - ms(), 0, 145);
+      timeout = timeout < 0 ? wait : MIN(timeout, wait);
+    }
+    if (top_home.due) {
+      int wait = (int)CLAMP(top_home.due - ms(), 0, HOME_CLICK_GAP);
+      timeout = timeout < 0 ? wait : MIN(timeout, wait);
+    }
     timeout = codex_poll_timeout(timeout, ms());
-    timeout = client_poll(f + 11, timeout, ms());
+    f[11].fd = peer_voice.out;
+    f[12].fd = peer_voice.tx && peer_voice.tx->len ? peer_voice.in : -1;
+    timeout = client_poll(f + 13, timeout, ms());
     if (poll(f, COUNT(f), timeout) < 0) {
       if (errno == EINTR)
         continue;
@@ -973,7 +1041,9 @@ static int session(void) {
         next = 0;
       }
     }
-    if (voice.active)
+    if (peer_enabled() && f[11].fd == peer_voice.out)
+      peer_io(f[11].revents, f[12].revents);
+    if (voice.active && f[5].fd == voice.mic && f[6].fd == voice.speaker)
       live_io(f[5].revents, f[6].revents);
     if (chat.out >= 0 && f[3].fd == chat.out)
       chat_io(f[3].revents, f[4].revents);
@@ -988,6 +1058,9 @@ static int session(void) {
     }
   }
   clear_app_art();
+  if (grab.frame)
+    end_preview(false, false);
+  purge_previews();
   close_clients();
   monitor_shutdown();
   codex_shutdown();

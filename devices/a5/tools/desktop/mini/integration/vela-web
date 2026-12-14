@@ -21,6 +21,7 @@ if [ "$mode" != preview ] && [ -f "$image" ];then
         chmod 755 "$target"
         loop=$(losetup -f)
         losetup -r "$loop" "$image"
+        /usr/local/libexec/vela-gecko --direct-image "$loop" || :
         if ! mount -t squashfs -o ro,nosuid,nodev "$loop" "$target";then
             losetup -d "$loop";exit 1
         fi

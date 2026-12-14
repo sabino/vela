@@ -14,6 +14,7 @@ enum {
 struct win {
   struct zwlr_foreign_toplevel_handle_v1 *top;
   struct win *next;
+  cairo_surface_t *preview;
   bool minimized, browser, active, closing, sized, wants_keys;
   int serial;
   int64_t used;
@@ -79,38 +80,157 @@ static void recent_visit(int id) {
   r->used = ++tasks.order;
   g_strlcpy(r->title, names[id], sizeof r->title);
 }
-static void recent_snapshot(cairo_surface_t *src) {
-  if (panel || edit || locked || covered || !native_task(page) ||
-      page == CAMERA || page == TASKS || page == MAGNIFIER || page == PHOTOS ||
-      page == CODEX || page == NOTES || page == CONTACTS || page == JOURNAL ||
-      page == FILES || page == BOOKS || page == REMINDERS || page == MEMOS ||
-      page == SETTINGS || H < 680 || clock_app.ringing)
+// The switcher keeps only a small RGB565 image per app, on the device.
+// Keep visible cards sharp, then reduce older images to stay within ~2 MiB.
+enum { PREVIEW_EDGE = 320, PREVIEW_SMALL = 144, PREVIEW_LIMIT = 32 };
+static void shrink_preview(cairo_surface_t **slot) {
+  int w = cairo_image_surface_get_width(*slot),
+      h = cairo_image_surface_get_height(*slot);
+  int dw = MAX(1, w * PREVIEW_SMALL / MAX(w, h)),
+      dh = MAX(1, h * PREVIEW_SMALL / MAX(w, h));
+  cairo_surface_t *small =
+      cairo_image_surface_create(CAIRO_FORMAT_RGB16_565, dw, dh);
+  if (!cairo_surface_status(small)) {
+    cairo_t *cr = cairo_create(small);
+    paint_crop(cr, *slot, 0, 0, dw, dh, 0, false, 1, true);
+    cairo_destroy(cr);
+  } else
+    discard(&small);
+  discard(slot);
+  *slot = small;
+}
+struct preview_budget {
+  int count, large;
+  int64_t oldest, last_big;
+  cairo_surface_t **drop, **shrink;
+};
+static void count_preview(struct preview_budget *b, cairo_surface_t **slot,
+                          int64_t used) {
+  if (!*slot)
     return;
-  struct recent_view *r = recent_for(page, NULL, false);
-  if (!r || (r->preview && ms() - r->touched < 500))
-    return;
-  int count = 0;
-  struct recent_view *oldest = NULL;
-  for (int i = 0; i < COUNT(tasks.native); i++) {
-    struct recent_view *v = tasks.native + i;
-    if (v->preview) {
-      count++;
-      if (!oldest || oldest->used > v->used)
-        oldest = v;
+  b->count++;
+  if (used < b->oldest) {
+    b->oldest = used;
+    b->drop = slot;
+  }
+  if (MAX(cairo_image_surface_get_width(*slot),
+          cairo_image_surface_get_height(*slot)) > PREVIEW_SMALL) {
+    b->large++;
+    if (used < b->last_big) {
+      b->last_big = used;
+      b->shrink = slot;
     }
   }
-  if (!r->preview && count >= 7 && oldest)
-    discard(&oldest->preview);
-  int w = W > H ? 248 : 202, h = MAX(1, H * w / W);
-  discard(&r->preview);
-  r->preview = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
-  cairo_t *cr = cairo_create(r->preview);
-  cairo_scale(cr, w / (double)W, h / (double)H);
+}
+static void trim_previews(void) {
+  struct preview_budget budget = {.oldest = INT64_MAX, .last_big = INT64_MAX};
+  for (int i = 0; i < COUNT(tasks.native); i++) {
+    struct recent_view *r = tasks.native + i;
+    count_preview(&budget, &r->preview, r->used);
+  }
+  for (struct win *w = wins; w; w = w->next)
+    count_preview(&budget, &w->preview, w->used);
+  if (budget.count >= PREVIEW_LIMIT && budget.drop)
+    discard(budget.drop);
+  if (budget.large >= 6 && budget.shrink && *budget.shrink)
+    shrink_preview(budget.shrink);
+}
+static cairo_surface_t *preview_buffer(cairo_surface_t **slot, int w, int h) {
+  if (w < 1 || h < 1)
+    return NULL;
+  int edge = MAX(w, h);
+  int pw = MAX(1, (w * PREVIEW_EDGE + edge / 2) / edge);
+  int ph = MAX(1, (h * PREVIEW_EDGE + edge / 2) / edge);
+  if (*slot && (pw != cairo_image_surface_get_width(*slot) ||
+                ph != cairo_image_surface_get_height(*slot)))
+    discard(slot);
+  if (!*slot) {
+    trim_previews();
+    *slot = cairo_image_surface_create(CAIRO_FORMAT_RGB16_565, pw, ph);
+    if (cairo_surface_status(*slot)) {
+      discard(slot);
+      return NULL;
+    }
+  }
+  return *slot;
+}
+static bool preview_allowed(void) {
+  return !locked && edit != PASSWORD && edit != QUERY && !device.key &&
+         !(page == CODEX &&
+           (chat.view == SHOW_ACCOUNT || chat.view == RECORD_INFO));
+}
+static void recent_snapshot(cairo_surface_t *src) {
+  if (panel || covered || !native_task(page) || H < 680 || clock_app.ringing)
+    return;
+  struct recent_view *r = recent_for(page, NULL, false);
+  if (!r)
+    return;
+  if (!preview_allowed()) {
+    discard(&r->preview);
+    return;
+  }
+  // Live media and ink have separate textures. Capture their final frame
+  // once on departure rather than reading the GPU back every frame.
+  bool live_tick =
+      (page == CLOCK && watch_at) || (page == CODEX && chat.task == ASK);
+  if (media_layer || (live_tick && r->preview && ms() - r->touched < 180))
+    return;
+  cairo_surface_t *dest = preview_buffer(&r->preview, W, H);
+  if (!dest)
+    return;
+  cairo_t *cr = cairo_create(dest);
+  cairo_scale(cr, cairo_image_surface_get_width(dest) / (double)W,
+              cairo_image_surface_get_height(dest) / (double)H);
   cairo_set_source_surface(cr, src, 0, 0);
-  cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+  cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
   cairo_paint(cr);
   cairo_destroy(cr);
   r->touched = ms();
+}
+static void finish_recent(void) {
+  if (!native_task(page) || covered || locked || panel || !preview_allowed())
+    return;
+  struct recent_view *r = recent_for(page, NULL, false);
+  if (!r)
+    return;
+  bool ink = page == FREEFORM && board.sheet && r->preview;
+  bool lens =
+      (page == CAMERA || page == MAGNIFIER) && cam.active && cam.dev.frames;
+  bool clip = page == PHOTOS && photos.image && photos.playing;
+  if (!ink && !lens && !clip)
+    return;
+  cairo_surface_t *dest = preview_buffer(&r->preview, W, H);
+  if (!dest)
+    return;
+  int w = cairo_image_surface_get_width(dest),
+      h = cairo_image_surface_get_height(dest);
+  cairo_t *cr = cairo_create(dest);
+  if (ink) {
+    cairo_scale(cr, w / (double)W, h / (double)H);
+    cairo_rectangle(cr, 25, 92, board.width, board.height);
+    cairo_clip(cr);
+    cairo_set_source_surface(cr, board.sheet, 25, 92);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+    cairo_paint(cr);
+  } else {
+    cairo_set_source_rgb(cr, 0, 0, 0);
+    cairo_paint(cr);
+    paint_crop(cr, lens ? cam.dev.buf : photos.image, 0, 0, w, h,
+               lens ? lens_rotation() : photos.turn, lens && cam.lens,
+               lens          ? 1 << cam.zoom
+               : photos.zoom ? 2
+                             : 1,
+               lens || photos.zoom);
+  }
+  cairo_destroy(cr);
+  r->touched = ms();
+}
+static void purge_previews(void) {
+  for (int i = 0; i < COUNT(tasks.native); i++)
+    discard(&tasks.native[i].preview);
+  for (struct win *w = wins; w; w = w->next)
+    discard(&w->preview);
 }
 static void activate_window(struct win *w) {
   if (!w || !seat)
@@ -278,6 +398,74 @@ static void rebuild_tasks(void) {
   qsort(tasks.cards, tasks.total, sizeof(struct card), compare_recent);
   tasks.first = CLAMP(tasks.first, 0, MAX(0, tasks.total - switch_count()));
 }
+// All three paths (hit testing, rendering and animation) use the same
+// rectangle so the source window comes to rest precisely on the card.
+struct task_rect {
+  int x, y, w, h;
+};
+static struct task_rect task_rect_at(int index) {
+  int cols = switch_columns(), visible = MIN(tasks.total, switch_count());
+  int j = index - tasks.first, rows = visible > cols ? 2 : 1;
+  if (j < 0 || j >= visible)
+    return (struct task_rect){0};
+  int gap = 26, vertical = 86;
+  cols = MIN(cols, visible);
+  double ratio = H / (double)W;
+  int maxh = (H - 258 - (rows - 1) * vertical) / rows;
+  int w = MIN((W - 80 - gap * (cols - 1)) / cols, (int)(maxh / ratio));
+  int h = (int)round(w * ratio), line_count = MIN(visible, cols);
+  int y = (H - rows * h - (rows - 1) * vertical) / 2 + 24;
+  return (struct task_rect){(W - line_count * w - (line_count - 1) * gap) / 2 +
+                                (j % cols) * (w + gap),
+                            y + (j / cols) * (h + vertical), w, h};
+}
+static cairo_surface_t *task_preview(const struct card *c) {
+  if (c->serial) {
+    struct win *win = window_for_serial(c->serial);
+    return win ? win->preview : NULL;
+  }
+  struct recent_view *r = recent_for(c->id, *c->key ? c->key : NULL, false);
+  return r ? r->preview : NULL;
+}
+static struct {
+  struct task_rect box;
+  int from_serial, open_id, focus;
+  bool fold, external, reveal;
+} flight;
+static cairo_surface_t *reveal_preview(void) {
+  struct win *w = flight.reveal ? window_for_serial(flight.from_serial) : NULL;
+  return w && !w->closing ? w->preview : NULL;
+}
+static int foreground_serial(void) {
+  struct win *current = NULL;
+  for (struct win *w = wins; w; w = w->next)
+    if (!w->minimized && (!current || w->active ||
+                          (!current->active && w->used > current->used)))
+      current = w;
+  return current ? current->serial : 0;
+}
+static void target_card(int source, int serial) {
+  flight = (typeof(flight)){.focus = -1};
+  for (int i = 0; i < tasks.total; i++) {
+    struct card *c = tasks.cards + i;
+    if (serial ? c->serial != serial
+               : c->serial || c->id != source || !native_task(source))
+      continue;
+    if (i >= switch_count())
+      tasks.first = i;
+    flight.box = task_rect_at(i);
+    flight.focus = i;
+    flight.external = !!serial;
+    flight.from_serial = serial;
+    flight.fold = flight.box.w > 0 && task_preview(c) && !reduce;
+    return;
+  }
+}
+static cairo_surface_t *flight_image(void) {
+  if (!flight.fold || flight.focus < 0 || flight.focus >= tasks.total)
+    return NULL;
+  return task_preview(&tasks.cards[flight.focus]);
+}
 static void leave_tasks(void) {
   discard(&tasks.background);
   tasks.dragging = tasks.confirm = false;
@@ -305,13 +493,6 @@ static void switcher_view(void) {
   switcher_background();
   rebuild_tasks();
   int visible = MIN(tasks.total, switch_count());
-  int cols = switch_columns(), rows = visible > cols ? 2 : 1;
-  int gap = 26, vertical = 86;
-  double ratio = W > H ? .725 : 1.265;
-  int maxh = (H - 258 - (rows - 1) * vertical) / rows;
-  int w = MIN((W - 80 - gap * (cols - 1)) / cols, (int)(maxh / ratio)),
-      h = (int)(w * ratio);
-  int y = (H - rows * h - (rows - 1) * vertical) / 2 + 24;
   txt(38, 61, 33, 720, WHITE, L, W - 255, "App Switcher");
   if (!tasks.total) {
     txt(W * .5, H * .5 - 10, 24, 610, WHITE, C, W - 72, "No recent apps");
@@ -321,14 +502,12 @@ static void switcher_view(void) {
     for (int j = 0; j < visible; j++) {
       int i = tasks.first + j;
       struct card c = tasks.cards[i];
-      int line_count = MIN(visible, cols);
-      int x = (W - line_count * w - (line_count - 1) * gap) / 2 +
-              (j % cols) * (w + gap) + tasks.shift;
-      int top =
-          y + j / cols * (h + vertical) + (tasks.held == i ? (int)tasks.dy : 0);
+      struct task_rect cell = task_rect_at(i);
+      int x = cell.x + tasks.shift, w = cell.w, h = cell.h;
+      int top = cell.y + (tasks.held == i ? (int)tasks.dy : 0);
       int id = c.id > 0 ? c.id : LIBRARY;
       bool paused = c.serial && game_paused(c.key);
-      bool running = c.serial || (id == CODEX && chat.task) ||
+      bool running = c.serial || (id == CODEX && (chat.task || voice_installer)) ||
                      (id == CLOCK && (watch_at || clock_app.deadline)) ||
                      (id == WEATHER && weather_job) ||
                      (id == STORE && transfer >= 0) ||
@@ -357,17 +536,17 @@ static void switcher_view(void) {
       line(x + w - 26, top - 32, x + w - 16, top - 42, 2, WHITE, 1);
       box(x, top + 8, w, h, 26, 0x030716, .25);
       box(x, top, w, h, 26, dark ? 0x1e1f24 : 0xf4f4f9, 1);
-      struct recent_view *r = recent_for(c.id, *c.key ? c.key : NULL, false);
-      if (!c.serial && r && r->preview) {
+      cairo_surface_t *preview = task_preview(&c);
+      if (preview) {
         cairo_save(g);
         path(x, top, w, h, 26);
         cairo_clip(g);
-        double ratio_src = (double)cairo_image_surface_get_width(r->preview) /
-                           cairo_image_surface_get_height(r->preview);
+        double ratio_src = (double)cairo_image_surface_get_width(preview) /
+                           cairo_image_surface_get_height(preview);
         bool rotated = (ratio_src > 1) != (w > h);
         if (rotated)
           box(x, top, w, h, 0, 0x191a20, 1);
-        paint_crop(g, r->preview, x, top, w, h, 0, false, 1, !rotated);
+        paint_crop(g, preview, x, top, w, h, 0, false, 1, !rotated);
         cairo_restore(g);
       } else {
         Color hue = id >= EXTERNAL ? 0x587f96 : colors[id];
@@ -393,9 +572,10 @@ static void switcher_view(void) {
       button(SWITCH_EARLIER, 34, H - 97, 66, 48, 0x272b38, WHITE, "‹");
     if (tasks.first + visible < tasks.total)
       button(SWITCH_LATER, W - 100, H - 97, 66, 48, 0x272b38, WHITE, "›");
-    txt(W / 2., H - 74, 15, 550, WHITE, C, W - 260,
-        fmt("%d–%d of %d", tasks.first + 1, tasks.first + visible,
-            tasks.total));
+    if (tasks.total > visible)
+      txt(W / 2., H - 74, 15, 550, WHITE, C, W - 260,
+          fmt("%d–%d of %d", tasks.first + 1, tasks.first + visible,
+              tasks.total));
     if (tasks.confirm) {
       nh = 0;
       box(0, 0, W, H, 0, 0x03050f, .5);
@@ -460,11 +640,19 @@ static void switcher_action(int id) {
     close_task(c);
     return;
   }
+  flight = (typeof(flight)){.box = task_rect_at(i),
+                            .open_id = c.id,
+                            .focus = i,
+                            .from_serial = c.serial};
   if (c.serial) {
     struct win *w = window_for_serial(c.serial);
     if (w) {
-      go(HOME);
-      activate_window(w);
+      if (!reduce && !offline && w->preview && !w->closing &&
+          flight.box.w > 0) {
+        flight.reveal = true;
+        dirty = true;
+      } else
+        activate_window(w);
     }
     return;
   }

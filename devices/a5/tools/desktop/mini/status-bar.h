@@ -2,6 +2,8 @@
 enum { STATUS_HEIGHT = 40 };
 static int bar_width, bar_height;
 static unsigned bar_serial;
+static uint64_t bar_metric_serial;
+#include "bar-pressure.h"
 static void status_paint(int w, int h) {
   if (fullscreen_media() && !meter.until)
     return;
@@ -59,12 +61,9 @@ static void status_paint(int w, int h) {
   }
   fixed_art = true;
   int mid = h / 2;
-  char date[36];
-  strftime(date, sizeof date, "%a  %b %e", &tm);
-  txt(19, mid, 15, 660, ink, L, 108,
-      twelve_hour ? fmt("%s %s", when, tm.tm_hour >= 12 ? "PM" : "AM") : when);
-  if (show_date && !compact_bar)
-    txt(twelve_hour ? 111 : 78, mid, 14.5, 580, ink, L, 147, date);
+  if (offline && (bar_metrics & BAR_APPS))
+    bar_apps = bar_app_count();
+  bar_time_and_metrics(w, mid, ink);
   int right = w - 19;
   double bx = right - 32;
   path(bx + .5, mid - 6.5, 26, 13, 4);
@@ -186,12 +185,14 @@ static void paint_status(bool force) {
       435 * (photos.index >= 0) +
       (meter.until ? 99037u + meter.percent * 71u + meter.brightness * 203u
                    : 0);
-  if (!force && id == bar_serial)
+  uint64_t metrics = bar_refresh(ms());
+  if (!force && id == bar_serial && metrics == bar_metric_serial)
     return;
-  bar_serial = id;
   struct frame f = {0};
   if (!buffer_create(&f, bar_width, bar_height, true))
     return;
+  bar_serial = id;
+  bar_metric_serial = metrics;
   {
     int n = nh;
     draw_start(f.image);
@@ -211,7 +212,12 @@ static void tap_status(double x) {
   if (fullscreen_media() || meter.until ||
       (starting_app() && fabs(x - W * .5) < 96))
     return;
-  if (x <= (show_date && !compact_bar ? 212 : 100)) {
+  BarLayout layout = bar_layout(bar_width ?: W, starting_app() != NULL);
+  if (bar_metrics && x >= layout.clock_end && x < layout.end + 3) {
+    handle_request(TASKS);
+    return;
+  }
+  if (x < layout.clock_end) {
     handle_request(CLOCK);
     return;
   }
@@ -227,13 +233,12 @@ static void tap_status(double x) {
     int which = x < W * .5 - 22   ? HOME
                 : x > W * .5 + 22 ? (covered ? SYSTEM_KEYS : CODEX)
                                   : SEARCH;
-    static int64_t last_home;
     if (which == HOME) {
-      if (ms() - last_home < 450) {
-        which = SWITCH_REQUEST;
-        last_home = 0;
-      } else
-        last_home = ms();
+      if (!top_home.second)
+        home_click_down(&top_home, ms());
+      if (!home_click_up(&top_home, ms()))
+        return;
+      which = SWITCH_REQUEST;
     }
     handle_request(which);
     return;

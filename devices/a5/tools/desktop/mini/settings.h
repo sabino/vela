@@ -171,14 +171,7 @@ static void settings(void) {
               (const char *[]){"Fast", "Default", "Slow"}[i], hold_speed == i);
     row(x, 597, w, "Magnifier", "Open", MAGNIFIER);
   } else if (section == BAR_SETTINGS) {
-    sw(x, 116, w, "Show date", SHOW_DATE, show_date);
-    sw(x, 186, w, "Battery percentage", SHOW_PERCENT, show_percent);
-    sw(x, 256, w, "Compact status bar", STATUS_COMPACT, compact_bar);
-    hint(x, 350, w, "Compact hides the center controls and date.");
-    row(x, 398, w, "Date & Time", twelve_hour ? "12-hour" : "24-hour",
-        OPTION + TIME_DATE);
-    row(x, 467, w, "Control Center", "", OPTION + CONTROL_SETTINGS);
-    hint(x, 563, w, "Tap the time to open Clock or the battery for controls.");
+    bar_settings_view(x, w);
   } else if (section == CONTROL_SETTINGS) {
     sw(x, 116, w, "Swipe down from the top edge", EDGE_GESTURE,
        !no_edge_gesture);
@@ -433,6 +426,12 @@ static void settings_section(int id) {
 }
 static void flip_switch(const char *, bool);
 static bool preference_action(int id) {
+  if (id >= BAR_METRIC_CHOICE && id < BAR_METRIC_CHOICE + 4) {
+    int next = bar_metrics ^ (1 << (id - BAR_METRIC_CHOICE));
+    if (store("bar-metrics", fmt("%d", next)))
+      bar_metrics = next;
+    return true;
+  }
   if (section == CODEX &&
       (id == DIRECT_ACCESS || id == ENABLE_DIRECT || id == CANCEL_DIRECT)) {
     if (id == CANCEL_DIRECT) {

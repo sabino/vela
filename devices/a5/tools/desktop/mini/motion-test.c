@@ -7,6 +7,20 @@
 #include <assert.h>
 static cairo_surface_t *images[2];
 static int seq;
+static void home_button_test(void) {
+  struct home_click h = {0};
+  home_click_down(&h, 1000);
+  assert(!home_click_up(&h, 1075));
+  assert(!home_click_expired(&h, 1075 + HOME_CLICK_GAP - 1));
+  home_click_down(&h, 1075 + HOME_CLICK_GAP - 1);
+  assert(!home_click_expired(&h, 1650));
+  assert(home_click_up(&h, 1650));
+  assert(!h.due && !home_click_expired(&h, 2500));
+  home_click_down(&h, 3000);
+  assert(!home_click_up(&h, 3100));
+  assert(home_click_expired(&h, 3100 + HOME_CLICK_GAP));
+  assert(!home_click_expired(&h, 4000));
+}
 static cairo_surface_t *output(void) { return images[(++seq) & 1]; }
 static void frame(void) { present(output(), ms()); }
 static void snapshot(const char *what) {
@@ -146,6 +160,38 @@ static void exercise(int w, int h) {
   assert(animation.kind == PUSH);
   measure("panel");
   finish_effect();
+  assert(visible.page == CALENDAR);
+  struct recent_view *recent = recent_for(CALENDAR, NULL, false);
+  assert(recent && recent->preview);
+  assert(cairo_image_surface_get_format(recent->preview) ==
+         CAIRO_FORMAT_RGB16_565);
+  assert(cairo_image_surface_get_stride(recent->preview) *
+             cairo_image_surface_get_height(recent->preview) <=
+         162000);
+  // First press is provisional and must not expose the grid.
+  compact_bar = false;
+  tap_status(W / 2 - 43);
+  assert(page == CALENDAR && top_home.due && !animation.kind);
+  tap_status(W / 2 - 43);
+  assert(page == SWITCHER && !top_home.due && tasks.total > 0);
+  frame();
+  assert(animation.kind == TO_SWITCHER && tasks.cards[0].id == CALENDAR);
+  struct moving_card start = switch_position(0), landed = switch_position(1);
+  struct task_rect goal = task_rect_at(0);
+  assert(start.x == 0 && start.y == 0 && start.w == W && start.h == H);
+  assert(landed.x == goal.x && landed.y == goal.y && landed.w == goal.w &&
+         landed.h == goal.h);
+  measure("switcher");
+  present(output(), animation.start + 62);
+  snapshot("folding");
+  finish_effect();
+  snapshot("cards");
+  switcher_action(SWITCH_OPEN);
+  frame();
+  assert(animation.kind == FROM_SWITCHER);
+  start = switch_position(0);
+  assert(start.x == goal.x && start.y == goal.y);
+  finish_effect();
   action(HOME);
   frame();
   assert(animation.kind == CLOSE_CARD);
@@ -155,6 +201,7 @@ static void exercise(int w, int h) {
   home_due(desk.hold);
   assert(desk.arranging);
   lock_changed(true);
+  assert(!recent->preview && !top_home.due);
   assert(!desk.arranging && !desk.hold && !home_moving() && !cache.plate &&
          !last_image);
   assert(motion_timeout(-1, ms()) == -1);
@@ -191,6 +238,7 @@ static void exercise(int w, int h) {
 }
 int main(void) {
   offline = true;
+  home_button_test();
   inter();
   tick();
   exercise(768, 984);

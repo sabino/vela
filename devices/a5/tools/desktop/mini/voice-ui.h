@@ -71,10 +71,10 @@ static void mic_button(int x, int y, int r, bool muted) {
 static void voice_screen(int w) {
   bool recording = chat.task == CAPTURE, working = chat.task == TRANSCRIBE;
   bool live = chat.task == LIVE_VOICE;
+  bool setup = !chat.task && !chat.wav && voice_needs_setup;
   bool temporary = live ? chat.temporary_voice : !*chat.thread;
   bool previous = !live && !chat.task && !chat.wav && *chat.voice_note;
-  bool speaking =
-      voice.active && (voice.sound->len || ms() < voice.speaking_until);
+  bool speaking = reply_audible();
   int mid = W / 2, cy = H * .37, r = MIN(133, (H - 334) / 4);
   bool old = fixed_art;
   fixed_art = true;
@@ -88,10 +88,11 @@ static void voice_screen(int w) {
   voice_orb(mid, cy, r, live && voice.muted, speaking);
   int title = cy + r + 49;
   txt(mid, title, 29, 662, ink, C, w,
-      live        ? (!voice.active ? "Connecting…"
-                     : speaking    ? "Codex is speaking"
-                     : voice.muted ? "Microphone off"
-                                   : "Listening")
+      live    ? (!voice.active ? "Connecting…"
+                 : speaking    ? "Codex is speaking"
+                 : voice.muted ? "Microphone off"
+                               : "Listening")
+      : setup ? (voice_installer ? "Setting up voice…" : "Set up live voice")
       : recording ? "Listening"
       : working   ? "Transcribing…"
       : chat.wav  ? "Recording ready"
@@ -102,13 +103,15 @@ static void voice_screen(int w) {
               : voice.active
                   ? "Ask Codex to help with this iPad."
                   : "The microphone stays off until the connection is ready.")
+      : setup ? "Voice support uses 1.1 MB of verified Alpine downloads."
       : working || recording || chat.wav
           ? "Review the transcript before sending your message."
       : previous ? chat.voice_note
                  : "Live voice sends audio to OpenAI and plays spoken replies.";
   txt(mid, title + 49, 17, 480, muted, C, w, caption);
   const char *detail =
-      live ? "Voice ends when you switch apps or lock the screen."
+      live    ? "Voice ends when you switch apps or lock the screen."
+      : setup ? "The microphone stays off during setup."
       : working || recording || chat.wav
           ? "Transcribe sends the clip to OpenAI."
       : temporary ? "Temporary voice sessions stay out of History."
@@ -124,8 +127,11 @@ static void voice_screen(int w) {
     line(tx - 9, y + 9, tx + 9, y - 9, 3.1, WHITE, 1);
     hit(STOP_CHAT, tx - 37, y - 37, 74, 74);
   } else if (!chat.task && !chat.wav) {
-    button(LIVE_START, mid - 216, y - 29, 222, 58, ink, chat_bg(),
-           "Start live voice");
+    if (!voice_installer)
+      button(LIVE_START, mid - 216, y - 29, 222, 58, ink, chat_bg(),
+             setup ? "Get voice support" : "Start live voice");
+    else
+      txt(mid - 105, y, 17, 580, muted, C, 212, "Installing…");
     button(RECORD, mid + 17, y - 29, 199, 58, chat_fill(), ink, "Dictate");
   } else {
     if (!chat.task)

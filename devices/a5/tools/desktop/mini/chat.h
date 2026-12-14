@@ -238,7 +238,10 @@ static void chat_action(int id) {
       message("Sign in to use live voice.");
       return;
     }
-    begin_chat(LIVE_VOICE);
+    if (voice_needs_setup)
+      voice_install();
+    else
+      begin_chat(LIVE_VOICE);
     return;
   }
   if (id == RECORD && chat.view == RECORD_INFO) {

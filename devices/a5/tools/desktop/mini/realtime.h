@@ -8,6 +8,7 @@ static struct {
   GString *sound, *pcm;
   char transcript[512];
 } voice = {.mic = -1, .speaker = -1};
+#include "voice-transport.h"
 static void close_audio_pipe(int *fd, GPid *pid) {
   if (*pid > 0) {
     kill(*pid, SIGKILL);
@@ -29,6 +30,7 @@ static void stop_voice_pipe(int *fd, GPid *pid) {
   *pid = 0;
 }
 static void end_voice(void) {
+  peer_stop();
   stop_voice_pipe(&voice.mic, &voice.rec);
   stop_voice_pipe(&voice.speaker, &voice.play);
   if (voice.sound) {
@@ -86,7 +88,7 @@ static bool open_audio_pipe(bool capture) {
   return pcm_pipe(capture, capture ? &voice.rec : &voice.play,
                   capture ? &voice.mic : &voice.speaker, false);
 }
-static void realtime_start(void) {
+static void realtime_offer(const char *sdp) {
   J *p = obj(), *transport = obj();
   put_s(p, "threadId", chat.thread);
   put_s(p, "outputModality", "audio");
@@ -95,11 +97,22 @@ static void realtime_start(void) {
   if (chat.temporary_voice)
     json_object_object_add(p, "includeStartupContext",
                            json_object_new_boolean(false));
-  put_s(transport, "type", "websocket");
+  if (sdp) {
+    put_s(transport, "type", "webrtc");
+    put_s(transport, "sdp", sdp);
+    put_s(p, "version", "v3");
+  } else
+    put_s(transport, "type", "websocket");
   json_object_object_add(p, "transport", transport);
   request(6, "thread/realtime/start", p);
-  chat.deadline = MIN(chat.deadline, ms() + 25000);
+  chat.deadline = sdp ? ms() + 38000 : MIN(chat.deadline, ms() + 25000);
   status_line("Connecting voice…");
+}
+static void realtime_start(void) { realtime_offer(NULL); }
+#include "voice-signaling.h"
+static bool reply_audible(void) {
+  return voice.active &&
+         ((!peer_enabled() && voice.sound->len) || ms() < voice.speaking_until);
 }
 static void mic_toggle(void) {
   if (!voice.active || !foreground_chat())
@@ -108,6 +121,7 @@ static void mic_toggle(void) {
     stop_voice_pipe(&voice.mic, &voice.rec);
     explicit_bzero(voice.pcm->str, voice.pcm->len);
     g_string_truncate(voice.pcm, 0);
+    peer_mute();
     voice.muted = true;
     status_line("Microphone off.");
   } else if (open_audio_pipe(true)) {
@@ -136,7 +150,8 @@ static void live_io(short in, short out) {
     if (n > 0) {
       g_string_erase(voice.sound, 0, n);
       voice.output_due = voice.sound->len ? ms() + 5000 : 0;
-      voice.speaking_until = MAX(ms(), voice.speaking_until) + (n + 47) / 48;
+      if (!peer_enabled())
+        voice.speaking_until = MAX(ms(), voice.speaking_until) + (n + 47) / 48;
     } else if (n < 0 && errno != EAGAIN && errno != EINTR) {
       disconnect_chat("Playback failed.");
       return;
@@ -153,9 +168,29 @@ static void live_io(short in, short out) {
     return;
   }
   voice.mic_due = ms() + 5000;
-  if (voice.sound->len || ms() < voice.speaking_until + 180 || device.key)
+  if ((!peer_enabled() && voice.sound->len) ||
+      ms() < voice.speaking_until + 180 || device.key)
     memset(chunk, 0, n); // Maintain the remote clock without acoustic feedback.
   g_string_append_len(voice.pcm, (char *)chunk, n);
+  if (peer_enabled()) {
+    int level = 0;
+    for (int j = 0; j < n / 2; j++)
+      level = MAX(level, abs(chunk[j]));
+    level = MIN(28, level / 270);
+    if (abs(level - voice.level) > 1 || (!level && voice.level)) {
+      voice.level = level;
+      if (!reduce)
+        stream_paint(false);
+    }
+    while (voice.pcm->len >= VOICE_FRAME) {
+      if (!peer_send(voice.pcm->str, VOICE_FRAME)) {
+        disconnect_chat("Voice uplink couldn’t keep up.");
+        return;
+      }
+      g_string_erase(voice.pcm, 0, VOICE_FRAME);
+    }
+    return;
+  }
   if (voice.pcm->len < sizeof chunk)
     return;
   if (chat.tx->len > 128 * 1024) {
@@ -184,26 +219,36 @@ static void live_io(short in, short out) {
   if (changed && !reduce)
     stream_paint(false);
 }
+static void voice_ready(void) {
+  if (voice.active)
+    return;
+  long available = available_memory_kib();
+  if (available >= 0 && available < 32 * 1024) {
+    disconnect_chat("Not enough free memory for audio. Try again later.");
+    return;
+  }
+  if (!foreground_chat() || panel || mic_disabled || chat.view != RECORD_INFO ||
+      ms() >= chat.deadline || !open_audio_pipe(false) ||
+      !open_audio_pipe(true)) {
+    disconnect_chat("Audio unavailable. Check ALSA.");
+    return;
+  }
+  chat.deadline = ms() + 120000;
+  voice.active = true;
+  voice.sound = g_string_new(NULL);
+  voice.pcm = g_string_new(NULL);
+  status_line("Live audio with OpenAI");
+}
 static void realtime_event(const char *method, J *params) {
-  if (!strcmp(method, "thread/realtime/started") && !voice.active) {
-    long available = available_memory_kib();
-    if (available >= 0 && available < 32 * 1024) {
-      disconnect_chat("Not enough free memory for audio. Try again later.");
-      return;
-    }
-    if (!foreground_chat() || panel || mic_disabled ||
-        chat.view != RECORD_INFO || ms() >= chat.deadline ||
-        !open_audio_pipe(false) || !open_audio_pipe(true)) {
-      disconnect_chat("Audio unavailable. Check ALSA.");
-      return;
-    }
-    chat.deadline = ms() + 120000;
-    voice.active = true;
-    voice.sound = g_string_new(NULL);
-    voice.pcm = g_string_new(NULL);
-    status_line("Live audio with OpenAI");
+  if (!strcmp(method, "thread/realtime/sdp") && peer_enabled()) {
+    peer_answer(str(params, "sdp"));
+  } else if (!strcmp(method, "thread/realtime/started") && !voice.active) {
+    if (peer_enabled())
+      peer_voice.started = true;
+    if (!peer_enabled() || peer_voice.ready)
+      voice_ready();
   } else if (!strcmp(method, "thread/realtime/outputAudio/delta") &&
-             voice.active) {
+             voice.active && !peer_enabled()) {
     J *a = field(params, "audio");
     if (json_object_get_int(field(a, "sampleRate")) != 24000 ||
         json_object_get_int(field(a, "numChannels")) != 1 ||

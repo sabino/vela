@@ -4,6 +4,7 @@
 #include "layer-shell.h"
 #include "paint.h"
 #include "residency.h"
+#include "home-button.h"
 #include <errno.h>
 #include <math.h>
 #include <poll.h>
@@ -356,6 +357,7 @@ static void prefs(void) {
   show_percent = num(pref("battery-percent"), 1) != 0;
   show_date = num(pref("bar-date"), 1) != 0;
   compact_bar = num(pref("compact-bar"), 0) != 0;
+  bar_metrics = num(pref("bar-metrics"), 15) & 15;
   private_notes = num(pref("exclude-notes"), 0) != 0;
   hide_apps = num(pref("exclude-apps"), 0) != 0;
   no_search_gesture = num(pref("disable-pull-search"), 0) != 0;
@@ -778,6 +780,10 @@ static void return_editor(int id) {
   g_clear_pointer(&d->text, g_free);
 }
 static void go(int id) {
+  int source = page;
+  int serial = covered ? foreground_serial() : 0;
+  if (page != id)
+    finish_recent();
   if (id > HOME && id < COUNT(ids) && !registered(id))
     id = STORE;
   if (id == HOME || id == SWITCHER)
@@ -830,6 +836,8 @@ static void go(int id) {
     leave_tasks();
     tasks.first = 0;
     rebuild_tasks();
+    if (source != SWITCHER || serial)
+      target_card(source, serial);
   } else
     recent_visit(page);
   if (id == CAMERA || id == MAGNIFIER)

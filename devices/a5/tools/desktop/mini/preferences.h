@@ -21,8 +21,9 @@ static const struct section_entry topics[] = {
     {WALLPAPER, "Wallpaper", PHOTOS, "background lock image home", 0},
     {ACCESSIBILITY, "Accessibility", MAGNIFIER,
      "motion contrast text size transparency touch", 0},
-    {BAR_SETTINGS, "Status Bar", CONTROL, "battery percentage clock time date",
-     0},
+    {BAR_SETTINGS, "Status Bar", CONTROL,
+     "battery percentage clock date memory RAM CPU usage disk pressure "
+     "running apps indicators", 0},
     {CONTROL_SETTINGS, "Control Center", CONTROL, "pull down controls swipe",
      0},
     {SOUNDS, "Sounds", FOCUS, "volume mute speakers", 12},
@@ -156,7 +157,14 @@ static void draw_menu_texture(void) {
     if (i && !e->space)
       line(56, y, w - 9, y, .72, lettering(MUTED), dark ? .18 : .125);
     icon(e->art, 29, y + 26, 31);
-    txt(55, y + 26, 16, 510, INK, L, w - 60, e->title);
+    if (large_type && w < 250 &&
+        (e->id == DISPLAY || e->id == HOME_SETTINGS)) {
+      txt(55, y + 15, 16, 510, INK, L, w - 60,
+          e->id == DISPLAY ? "Display &" : "Home Screen");
+      txt(55, y + 37, 16, 510, INK, L, w - 60,
+          e->id == DISPLAY ? "Brightness" : "& Dock");
+    } else
+      txt(55, y + 26, 16, 510, INK, L, w - 60, e->title);
   }
   icon_mode = saved;
   // Small overlay masks share the same texture. A neutral translucent
@@ -325,6 +333,7 @@ static void group_row(int x, int y, int w, int id, const char *title,
   if (id)
     hit(id, x, y, w, 55);
 }
+#include "pressure-settings.h"
 static void section_header(int x, int w) {
   const char *title = "Settings";
   for (int i = 0; i < COUNT(topics); i++)

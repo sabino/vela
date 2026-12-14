@@ -233,6 +233,8 @@ static void park_status(void) {
   attach_frame(edge, &f, bar_width, STATUS_HEIGHT);
 }
 static void edge_begin(double x, double y) {
+  if (top_home.due && !compact_bar && x > W * .5 - 75 && x < W * .5 - 22)
+    home_click_down(&top_home, ms());
   stop_tour();
   pressed = -1;
   press_x = x;
@@ -391,6 +393,8 @@ static void panel_end(double x, double y, bool cancel) {
     edge_pending = false;
     if (!cancel && hypot(x - press_x, y - press_y) < 14)
       tap_status(x);
+    else
+      top_home = (struct home_click){0};
     return;
   }
   if (!pop.held)

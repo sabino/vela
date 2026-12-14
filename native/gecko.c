@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <linux/loop.h>
 #include <pwd.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -13,8 +14,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -33,6 +36,52 @@
 #define VELA_WEB_SAVE "/home/velaweb/.vela-browser"
 #endif
 #define MARKER TOUCH "/desktop-request"
+// A buffered loop can evict live code by caching the same pages in both
+// compressed and decoded form. Configure only our own fresh read-only loop,
+// before the mount. Other kernels can continue using ordinary buffered I/O.
+static int direct_image(const char *device) {
+  const char path[] = "/usr/local/share/vela/librewolf-armv7.sqfs";
+  if (getuid() || geteuid() || strncmp(device, "/dev/loop", 9) || !device[9] ||
+      device[9 + strspn(device + 9, "0123456789")])
+    return 2;
+  int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  int loop = open(device, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+  struct stat image, dev;
+  struct loop_info64 info = {0};
+  int rc = 1;
+  if (fd < 0 || loop < 0 || fstat(fd, &image) || fstat(loop, &dev) ||
+      !S_ISREG(image.st_mode) || image.st_uid ||
+      (image.st_mode & 0777) != 0600 || image.st_size <= 0 ||
+      image.st_size % 4096 || !S_ISBLK(dev.st_mode) ||
+      major(dev.st_rdev) != 7 || ioctl(loop, LOOP_GET_STATUS64, &info) ||
+      !(info.lo_flags & LO_FLAGS_READ_ONLY) || info.lo_device != image.st_dev ||
+      info.lo_inode != image.st_ino || info.lo_offset || info.lo_sizelimit)
+    goto done;
+  FILE *mounts = fopen("/proc/self/mountinfo", "re");
+  if (!mounts)
+    goto done;
+  bool mounted = false;
+  char line[1024];
+  while (fgets(line, sizeof line, mounts)) {
+    unsigned a, b;
+    if (sscanf(line, "%*u %*u %u:%u", &a, &b) == 2 && a == 7 &&
+        b == (unsigned)minor(dev.st_rdev))
+      mounted = true;
+  }
+  mounted |= ferror(mounts) != 0;
+  fclose(mounts);
+  if (!mounted && !ioctl(loop, LOOP_SET_BLOCK_SIZE, 4096UL) &&
+      !ioctl(loop, LOOP_SET_DIRECT_IO, 1UL)) {
+    (void)posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+    rc = 0;
+  }
+done:
+  if (loop >= 0)
+    close(loop);
+  if (fd >= 0)
+    close(fd);
+  return rc;
+}
 static void require(bool v) {
   if (!v)
     exit(2);
@@ -155,6 +204,8 @@ static void checkpoint(int lock, bool touch) {
   _exit(0);
 }
 int main(int argc, char **argv) {
+  if (argc == 3 && !strcmp(argv[1], "--direct-image"))
+    return direct_image(argv[2]);
   if (argc > 2)
     return 2;
   const char *url = site(argc, argv);

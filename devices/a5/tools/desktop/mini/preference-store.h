@@ -1,6 +1,8 @@
 // Batch local presentation choices only. Permissions, lock settings,
 // credentials, user documents and the direct shell flag keep their own
 // commit semantics. The next paint can always read the newest choice.
+// The four status indicators share one coalesced preference write.
+static int bar_metrics = 15;
 struct preference_set {
   char *path[40], *text[40];
   int count;
@@ -28,6 +30,7 @@ static bool visual_preference(const char *key) {
                                "reduce-transparency",
                                "twelve-hour",
                                "bar-date",
+                               "bar-metrics",
                                "battery-percent",
                                "compact-bar",
                                "low-power",

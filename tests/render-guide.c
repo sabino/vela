@@ -42,6 +42,9 @@ static void sample_time(void) {
   strcpy(day, "Monday");
   strcpy(mon, "December");
   capacity = 83;
+  pressure.ram = 54;
+  pressure.cpu = 8;
+  pressure.disk = 2;
   charging = false;
   strcpy(status, "Discharging");
   bright = 1350;
@@ -122,11 +125,26 @@ int main(void) {
   shot(CALC, "calculator");
   shot(GAMES, "collection");
   shot(SHORTCUTS, "shortcuts");
-  struct win browser = {.minimized = true, .serial = 31, .used = ++tasks.order};
+  struct win browser = {.minimized = true, .browser = true, .serial = 31, .used = ++tasks.order};
   strcpy(browser.key, "browser");
+  const char *browser_sample = getenv("BROWSER_SAMPLE");
+  if (browser_sample) {
+    cairo_surface_t *img = cairo_image_surface_create_from_png(browser_sample);
+    assert(!cairo_surface_status(img));
+    cairo_surface_t *tile = preview_buffer(&browser.preview,W,H);
+    cairo_t *sample = cairo_create(tile);
+    cairo_scale(sample, cairo_image_surface_get_width(tile)/(double)W,
+                cairo_image_surface_get_height(tile)/(double)H);
+    cairo_set_source_surface(sample,img,0,-40);
+    cairo_pattern_set_filter(cairo_get_source(sample),CAIRO_FILTER_GOOD);
+    cairo_paint(sample);
+    cairo_destroy(sample);
+    cairo_surface_destroy(img);
+  }
   wins = &browser;
   shot(SWITCHER, "switcher");
   wins = NULL;
+  discard(&browser.preview);
   go(REMINDERS);
   records.which = 0;
   strcpy(records.text[0], "Pack a picnic\nFor the train");
@@ -142,6 +160,8 @@ int main(void) {
   confirm_direct = false;
   settings_section(KEYBOARD);
   save("settings-keys");
+  settings_section(BAR_SETTINGS);
+  save("settings-status");
   settings_section(CAMERA_SETTINGS);
   save("settings-camera");
   settings_section(PADLOCK);
