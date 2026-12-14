@@ -27,6 +27,21 @@ export CASCADIA_KC=/path/to/kernelcache.13G36.macho
 python3 ios-storage/prepare-growth.py /private/input --cascadia /path/to/Project-Cascadia --output /private/review
 ```
 
-The planner checks the two header copies, device and HFS geometry, free space, identities and retained chunk addresses. It validates the proposed header with iOS’s own validator. The output is private and has no write command. It does not establish that the media, backup, boot path or filesystems are healthy.
+The planner checks the two header copies, device and HFS geometry, free space, identities and retained chunk addresses. It validates the proposed header with iOS’s own validator. A request with duplicate fields, a changed starting capacity or a stale Data size is refused. Only chunks released by Data can extend Linux. The output is private and has no write command. It does not establish that the media, backup, boot path or filesystems are healthy.
+
+## Independent host check
+
+Use the same verified 32 GB Cascadia checkout to compile the read-only checker on the host. Keep the executable and reports in a private directory.
+
+```sh
+drv=/path/to/Project-Cascadia/devices/a5/patches/files/drivers/mtd/nand/apple
+cc -std=gnu11 -O2 -I"$drv" ios-storage/audit-map.c "$drv/sftl_lwvm.c" -o /private/audit-map
+/private/audit-map /private/review/from.bin /private/review/proposed.bin
+python3 ios-storage/check-plans.py /private/input --cascadia /path/to/Project-Cascadia --audit-map /private/audit-map
+```
+
+The checker uses Linux’s actual address translator to compare each 4 KiB block. It checks for duplicate addresses, moved blocks, and writes that would extend outside the released 32 MiB chunks. The last Data chunk can be only partly occupied. The checker accounts for its unused suffix and the corresponding unused space in the new final Data chunk.
+
+The test uses temporary copies. It checks the exact free-space cutoff, mismatched header copies, invalid selections, and a second increase starting from a simulated intermediate layout. **Always make a new plan from the current iPad.** Two plans that end at the same capacity can assign different physical chunks when their starting layouts differ.
 
 A real operation is a separate maintenance workflow. It needs verified recovery copies, filesystem checks, an iOS-side Data shrink, a clean iOS restart and recheck, a verified two-copy map update in a suitable maintenance boot, and an offline Linux filesystem grow. It must preserve every retained mapping. Never use a fresh installation or volume fill as an in-place upgrade. Decreasing the size of Linux needs a separate, currently unsupported workflow.

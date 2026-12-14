@@ -17,6 +17,11 @@ def require(passed, description):
 def digest(value):
     return hashlib.sha256(value).hexdigest()
 
+def unique_fields(pairs):
+    fields = dict(pairs)
+    require(len(fields) == len(pairs), 'Duplicate fields in storage request')
+    return fields
+
 def read_hfs(p):
     state = {}
     for row in p.read_text().splitlines():
@@ -42,19 +47,29 @@ def plan(inputs, lwvm):
     h=lwvm.Header(raw)
     require(h.crc_ok() and h.media_size==32000000000 and h.count==3 and h.chunk==32*MIB and h.backup_lba==8191,
             'Expected the three-volume 32 GB profile')
-    require(h.parts[2].name=='Linux', 'Not the existing Cascadia layout')
+    require([p.name for p in h.parts] == ['System', 'Data', 'Linux'],
+            'Expected System, Data and Linux in that order')
+    lwvm.check_shape(h)
     lwvm.check_ios(h,raw,'13G36')
     request = inputs/'org.cascadia.storage-request.json'
-    require(request.stat().st_size<4096, 'Invalid request length')
-    r=json.loads(request.read_text())
-    require(r.get('schema')==1 and r['model']=='iPad2,5' and r['build']=='13G36','This selection needs an iPad2,5 on 13G36')
+    require(request.is_file() and not request.is_symlink(), 'Missing or indirect storage request')
+    with request.open('rb') as f:
+        selection = f.read(4096)
+    require(0 < len(selection) < 4096, 'Invalid request length')
+    r=json.loads(selection.decode('utf-8'), object_pairs_hook=unique_fields)
+    require(isinstance(r, dict) and type(r.get('schema')) is int and
+            r['schema']==1 and r.get('model')=='iPad2,5' and r.get('build')=='13G36',
+            'This selection needs an iPad2,5 on 13G36')
     current,target=r['currentMiB'],r['targetMiB']
     require(type(current) is int and type(target) is int and
-            1024<=current<target<=28672 and (target-current)%256==0,
+            1024<=current<target<=28672 and current%32==0 and (target-current)%256==0,
             'Only growth in steps of 256 MiB is supported')
     require(h.parts[2].end-h.parts[2].start==current*MIB,'The original size changed. Refresh the picker.')
     old,free=read_hfs(inputs/'hfs.txt')
     require(h.parts[1].end-h.parts[1].start==old*BLOCK,'Data filesystem and container disagree')
+    if 'dataBlocks' in r:
+        require(type(r['dataBlocks']) is int and r['dataBlocks']==old,
+                'Data size changed. Refresh the picker.')
     need=(target-current)*(MIB//BLOCK)
     remaining=free-need
     require(remaining>=262144,'iOS would have less than 1 GiB free. Review storage and select again.')
@@ -63,9 +78,13 @@ def plan(inputs, lwvm):
     require(goal==old-need and after.crc_ok(),'Target geometry differs from the requested size')
     lwvm.check_ios(after,buf,'13G36')
     require(h.parts[0].pack()==after.parts[0].pack() and h.media_guid==after.media_guid,'System or media identity changed')
+    require(h.parts[1].start==after.parts[1].start and h.parts[2].end==after.parts[2].end
+            and after.parts[1].end==after.parts[2].start and
+            after.parts[2].end-after.parts[2].start==target*MIB, 'Volume boundary mismatch')
     used=set()
     for i in range(3):
-        require(h.parts[i].uuid==after.parts[i].uuid and h.parts[i].type==after.parts[i].type,
+        require(h.parts[i].uuid==after.parts[i].uuid and h.parts[i].type==after.parts[i].type and
+                h.parts[i].name==after.parts[i].name and h.parts[i].attr==after.parts[i].attr,
                 'Volume identity changed')
         old_map,new_map=h.chunks_of(i),after.chunks_of(i)
         for k in old_map.keys()&new_map.keys():
@@ -73,12 +92,16 @@ def plan(inputs, lwvm):
         for physical in new_map.values():
             require(physical>0 and physical not in used,'Proposed chunks overlap or cover reserved space')
             used.add(physical)
+    released = set(h.chunks_of(1).values()) - set(after.chunks_of(1).values())
+    appended = set(after.chunks_of(2).values()) - set(h.chunks_of(2).values())
+    require(released == appended and len(appended)*32 == target-current,
+            'New Linux chunks must match the released Data chunks')
     changed=sum(1 for a,b in zip(h.map,after.map) if a!=b)
     require(changed*32==target-current,'Unexpected number of relocated chunks')
     return raw,buf,dict(schema=1, stage="proposed", build="13G36", currentMiB=current,
         targetMiB=target, beforeDataBlocks=old, targetDataBlocks=goal,
         estimatedFreeBlocks=remaining, changedChunks=changed, oldSHA256=digest(raw),
-        newSHA256=digest(buf), selectionSHA256=digest(request.read_bytes()))
+        newSHA256=digest(buf), selectionSHA256=digest(selection))
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
@@ -90,7 +113,10 @@ def main():
     require(os.environ.get('CASCADIA_KC'), 'Set CASCADIA_KC to the verified local 13G36 image')
     sys.path.insert(0,str((args.cascadia/'devices/a5/tools/nand-volume').resolve(strict=True)))
     import lwvm
-    old,new,state=plan(args.input,lwvm)
+    try:
+        old,new,state=plan(args.input,lwvm)
+    except lwvm.LwvmError as e:
+        raise ValueError(str(e)) from e
     if args.output:
         args.output.mkdir(mode=0o700)
         for name,data in [('from.bin',old),('proposed.bin',new),('report.json',json.dumps(state,indent=2).encode()+b'\n')]:
