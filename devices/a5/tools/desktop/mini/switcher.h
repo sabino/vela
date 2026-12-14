@@ -160,6 +160,9 @@ static bool begin_external(const char *key) {
     return true;
   if (reuse_window(key))
     return false;
+  const char *other = other_tux_entry(key);
+  if (other && reuse_window(other))
+    return false;
   int i = 0;
   int64_t now = ms();
   for (int j = 0; j < COUNT(tasks.pending); ++j) {

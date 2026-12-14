@@ -51,8 +51,13 @@ int main(void) {
   game->game = true;
   pid_t a = game->pid, b = other->pid;
   int64_t t = ms();
+  page = HOME;
+  assert(!strcmp(starting_app(), "Game"));
+  const char *alias = other_tux_entry("desktop/supertux2.desktop");
+  assert(alias && !strcmp(alias, "desktop/supertux-screenpad.desktop"));
+  assert(!strcmp(other_tux_entry(alias), "desktop/supertux2.desktop"));
   background_step(t);
-  assert(!game->paused && game->has_window);
+  assert(!game->paused && game->has_window && !starting_app());
   foreground.active = false;
   foreground.minimized = true;
   background_step(t + 1);

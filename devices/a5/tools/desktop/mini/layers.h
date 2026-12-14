@@ -185,8 +185,9 @@ static bool edge_full;
 static void manage_edge(bool on) {
   if (offline || !sub || !shell)
     return;
-  gesture_strip(on && covered && !panel, true);
-  gesture_strip(on && covered && !panel, false);
+  bool gestures = on && covered && (!panel || panel == SYSTEM_KEYS);
+  gesture_strip(gestures, true);
+  gesture_strip(gestures, false);
   bool full = fullscreen_media();
   if (on && !edge) {
     edge_full = full;

@@ -30,7 +30,8 @@ static void retire_clients(void) {
       if (game && a->due == 0)
         game->pad_failed = true;
     } else if (p > 0 && WIFEXITED(status) && WEXITSTATUS(status) != 0 &&
-               (WEXITSTATUS(status) >= 126 || !strcmp(a->key, "browser")))
+               (a->game || WEXITSTATUS(status) >= 126 ||
+                !strcmp(a->key, "browser")))
       message("Couldn’t open the app.");
     *a = (struct app_job){0};
   }

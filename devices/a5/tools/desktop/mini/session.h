@@ -264,9 +264,11 @@ static void handle_request(int id) {
   action(id);
 }
 static void open_target(int id) {
-  if (offline)
+  if (offline) {
+    if (panel == SYSTEM_KEYS)
+      close_panel();
     action(id);
-  else
+  } else
     handle_request(id);
 }
 static void release(void *d, struct wl_buffer *b) {
@@ -525,12 +527,19 @@ static void closed(void *d, struct zwlr_layer_surface_v1 *l) { live = false; }
 static const struct zwlr_layer_surface_v1_listener layer_listener = {resize,
                                                                      closed};
 static double tx, ty, px, py;
+static bool accepts_contact(struct wl_surface *a) {
+  if (!a)
+    return false;
+  if (panel && a == overlay)
+    return true;
+  if (panel && panel != SYSTEM_KEYS)
+    return false;
+  return a == edge || a == side_strip || a == floor_strip ||
+         (!panel && a == surface);
+}
 static void down(void *d, struct wl_touch *t, uint32_t s, uint32_t time,
                  struct wl_surface *a, int id, wl_fixed_t x, wl_fixed_t y) {
-  if (finger != -1 || locked || !a ||
-      (panel ? a != overlay
-             : (a != surface && a != edge && a != side_strip &&
-                a != floor_strip)))
+  if (finger != -1 || locked || !accepts_contact(a))
     return;
   finger = id;
   tx = wl_fixed_to_double(x);
@@ -598,9 +607,7 @@ static void click(void *d, struct wl_pointer *p, uint32_t s, uint32_t time,
   if (finger >= 0 || locked || btn != 272)
     return;
   if (state) {
-    if (!pointed || (panel ? pointed != overlay
-                           : (pointed != surface && pointed != edge &&
-                              pointed != side_strip && pointed != floor_strip)))
+    if (!accepts_contact(pointed))
       return;
     if (pointed == side_strip || pointed == floor_strip) {
       start_navigation(pointed == side_strip ? NAV_LEFT : NAV_BOTTOM, px, py,

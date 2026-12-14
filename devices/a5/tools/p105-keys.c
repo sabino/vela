@@ -45,6 +45,7 @@
 #include <signal.h>
 #include <stdbool.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/prctl.h>
@@ -722,6 +723,12 @@ int main(void)
 	signal(SIGUSR1, request_wake);
 	signal(SIGUSR2, request_blank);
 	signal(SIGHUP, request_idle_lock);
+
+	/* After a large game, even the first instruction of the power-button
+	 * handler can fault behind a multi-second flash commit. This static
+	 * service maps under 300 KiB. Children do not inherit memory locks. */
+	if (mlockall(MCL_CURRENT) < 0)
+		fprintf(stderr, "p105-keys: cannot keep button handler resident: %m\n");
 
 	for (int tries = 0; (keys = find(is_buttons, path, sizeof(path))) < 0; tries++) {
 		if (tries == 30) {

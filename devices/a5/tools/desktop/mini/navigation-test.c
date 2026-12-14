@@ -202,6 +202,22 @@ static void gesture_checks(void) {
   finger_tap(SWITCH_CONFIRM);
   rebuild_tasks();
   assert(!tasks.total && page == HOME);
+  // The external keyboard occupies a small surface. A swipe from its own
+  // last row must not type a space or disappear into the app beneath it.
+  int old_h = H;
+  H -= keyboard_height();
+  show_panel(SYSTEM_KEYS, false);
+  assert(panel == SYSTEM_KEYS);
+  int bottom = keyboard_height();
+  now = ms();
+  begin(W * .5, bottom - 4);
+  assert(navigation.edge == NAV_BOTTOM && pressed == -1);
+  motion(W * .5, bottom - 111);
+  navigation_end(W * .5, bottom - 165, false, now + 355);
+  assert(page == SWITCHER && !panel && !navigation.edge);
+  H = old_h;
+  go(HOME);
+  now = ms();
   assert(start_navigation(NAV_BOTTOM, W * .5, H - 1, now));
   navigation_end(W * .5, H - 141, false, now + 358);
   assert(page == SWITCHER);

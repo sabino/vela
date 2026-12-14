@@ -131,6 +131,13 @@ sh -n "$work/autostart"
 if ! cmp -s "$work/autostart" /etc/xdg/labwc/autostart; then
     put "$work/autostart" etc/xdg/labwc/autostart 755
 fi
+rc=/etc/xdg/labwc/rc.xml
+if [ -s "$rc" ] && [ ! -L "$rc" ] && [ -f "$rc" ]; then
+    sh files/usr/local/libexec/mini-autostart --browser-rule <"$rc" >"$work/rc.xml"
+    if ! cmp -s "$work/rc.xml" "$rc"; then
+        put "$work/rc.xml" etc/xdg/labwc/rc.xml "$(stat -c %a "$rc")"
+    fi
+fi
 (umask 022; mkdir -p /etc/cascadia)
 # Give command-line sessions a working, ordinary project owned by the assistant user.
 if [ ! -e /home/mini/Projects/AGENTS.md ]; then

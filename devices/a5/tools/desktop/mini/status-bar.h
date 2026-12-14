@@ -134,11 +134,11 @@ static void status_paint(int w, int h) {
       if (meter.percent)
         box(cx, mid - 2.5, .85 * meter.percent, 5, 2.5, ink, 1);
     }
-  } else if (browser_starting()) {
+  } else if (starting_app()) {
     int cx = w / 2;
     box(cx - 88, mid - 15, 176, 30, 15, ink, .09);
     ring(cx - 68, mid, 6, 1.9, .72, ink, 1);
-    txt(cx + 10, mid, 14, 610, ink, C, 145, "Opening Browser…");
+    txt(cx + 10, mid, 14, 610, ink, C, 145, fmt("Opening %s…", starting_app()));
   } else if (!compact_bar) {
     int cx = w / 2;
     if (!home) {
@@ -175,8 +175,9 @@ static void status_paint(int w, int h) {
 static void paint_status(bool force) {
   if (!edge || !bar_width || !bar_height || locked || offline)
     return;
+  const char *pending = starting_app();
   unsigned id =
-      (browser_starting() ? 113387u : 0) + tm.tm_min + tm.tm_hour * 60 +
+      (pending ? (unsigned)*pending * 113387u : 0) + tm.tm_min + tm.tm_hour * 60 +
       2031 * page + 39191u * home_style() + 12447 * show_percent +
       110 * show_date + 1122 * compact_bar + capacity * 107 + 437 * connected +
       811 * charging + 711 * rot + 43991 * covered + 391 * voice.active +
@@ -208,7 +209,7 @@ static void tap_status(double x) {
   if (locked)
     return;
   if (fullscreen_media() || meter.until ||
-      (browser_starting() && fabs(x - W * .5) < 96))
+      (starting_app() && fabs(x - W * .5) < 96))
     return;
   if (x <= (show_date && !compact_bar ? 212 : 100)) {
     handle_request(CLOCK);

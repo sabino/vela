@@ -2,6 +2,29 @@
 # Transform labwc's own startup file, preserving the boot and power services
 # and local customizations. The Vela session owns the status area and backdrop.
 set -eu
+if [ "${1:-}" = --browser-rule ]; then
+    # Keep the distribution's decoration preference for all other programs.
+    # Preserve custom rules and skip unfamiliar XML layouts.
+    awk '
+      { line[NR] = $0 }
+      /vela-browser/ { configured = 1 }
+      /<windowRules([ >]|$)/ { rules++ }
+      /^[[:space:]]*<\/windowRules>[[:space:]]*$/ { close_rules = NR }
+      /^[[:space:]]*<\/labwc_config>[[:space:]]*$/ { root = NR }
+      END {
+        at = !configured && root && rules < 2 ? (rules ? close_rules : root) : 0
+        for (i=1; i<=NR; i++) {
+          if (i == at) {
+            if (!rules) print "  <windowRules>"
+            print "    <windowRule identifier=\"vela-browser\" serverDecoration=\"no\"><action name=\"Maximize\"/></windowRule>"
+            if (!rules) print "  </windowRules>"
+          }
+          print line[i]
+        }
+      }
+    '
+    exit 0
+fi
 sed -e 's@^if \[ -f /usr/share/backgrounds/cascadia/stars\.png \]; then$@if [ -x /usr/local/bin/cascadia-mini ]; then@' \
     -e 's@^if \[ -x /usr/local/bin/cascadia-osd-feed \] .*; then$@if [ -x /usr/local/sbin/cascadia-osd-keys ]; then@' \
     -e 's@^[[:space:]]*swaybg .*@: # Vela paints the wallpaper@' \

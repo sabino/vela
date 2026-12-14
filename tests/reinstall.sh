@@ -24,6 +24,15 @@ fi
 echo keep-existing-setting
 START
 cp /etc/xdg/labwc/autostart /expected
+cat >/etc/xdg/labwc/rc.xml <<'ENDRULE'
+<labwc_config>
+  <core><decoration>server</decoration></core>
+  <windowRules>
+    <windowRule identifier="other" serverDecoration="yes"/>
+  </windowRules>
+</labwc_config>
+ENDRULE
+cp /etc/xdg/labwc/rc.xml /expected-rc
 cd /fixture
 mkdir -p files/usr/local/bin files/usr/local/libexec files/usr/local/share/vela files/usr/local/share/cascadia-mini files/etc/codex/skills
 cp /helpers/install /helpers/restore /helpers/AGENTS-template .
@@ -58,6 +67,9 @@ test -s /home/mini/Projects/AGENTS.md
 deploy
 test ! -e "$legacy"
 test ! -s "$backup/files"
+test "$(grep -c 'identifier="vela-browser" serverDecoration="no"' /etc/xdg/labwc/rc.xml)" = 1
+test "$(grep -c '<windowRules>' /etc/xdg/labwc/rc.xml)" = 1
+grep -q 'identifier="other"' /etc/xdg/labwc/rc.xml
 # Repair the identical forwarder left by an older repeated installation.
 mkdir -p /usr/local/libexec
 cp "$settings" "$legacy"
@@ -77,6 +89,7 @@ test "$("$settings")" = stock
 test ! -e "$legacy"
 sh "$first/restore"
 cmp /expected /etc/xdg/labwc/autostart
+cmp /expected-rc /etc/xdg/labwc/rc.xml
 test -s /home/mini/Projects/AGENTS.md
 echo "PASS fresh install, idempotent reinstall, Settings fallback repair and recovery"
 GUEST

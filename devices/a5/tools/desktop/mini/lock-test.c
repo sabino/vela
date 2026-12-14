@@ -40,9 +40,33 @@ static void sweep_test(void) {
   assert(!legend_signature(&s, 1125));
   cairo_surface_destroy(s.letters);
 }
+static void options_test(void) {
+  struct screen s = {0};
+  char dir[] = "./options-XXXXXX";
+  assert(mkdtemp(dir));
+  struct pollfd p = {.fd = watch_options(&s, dir), .events = POLLIN};
+  assert(p.fd >= 0 && s.options.watched && s.options.changed);
+  int fd = open(dir, O_RDONLY | O_DIRECTORY);
+  assert(fd >= 0);
+  s.options.changed = false;
+  s.next_refresh = 99;
+  int temp = openat(fd, ".work", O_CREAT | O_WRONLY, 0600);
+  assert(temp >= 0 && close(temp) == 0 && poll(&p, 1, 1000) > 0);
+  options_event(&s, &p);
+  assert(!s.options.changed && s.next_refresh == 99);
+  assert(!renameat(fd, ".work", fd, "lock-design"));
+  assert(poll(&p, 1, 1000) > 0);
+  options_event(&s, &p);
+  assert(s.options.changed && !s.next_refresh);
+  assert(!unlinkat(fd, "lock-design", 0) && !close(fd) && !rmdir(dir));
+  assert(poll(&p, 1, 1000) > 0);
+  options_event(&s, &p);
+  assert(!s.options.watched && p.fd < 0);
+}
 int main(void) {
   inter();
   sweep_test();
+  options_test();
   assert(DEFAULT_VISIBLE_MS == 10000);
   for (int portrait = 0; portrait < 2; portrait++) {
     struct screen s = {.preview = true,

@@ -3,6 +3,7 @@
 #include "foreign.h"
 #include "layer-shell.h"
 #include "paint.h"
+#include "residency.h"
 #include <errno.h>
 #include <math.h>
 #include <poll.h>
@@ -25,7 +26,7 @@
 #define LOCK "/run/cascadia-screen-locked"
 #define CONFIG "/etc/cascadia"
 #define VELA_SERIES "1.4"
-#define VELA_VERSION VELA_SERIES ".0"
+#define VELA_VERSION VELA_SERIES ".1"
 #define WHITE 0xffffff
 #define INK 0x151518
 #define MUTED 0x67676e
@@ -1478,7 +1479,10 @@ static void begin(double x, double y) {
   stop_tour();
   press_x = x;
   press_y = y;
-  if (y >= H - FLOOR_BAND && start_navigation(NAV_BOTTOM, x, y, ms()))
+  // External keyboards have their own bottom-anchored surface. Its input
+  // coordinates start at the top of the keyboard, not the desktop.
+  int bottom = panel == SYSTEM_KEYS ? keyboard_height() : H;
+  if (y >= bottom - FLOOR_BAND && start_navigation(NAV_BOTTOM, x, y, ms()))
     return;
   if (x < SIDE_BAND && start_navigation(NAV_LEFT, x, y, ms()))
     return;
@@ -1777,6 +1781,8 @@ int main(int argc, char **argv) {
   if (!offline && argc > 1)
     return send_request(!strcmp(argv[1], "motion") ? PREVIEW_MOTION
                                                    : lookup(argv[1]));
+  if (!offline)
+    retain_controls();
   // P105 Mesa can sample the native, clamped, single-level RGBA surfaces
   // directly. Set this before font or driver startup, never in a drawing
   // callback. Honor explicit settings and do not change other applications.

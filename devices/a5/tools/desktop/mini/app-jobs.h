@@ -17,10 +17,25 @@ static struct app_job *client_for(const char *key) {
       return &clients[j];
   return NULL;
 }
-static bool browser_starting(void) {
-  struct app_job *a = client_for("browser");
-  return a && !a->has_window && !covered && !panel &&
-         (page == HOME || page == STORE || page == LIBRARY || page == CODEX);
+static const char *other_tux_entry(const char *key) {
+  const char *touch = "desktop/supertux-screenpad.desktop";
+  const char *keys = "desktop/supertux2.desktop";
+  return !strcmp(key, touch) ? keys : !strcmp(key, keys) ? touch : NULL;
+}
+static const char *starting_app(void) {
+  if (covered || panel || (page != HOME && page != STORE && page != LIBRARY &&
+                           page != CODEX && page != GAMES))
+    return NULL;
+  for (int i = 0; i < COUNT(clients); ++i) {
+    struct app_job *a = clients + i;
+    if (!a->pid || a->has_window)
+      continue;
+    if (!strcmp(a->key, "browser"))
+      return "Browser";
+    if (a->game)
+      return other_tux_entry(a->key) ? "SuperTux" : "Game";
+  }
+  return NULL;
 }
 static int client_pidfd(pid_t p) {
 #ifdef SYS_pidfd_open
@@ -61,9 +76,14 @@ static int open_desktop_file(const char *file) {
     g_free(path);
     if (ok) {
       const char *game = direct_game(file);
-      if (game)
+      if (game) {
+        // SDL's automatic driver selection can try X11 on a Wayland-only
+        // Cascadia session even with XDG_SESSION_TYPE set to wayland.
+        if (getenv("WAYLAND_DISPLAY"))
+          setenv("SDL_VIDEODRIVER", "wayland", 1);
+        (void)!nice(2);
         execl(game, game, (char *)NULL);
-      else
+      } else
         execl("/usr/bin/gtk-launch", "gtk-launch", file, (char *)NULL);
       return 126;
     }
@@ -90,9 +110,12 @@ static void launch(const char *prog, const char *arg) {
     snprintf(key, sizeof key, "desktop/%s", arg);
   if (!strcmp(prog, "vela-open") && arg)
     snprintf(key, sizeof key, "my/%s", arg);
-  if ((browser || pad || game) && client_for(key)) {
+  const char *other = game ? other_tux_entry(key) : NULL;
+  if (((browser || pad || game) && client_for(key)) ||
+      (other && client_for(other))) {
     if (!pad)
       message("Already starting or closing…");
+    clear_launch(key);
     return;
   }
   struct app_job *slot = NULL;
@@ -103,12 +126,17 @@ static void launch(const char *prog, const char *arg) {
     }
   if (!slot) {
     message("Close an app to launch another.");
+    clear_launch(key);
     return;
   }
   if (browser || game) {
     long k = available_memory_kib();
-    if (k >= 0 && k < (browser ? 164 : 100) * 1024L) {
+    // SuperTux can consume ~180 MiB including its GPU allocations before
+    // the first window maps. A paused game still occupies its memory.
+    long need = other ? 232 : browser ? 164 : 100;
+    if (k >= 0 && k < need * 1024L) {
       message("Close an unused app to free memory.");
+      clear_launch(key);
       return;
     }
   }
@@ -158,6 +186,7 @@ static void launch(const char *prog, const char *arg) {
   g_strfreev(env);
   if (pid < 0) {
     message("Couldn’t start the app.");
+    clear_launch(key);
     return;
   }
   *slot = (struct app_job){

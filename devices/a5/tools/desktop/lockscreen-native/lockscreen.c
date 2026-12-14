@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -20,6 +21,7 @@
 
 #include "layer-shell.h"
 #include "../mini/paint.h"
+#include "../mini/residency.h"
 
 #define LOCKED "/run/cascadia-screen-locked"
 #define READY "/run/cascadia-lock-ready"
@@ -60,6 +62,10 @@ struct screen {
     unsigned int seat_id;
     bool resident, preview, powered, live, dragging, tracking, touch_active;
     int wall;
+    struct {
+        bool watched, changed, twelve, dim, reduce, low;
+        int design, appearance, night_from, night_until;
+    } options;
     bool night;
     bool glass, dim, reduce, charging, dirty, slider_dirty, painted, reported;
     double first_x, first_y, x, y, travel, return_from;
@@ -233,50 +239,126 @@ static void render_plate(struct screen *s)
         s->buffers[i].full = true;
 }
 
+// Read the local options when they change. Power button events and the clock
+// tick should not have to wait for flash during a game or video save.
+static int option(const char *path, int fallback)
+{
+    char raw[24];
+    read_text(path, raw, sizeof(raw));
+    return *raw ? atoi(raw) : fallback;
+}
+
+static void read_options(struct screen *s)
+{
+    read_text(NAME, s->name, sizeof(s->name));
+    if (!s->name[0])
+        strcpy(s->name, "Vela");
+    s->wall = option("/etc/cascadia/wallpaper", 1);
+    s->options.twelve = option("/etc/cascadia/twelve-hour", 0) == 1;
+    s->options.design = option("/etc/cascadia/lock-design", 0);
+    s->options.dim = option("/etc/cascadia/dim-wallpaper", 0) == 1;
+    s->options.reduce = option("/etc/cascadia/reduce-motion", 0) == 1;
+    s->options.low = option("/etc/cascadia/low-power", 0) == 1;
+    s->options.appearance = option("/etc/cascadia/appearance", 0);
+    s->options.night_from = option("/etc/cascadia/dark-from", 19);
+    s->options.night_until = option("/etc/cascadia/dark-until", 7);
+    s->visible_ms = read_visible_ms();
+    s->options.changed = true;
+}
+
+static bool visual_option(const char *name)
+{
+    static const char *files[] = {
+        "lock-screen-name", "lock-screen-timeout-seconds", "wallpaper",
+        "twelve-hour", "lock-design", "dim-wallpaper", "reduce-motion",
+        "low-power", "appearance", "dark-from", "dark-until",
+    };
+    for (size_t i = 0; i < sizeof(files) / sizeof(*files); ++i)
+        if (!strcmp(files[i], name))
+            return true;
+    return false;
+}
+
+static int watch_options(struct screen *s, const char *directory)
+{
+    int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    if (inotify_add_watch(fd, directory, IN_CLOSE_WRITE | IN_MOVED_TO |
+                          IN_MOVED_FROM | IN_DELETE | IN_DELETE_SELF | IN_MOVE_SELF) < 0) {
+        close(fd);
+        return -1;
+    }
+    read_options(s);
+    s->options.watched = true;
+    return fd;
+}
+
+static void options_event(struct screen *s, struct pollfd *source)
+{
+    union {
+        struct inotify_event aligned;
+        char data[2048];
+    } buffer;
+    bool changed = false;
+    ssize_t count;
+    while ((count = read(source->fd, buffer.data, sizeof(buffer.data))) > 0) {
+        for (size_t at = 0; at < (size_t)count;) {
+            const struct inotify_event *event = (void *)(buffer.data + at);
+            at += sizeof(*event) + event->len;
+            if (event->mask & (IN_IGNORED | IN_MOVE_SELF | IN_DELETE_SELF))
+                s->options.watched = false;
+            if ((event->mask & IN_Q_OVERFLOW) || (event->len && visual_option(event->name)))
+                changed = true;
+        }
+    }
+    if (!s->options.watched || (source->revents & (POLLHUP | POLLERR | POLLNVAL)) ||
+        (count < 0 && errno != EAGAIN && errno != EINTR)) {
+        close(source->fd);
+        source->fd = -1;
+        s->options.watched = false;
+    }
+    if (changed && s->options.watched)
+        read_options(s);
+    if (changed || !s->options.watched)
+        s->next_refresh = 0;
+}
+
 static void refresh(struct screen *s, int64_t now)
 {
-    char name[256], clock[16], date[80], raw[24];
+    char clock[16], date[80], raw[24];
     time_t wall = time(NULL);
     struct tm local;
     localtime_r(&wall, &local);
-    read_text("/etc/cascadia/twelve-hour",raw,sizeof(raw));
-    strftime(clock, sizeof(clock), raw[0]=='1'?"%I:%M":"%H:%M", &local);
-    if(raw[0]=='1' && *clock=='0') memmove(clock,clock+1,strlen(clock));
+    if (!s->options.watched)
+        read_options(s);
+    strftime(clock, sizeof(clock), s->options.twelve ? "%I:%M" : "%H:%M", &local);
+    if (s->options.twelve && *clock == '0')
+        memmove(clock, clock + 1, strlen(clock));
     strftime(date, sizeof(date), "%A, %d %B", &local);
-    read_text(NAME, name, sizeof(name));
-    if (!name[0])
-        strcpy(name, "Vela");
     read_text(CAPACITY, raw, sizeof(raw));
     int capacity = raw[0] ? (int)clamp(atoi(raw), 0, 100) : -1;
     read_text(STATUS, raw, sizeof(raw));
     bool charging = !strcmp(raw, "Charging");
-    read_text("/etc/cascadia/lock-design",raw,sizeof(raw));
-    int mode=atoi(raw);
-    bool glass=mode==1||(mode==0&&!charging);
-    read_text("/etc/cascadia/reduce-motion",raw,sizeof(raw));
-    bool reduce=raw[0]=='1';
-    read_text("/etc/cascadia/dim-wallpaper",raw,sizeof(raw));
-    bool dim=raw[0]=='1';
-    read_text("/etc/cascadia/appearance",raw,sizeof(raw));
-    int appearance=atoi(raw);
-    read_text("/etc/cascadia/dark-from",raw,sizeof(raw));
-    int start=*raw?atoi(raw):19;
-    read_text("/etc/cascadia/dark-until",raw,sizeof(raw));
-    int end=*raw?atoi(raw):7;
-    bool night=appearance==1 || (appearance==2 && (start>end ? local.tm_hour>=start || local.tm_hour<end : local.tm_hour>=start && local.tm_hour<end));
-    read_text("/etc/cascadia/wallpaper",raw,sizeof(raw));
-    int wall_id=*raw?atoi(raw):1;
-    read_text("/etc/cascadia/low-power",raw,sizeof(raw));
-    if(raw[0]=='1')dim=reduce=true;
-    if (!s->plate || night!=s->night || wall_id!=s->wall || glass!=s->glass || dim!=s->dim || reduce!=s->reduce || capacity != s->capacity || charging != s->charging ||
-        strcmp(name, s->name) || strcmp(clock, s->clock) || strcmp(date, s->date)) {
-        strcpy(s->name, name);
+    bool glass = s->options.design == 1 || (!s->options.design && !charging);
+    bool reduce = s->options.reduce || s->options.low;
+    bool dim = s->options.dim || s->options.low;
+    int start = s->options.night_from, end = s->options.night_until;
+    bool night = s->options.appearance == 1 || (s->options.appearance == 2 &&
+        (start > end ? local.tm_hour >= start || local.tm_hour < end :
+                       local.tm_hour >= start && local.tm_hour < end));
+    if (!s->plate || s->options.changed || night != s->night || glass != s->glass ||
+        dim != s->dim || reduce != s->reduce || capacity != s->capacity ||
+        charging != s->charging || strcmp(clock, s->clock) || strcmp(date, s->date)) {
+        s->options.changed = false;
         strcpy(s->clock, clock);
         strcpy(s->date, date);
         s->capacity = capacity;
         s->charging = charging;
-        s->wall=wall_id; s->night=night;
-        s->glass=glass; s->dim=dim; s->reduce=reduce;
+        s->night = night;
+        s->glass = glass;
+        s->dim = dim;
+        s->reduce = reduce;
         if (s->width && s->height)
             render_plate(s);
         s->dirty = true;
@@ -827,7 +909,8 @@ static void sync_state(struct screen *s, bool prepare_wake)
     }
     if (powered && (!s->powered || !s->painted)) {
         int64_t now = milliseconds();
-        s->visible_ms = read_visible_ms();
+        if (!s->options.watched)
+            s->visible_ms = read_visible_ms();
         s->active_at = s->next_frame = s->glint_at = now;
         s->deadline = now + s->visible_ms;
         s->reported = false;
@@ -913,6 +996,8 @@ int main(int argc, char **argv)
     }
     if (!s.resident && !s.preview && access(LOCKED, F_OK))
         return 0;
+    if (s.resident)
+        retain_controls();
     inter();
     if (s.preview && getenv("MINI_ART")) {
         s.width=getenv("MINI_PORTRAIT")?768:1024;
@@ -941,10 +1026,12 @@ int main(int argc, char **argv)
     wl_registry_add_listener(registry, &registry_listener, &s);
     if (wl_display_roundtrip(s.display) < 0 || !s.compositor || !s.shm || !s.shell)
         return 1;
+    int changes = s.resident ? watch_options(&s, "/etc/cascadia") : -1;
     sync_state(&s, false);
     struct pollfd fds[] = {
         { .fd = wl_display_get_fd(s.display), .events = POLLIN },
         { .fd = s.resident ? STDIN_FILENO : -1, .events = POLLIN },
+        { .fd = changes, .events = POLLIN },
     };
     while (s.live) {
         if (wl_display_dispatch_pending(s.display) < 0)
@@ -956,7 +1043,7 @@ int main(int argc, char **argv)
                 break;
             fds[0].events |= POLLOUT;
         }
-        int n = poll(fds, 2, timeout);
+        int n = poll(fds, 3, timeout);
         if (n < 0) {
             if (errno == EINTR)
                 continue;
@@ -964,6 +1051,8 @@ int main(int argc, char **argv)
         }
         if (fds[1].revents & (POLLHUP | POLLERR | POLLNVAL))
             break;
+        if (fds[2].revents)
+            options_event(&s, &fds[2]);
         if (fds[1].revents & POLLIN) {
             char events[64];
             ssize_t count = read(STDIN_FILENO, events, sizeof(events));
@@ -975,6 +1064,8 @@ int main(int argc, char **argv)
             if (wl_display_dispatch(s.display) < 0)
                 break;
     }
+    if (fds[2].fd >= 0)
+        close(fds[2].fd);
     hide(&s);
     if(s.letters)cairo_surface_destroy(s.letters);
     if (!s.preview)
