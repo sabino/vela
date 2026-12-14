@@ -43,7 +43,7 @@ static const struct tip {
      "Open Codex", CODEX, CODEX},
     {"Take a photo",
      "Choose a lens. Tap the 1× button to zoom, or set a short shutter timer. "
-     "Find your photos and silent clips in Photos.",
+     "Record video with sound and play it back in Photos.",
      "Open Photos", CAMERA, PHOTOS},
     {"Move between windows",
      "Tap Home to minimize a Linux window. Use the taskbar over a window or "

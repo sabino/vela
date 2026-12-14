@@ -24,7 +24,13 @@ const api=http.createServer((req,res)=>{
     if(turns===3)assert(body.includes('Opening Calculator'))
     if(turns===4)assert(body.includes('Check tablet battery'))
     if(turns===5)assert(body.includes('Open IDs') && body.includes('Battery'))
-    const item=turns===4?{type:'function_call',name:'vela_device',call_id:'voiceStatus',
+    const shell=tools.includes('"exec_command"')?'exec_command':'shell_command'
+    if(turns===6)assert(body.includes('direct file and network access') && tools.includes(shell))
+    if(turns===7)assert(body.includes('function_call_output'))
+    const item=turns===6?{type:'function_call',name:shell,call_id:'write',
+      arguments:JSON.stringify({[shell==='exec_command'?'cmd':'command']:'echo mini-armv7 > arm-test.txt'})}:
+      turns===7?{type:'message',role:'assistant',id:'written',content:[{type:'output_text',text:'Fixture complete'}]}:
+      turns===4?{type:'function_call',name:'vela_device',call_id:'voiceStatus',
       arguments:JSON.stringify({action:'status',value:''})}:turns<=2?{type:'function_call',name:'vela_device',call_id:'op'+turns,
       arguments:JSON.stringify(turns===1?{action:'status',value:''}:{action:'open',value:'calculator'})}:
       {type:'message',role:'assistant',id:'r3',content:[{type:'output_text',text:turns===5?'Checked':'Opened'}]}
@@ -85,6 +91,9 @@ api.listen(0,'127.0.0.1',async()=>{
     stdout('PASS voice handoff ran the Vela device tool and returned battery state')
     assert.deepEqual(fs.readFileSync(path.join(dir,'result.pcm')),pcm)
     stdout('PASS 4800 PCM bytes returned through local realtime WebSocket')
+    await client('direct')
+    assert.equal(turns,7)
+    assert.equal(fs.readFileSync(path.join(dir,'arm-test.txt'),'utf8'),'mini-armv7\n')
   }finally{
     for(const s of ws.clients)s.terminate()
     ws.close();api.close()

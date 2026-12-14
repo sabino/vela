@@ -22,6 +22,9 @@ export ALSA_CONFIG_PATH=/tmp/voice.conf
 timeout 15 arecord -q -D plughw:iPadMiniMic,0 -f S16_LE -r 24000 -c 1 -t raw --buffer-time=120000 -d 1 >/tmp/voice.pcm
 test "$(stat -c %s /tmp/voice.pcm)" = 48000
 timeout 15 aplay -q -D default -f S16_LE -r 24000 -c 1 -t raw --buffer-time=120000 </tmp/voice.pcm
+timeout 15 arecord -q -D plughw:iPadMiniMic,0 -f S16_LE -r 24000 -c 1 -t raw --buffer-time=240000 --period-time=20000 -d 1 >/tmp/movie.pcm
+test "$(stat -c %s /tmp/movie.pcm)" = 48000
+timeout 15 aplay -q -D default -f S16_LE -r 24000 -c 1 -t raw --buffer-time=120000 --period-time=20000 </tmp/movie.pcm
 timeout 15 arecord -q -D plughw:iPadMiniMic,0 -f S16_LE -r 16000 -c 1 -d 8 -t wav >/tmp/clip.wav
 test "$(head -c 4 /tmp/clip.wav)" = RIFF
 test "$(stat -c %s /tmp/clip.wav)" = 256044

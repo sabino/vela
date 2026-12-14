@@ -18,10 +18,11 @@ case "$1" in
   login) run login --device-auth || : ;;
   status) run login status || : ;;
   logout) run logout || : ;;
-  new|resume)
+  new|resume|direct-new|direct-resume)
     if run login status >/dev/null 2>&1; then
-        if [ "$1" = resume ]; then set -- resume; else set --; fi
-        if run --sandbox workspace-write --ask-for-approval on-request "$@"; then exit 0; fi
+        case "$1" in direct-*) mode=danger-full-access ;; *) mode=workspace-write ;; esac
+        case "$1" in *resume) set -- resume ;; *) set -- ;; esac
+        if run --sandbox "$mode" --ask-for-approval on-request "$@"; then exit 0; fi
     else
         printf '\nTo use Codex, open Sign in with device code on the Codex screen.\n'
     fi ;;

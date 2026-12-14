@@ -2,18 +2,62 @@
 # A live-kernel, offline check. No account, device or network operations.
 set -eu
 if [ "$(id -u)" -eq 0 ]; then
+    if [ "$(cat /etc/cascadia/codex-direct 2>/dev/null || :)" = 1 ]; then
+        exec su -s /bin/sh -c '/usr/local/bin/mini-check --direct' codexmini
+    fi
     exec su -s /bin/sh -c /usr/local/bin/mini-check codexmini
 fi
 test "$(id -un)" = codexmini
 umask 077
-scratch=$(mktemp -d /home/mini/.mini-check-XXXXXX)
-trap 'rm -rf "$scratch"' EXIT
-mkdir "$scratch/work" "$scratch/state"
+if [ "${1:-}" = --direct ]; then
+    scratch=$(mktemp -d /tmp/mini-check.XXXXXX)
+else
+    # /tmp can be writable in workspace-write. Keep the escape test outside it.
+    scratch=$(mktemp -d /home/mini/.mini-check-XXXXXX)
+fi
+child=
+cleanup(){
+    if [ -n "$child" ];then
+        kill "$child" 2>/dev/null || :
+        wait "$child" 2>/dev/null || :
+    fi
+    rm -rf "$scratch"
+}
+trap cleanup EXIT
+mkdir "$scratch/work" "$scratch/state" "$scratch/tmp"
 cd "$scratch/work"
 run() {
-    env -i HOME="$scratch" CODEX_HOME="$scratch/state" PATH=/usr/local/bin:/usr/bin:/bin         USER=codexmini SHELL=/bin/sh LANG=C.UTF-8 TOKIO_WORKER_THREADS=2         /usr/local/bin/codex "$@"
+    env -i HOME="$scratch" CODEX_HOME="$scratch/state" TMPDIR="$scratch/tmp" PATH=/usr/local/bin:/usr/bin:/bin \
+        USER=codexmini SHELL=/bin/sh LANG=C.UTF-8 TOKIO_WORKER_THREADS=2 \
+        /usr/local/bin/codex "$@"
 }
 run --version
+if [ "${1:-}" = --direct ]; then
+    test -w /home/mini/Projects
+    test "$(id -u)" != 0
+    # Use a fresh, signed-out app-server. The disposable command exercises
+    # the configured shell path and never contacts a model provider.
+    mkfifo "$scratch/in" "$scratch/out"
+    env -i HOME="$scratch" CODEX_HOME="$scratch/state" TMPDIR="$scratch/tmp" PATH=/usr/local/bin:/usr/bin:/bin \
+        USER=codexmini SHELL=/bin/sh LANG=C.UTF-8 TOKIO_WORKER_THREADS=2 \
+        /usr/local/bin/codex app-server <"$scratch/in" >"$scratch/out" 2>/dev/null &
+    child=$!
+    exec 4>"$scratch/in" 5<"$scratch/out"
+    printf '%s\n' '{"id":1,"method":"initialize","params":{"clientInfo":{"name":"vela-check","title":"Vela","version":"1.3.0"}}}' >&4
+    while IFS= read -r -t 20 line <&5; do
+        case "$line" in
+          *'"id":1,'*|*'"id":1}'*)
+              printf '%s\n' '{"method":"initialized"}' >&4
+              printf '{"id":2,"method":"command/exec","params":{"command":["/bin/sh","-ec","printf ok > direct"],"cwd":"%s/work","timeoutMs":5000,"sandboxPolicy":{"type":"dangerFullAccess"}}}\n' "$scratch" >&4 ;;
+          *'"id":2,'*|*'"id":2}'*)
+              case "$line" in *'"exitCode":0'*) break ;; *) exit 1 ;; esac ;;
+        esac
+    done
+    exec 4>&- 5<&-
+    test -f direct && test "$(cat direct)" = ok || exit 1
+    echo 'Direct project shell check passed.'
+    exit 0
+fi
 run sandbox -- /bin/sh -ec 'grep -q "^Seccomp:[[:space:]]*2$" /proc/self/status; ! touch blocked 2>/dev/null'
 test ! -e blocked
 run sandbox -c 'sandbox_mode="workspace-write"' -- /bin/sh -ec 'echo ok > allowed; ! touch ../blocked 2>/dev/null'

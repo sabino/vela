@@ -13,7 +13,7 @@
   F(glEnable) F(glEnableVertexAttribArray) F(glGenTextures) \
   F(glGetError) F(glGetProgramiv) F(glGetShaderiv) \
   F(glGetString) F(glGetUniformLocation) F(glLinkProgram) \
-  F(glScissor) F(glShaderSource) F(glTexImage2D) \
+  F(glScissor) F(glShaderSource) F(glTexImage2D) F(glTexSubImage2D) \
   F(glTexParameteri) F(glUniform1f) F(glUseProgram) \
   F(glVertexAttribPointer) F(glViewport)
 

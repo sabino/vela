@@ -26,6 +26,10 @@ cp "$b/arm/"*.pkg "$b/arm/share/"
 "$m/arm-test.sh"
 tests/apps.sh
 tests/local-media.sh
+tests/film.sh
+tests/camera-stream.sh
+tests/drawing.sh
+tests/connections.sh
 scripts/companion-build.sh
 scripts/touch-build.sh
 tests/integration.sh

@@ -93,10 +93,11 @@ static void status_paint(int w, int h) {
     ring(net - 27, mid - 2, 4, 1.7, 1, ink, 1);
     box(net - 33, mid - 1, 12, 8, 2, ink, 1);
   }
-  if (cam.active)
+  if (camera_indicator())
     dot(net - 49, mid, 4.5, 0x30d158, 1);
-  if (audio.recording || chat.task == CAPTURE || voice.active)
-    dot(net - 49, mid, 4.5, 0xff9700, 1);
+  if (audio.recording || chat.task == CAPTURE || voice.active ||
+      recording_clip())
+    dot(net - (camera_indicator() ? 62 : 49), mid, 4.5, 0xff9700, 1);
   if (!compact_bar) {
     int cx = w / 2;
     if (!home) {
@@ -127,8 +128,8 @@ static void paint_status(bool force) {
                 1122 * compact_bar + capacity * 107 + 437 * connected +
                 811 * charging + 711 * rot + 43991 * covered +
                 391 * voice.active + 237 * audio.recording +
-                31 * (chat.task == CAPTURE) + 1097 * cam.active +
-                435 * (photos.index >= 0);
+                31 * (chat.task == CAPTURE) + 1097 * camera_indicator() +
+                2053 * recording_clip() + 435 * (photos.index >= 0);
   if (!force && id == bar_serial)
     return;
   bar_serial = id;

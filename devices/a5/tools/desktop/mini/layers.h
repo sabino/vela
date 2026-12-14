@@ -27,6 +27,7 @@ static void drop_slice(struct slice *s) {
   *s = (struct slice){0};
 }
 static void unmap_overlay(void) {
+  sync_bubble(true);
   drop_slice(&pop.feedback);
   drop_slice(&pop.keys);
   drop_slice(&pop.head);
@@ -208,7 +209,7 @@ static void show_panel(int kind, bool drag) {
     sound_stop();
   if (cam.active)
     camera_end();
-  photos.playing = false;
+  pause_movie();
   panel = kind;
   pressed = key_focus = -1;
   nh = 0;
@@ -362,6 +363,49 @@ static bool create_slice(struct slice *s, struct frame *f, int x, int y, int w,
   s->h = h;
   return buffer_create(f, w, h, true);
 }
+// A single tiny subsurface works with both GLES and the software renderer.
+// Its input region stays empty, so the original key retains touch focus.
+static struct slice preview_layer;
+static unsigned preview_revision;
+static struct wl_surface *preview_parent;
+static void sync_bubble(bool clear) {
+  if (clear)
+    preview_clear();
+  if (offline)
+    return;
+  struct wl_surface *parent = panel ? overlay : surface;
+  if (!sub || !parent || !preview_visible() ||
+      (panel && (pop.animate || hide_keys))) {
+    drop_slice(&preview_layer);
+    preview_parent = NULL;
+    return;
+  }
+  if (preview_parent != parent)
+    drop_slice(&preview_layer);
+  if (preview_layer.surface && preview_revision == bubble.revision)
+    return;
+  struct frame f = {0};
+  if (!buffer_create(&f, bubble.w, bubble.h, true))
+    return;
+  if (!preview_layer.surface) {
+    preview_layer.surface = wl_compositor_create_surface(compositor);
+    preview_layer.sub =
+        wl_subcompositor_get_subsurface(sub, preview_layer.surface, parent);
+    struct wl_region *r = wl_compositor_create_region(compositor);
+    wl_surface_set_input_region(preview_layer.surface, r);
+    wl_region_destroy(r);
+  }
+  preview_parent = parent;
+  preview_revision = bubble.revision;
+  wl_subsurface_set_position(preview_layer.sub, bubble.x, bubble.y);
+  int n = nh;
+  draw_start(f.image);
+  cairo_translate(g, -bubble.x, -bubble.y);
+  preview_paint();
+  draw_end();
+  nh = n;
+  attach_frame(preview_layer.surface, &f, bubble.w, bubble.h);
+}
 static bool panel_content(void) {
   struct frame f = {0};
   layer_paint = true;
@@ -410,7 +454,8 @@ static bool panel_content(void) {
   return true;
 }
 static void panel_feedback(void) {
-  if (pressed >= 0 && pressed != BRIGHT && pressed != VOL_SLIDER && !pop.drag) {
+  if (!preview_visible() && pressed >= 0 && pressed != BRIGHT &&
+      pressed != VOL_SLIDER && !pop.drag) {
     for (int i = nh - 1; i >= 0; i--) {
       struct Hit a = hits[i];
       if (a.id != pressed || press_x < a.x || press_x >= a.x + a.w ||

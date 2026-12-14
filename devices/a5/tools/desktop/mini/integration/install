@@ -11,7 +11,13 @@ sha256sum -cs SHA256SUMS
 # Verify the ARM dynamic linker and render path without touching the active seat.
 work=$(mktemp -d /tmp/mini-preflight.XXXXXX)
 trap 'rm -rf "$work"' EXIT
-if [ -f files/usr/local/bin/codex ]; then
+if [ -s required-cli ]; then
+    test -x /usr/local/bin/codex && test ! -L /usr/local/bin/codex &&
+        sha256sum -cs required-cli || {
+        echo 'This upgrade needs the matching installed CLI. Use the full Vela release.' >&2
+        exit 1
+    }
+elif [ -f files/usr/local/bin/codex ]; then
     mkdir "$work/codex" "$work/tmp"
     TMPDIR="$work/tmp" HOME="$work" CODEX_HOME="$work/codex" files/usr/local/bin/codex --version
 fi
@@ -24,14 +30,14 @@ echo 'Vela app builder and four skill files present.'
 if [ -x /usr/bin/bwrap ] && [ -r /proc/self/uid_map ] && [ -e /proc/self/ns/net ]; then
     echo 'After installation, open Codex > Account > Setup > Test workspace.'
 else
-    echo 'Shell setup incomplete. Check bubblewrap and kernel namespaces. The touch app builder is separate.'
+    echo 'Workspace sandbox unavailable. Use the touch builder or review Direct shell access in Settings > Codex.'
 fi
 if ! [ -x /usr/bin/arecord ] || ! [ -x /usr/bin/aplay ]; then
-    echo 'Voice needs the ALSA utilities.'
+    echo 'Voice and video recording need the ALSA utilities.'
 elif grep -q iPadMiniMic /proc/asound/cards 2>/dev/null; then
     echo 'iPad microphone card detected. Check capture and playback after sign-in.'
 else
-    echo 'No iPad microphone card detected. Check the P105 capture driver for voice.'
+    echo 'No iPad microphone card detected. Check the P105 capture driver for voice and video.'
 fi
 mkdir "$work/preferences"
 MINI_ART="$bundle/files/usr/local/share/cascadia-mini" MINI_CONFIG="$work/preferences" \
@@ -74,6 +80,10 @@ backup_file(){
 }
 put(){
     input=$1; f=$2; mode=$3
+    # Leave byte-identical system files alone, including the large CLI.
+    if [ -f "/$f" ] && [ ! -L "/$f" ] && [ "$(stat -c %u:%g:%a "/$f")" = "0:0:$mode" ] && cmp -s "$input" "/$f"; then
+        return
+    fi
     backup_file "$f"
     (umask 022; mkdir -p "/$(dirname "$f")")
     cp "$input" "/$f.mini-$$"
@@ -117,7 +127,7 @@ fi
 su -s /bin/sh -c '
     set -eu
     test -r /etc/codex/skills/vela-device/SKILL.md
-    scratch=$(mktemp -d /home/mini/.vela-check-XXXXXX)
+    scratch=$(mktemp -d /tmp/.vela-check-XXXXXX)
     trap "rm -rf \"$scratch\"" EXIT
     cd "$scratch"
     /usr/local/bin/vela-app new verify

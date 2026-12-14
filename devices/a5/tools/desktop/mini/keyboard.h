@@ -35,6 +35,7 @@ static const char *legend(int code, bool alternate) {
   value[g_unichar_to_utf8(ch, value)] = 0;
   return value;
 }
+#include "key-preview.h"
 static void key_art(int id, double x, double y, Color c) {
   double a = id == K_UNDO ? 1 : -1;
   switch (id) {

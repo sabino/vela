@@ -1,4 +1,7 @@
 // Never opens a lens, even when run on the actual tablet.
+#define VELA_PLAYER "./sample-player"
+#define VELA_MIC "./sample-microphone"
+#define VELA_TEST_MEDIA
 #define main mini_entry
 #include "mini.c"
 #undef main
@@ -20,7 +23,97 @@ static void sample(const char *name) {
   }
   cairo_surface_destroy(s);
 }
+static int16_t tone[CLIP_HZ];
+static void mock_pcm(void) {
+  for (int i = 0; i < CLIP_HZ; i++)
+    tone[i] = GINT16_TO_LE((int16_t)(sin(2 * M_PI * 440 * i / CLIP_HZ) * 2048));
+  assert(
+      g_file_set_contents("tone.pcm", (const char *)tone, sizeof tone, NULL));
+  assert(g_file_set_contents(
+      VELA_MIC, "#!/bin/sh\ncat tone.pcm\nexec sleep 30\n", -1, NULL));
+  assert(g_file_set_contents(VELA_PLAYER, "#!/bin/sh\nexec cat >heard.pcm\n",
+                             -1, NULL));
+  assert(!chmod(VELA_MIC, 0700) && !chmod(VELA_PLAYER, 0700));
+}
+static void colour_test(void) {
+  struct camera c = {.fd = -1, .w = 34, .h = 1, .stride = 72};
+  c.buf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, c.w, c.h);
+  uint8_t row[72];
+  for (int full = 0; full <= 1; ++full) {
+    c.full = full;
+    for (int j = 0; j < 128; j++) {
+      for (int i = 0; i < c.stride; ++i)
+        row[i] = (i * 173 + j * 71) % 256;
+      camera_convert(&c, row);
+      uint32_t *data = (uint32_t *)cairo_image_surface_get_data(c.buf);
+      for (int i = 0; i < c.w; i += 2) {
+        int u = row[2 * i + 1] - 128, v = row[2 * i + 3] - 128;
+        for (int k = 0; k < 2; k++) {
+          int y = (row[2 * (i + k)] - (full ? 0 : 16)) * (full ? 64 : 74);
+          assert(data[i + k] ==
+                 to_rgb(y, v * (full ? 90 : 102),
+                        u * (full ? -22 : -25) + v * (full ? -46 : -52),
+                        u * (full ? 113 : 129)));
+        }
+      }
+    }
+  }
+  camera_close(&c);
+}
+#ifdef FAST_PHOTOS
+static void check_sound(int i) {
+  char *file = picture_path(photos.files[i].name, false);
+  int fd = open(file, O_RDONLY | O_CLOEXEC);
+  struct stat st;
+  struct avi_reader v = {.fd = -1};
+  assert(fd >= 0 && !fstat(fd, &st));
+  assert(!avi_open(&v, fd, st.st_size - 1));
+  assert(avi_open(&v, fd, st.st_size));
+  assert(v.audio && v.frames == CLIP_FPS);
+  uint8_t data[CLIP_PCM];
+  for (int j = 0; j < v.frames; j++) {
+    assert(avi_read(&v, j, true, data, CLIP_PCM) == CLIP_PCM);
+    assert(!memcmp(data, (const uint8_t *)tone + j * CLIP_PCM, CLIP_PCM));
+  }
+  patch32(v.index + 8, UINT32_MAX);
+  assert(!avi_image(&v, 0, 240));
+  patch32(v.index + 28, CLIP_PCM + 1);
+  assert(avi_read(&v, 0, true, data, CLIP_PCM) < 0);
+  avi_close(&v);
+  close(fd);
+  g_free(file);
+  action(PICTURE_PLAY);
+  assert(photos.playing);
+  int64_t until = ms() + 12000;
+  while (player && ms() < until) {
+    movie_pump(ms());
+    g_usleep(2000);
+  }
+  assert(!player && !photos.playing && photos.image);
+  char *played = NULL;
+  gsize n = 0;
+  assert(g_file_get_contents("heard.pcm", &played, &n, NULL));
+  assert(n == sizeof tone && !memcmp(played, tone, sizeof tone));
+  g_free(played);
+  action(PICTURE_PLAY);
+  action(PICTURE_PLAY);
+  assert(!photos.playing);
+  if (player)
+    free_player();
+}
+#endif
 int main(void) {
+  signal(SIGPIPE, SIG_IGN);
+  mock_pcm();
+  struct avi *a = g_new0(struct avi, 1);
+  a->data = g_malloc0(8192);
+  assert(avi_pair(a, "abc", 3, (const uint8_t *)tone));
+  assert(adjust_movie_gain(a) == 2048);
+  assert(adjust_movie_gain(a) == 8192);
+  assert(adjust_movie_gain(a) == 29000);
+  g_free(a->data);
+  g_free(a);
+  colour_test();
   offline = true;
   inter();
   tick();
@@ -30,7 +123,7 @@ int main(void) {
   setenv("VELA_DEMO_PHOTOS", config, 1);
   prefs();
   assert(photo_codec());
-  assert(to_rgb(16, 0, 0, 0) == 0 && to_rgb(235, 0, 0, 0) == 0xffffff);
+  assert(to_rgb(0, 0, 0, 0) == 0 && to_rgb(255 * 64, 0, 0, 0) == 0xffffff);
   for (int k = 0; k < 2; k++) {
     W = k ? 768 : 1024;
     H = k ? 984 : 728;
@@ -50,33 +143,45 @@ int main(void) {
     action(ROTATE_LENS);
     int64_t start = ms();
     action(SHUTTER);
-    printf("PASS synthetic photo JPEG %lldms\n", (long long)(ms() - start));
+    printf("PASS synthetic shutter %lldms\n", (long long)(ms() - start));
     assert(cam.last);
     action(VIDEO_MODE);
+    cam.boost = false; // Exact, unmodified PCM round-trip.
+    mic_disabled = true;
     action(SHUTTER);
-    assert(movie.fd >= 0 && movie.count == 1);
-    for (int i = 0; i < 9; i++) {
-      cairo_surface_t *frame = capture_image();
-      assert(clip_frame(frame));
-      cairo_surface_destroy(frame);
+    assert(!movie);
+    mic_disabled = false;
+    action(SHUTTER);
+    assert(recording_clip());
+    int64_t deadline = ms() + 10000;
+    while (g_atomic_int_get(&movie->frames) < CLIP_FPS && recording_clip() &&
+           ms() < deadline) {
+      g_usleep(5000);
     }
+    assert(g_atomic_int_get(&movie->frames) == CLIP_FPS);
     sample("video");
     camera_end();
-    assert(movie.fd < 0 && !cam.dev.buf);
+    assert(!recording_clip() && !cam.dev.buf);
+    assert(!poll_media_saves(true));
     go(PHOTOS);
     assert(photos.count == 2 * (k + 1));
     sample("photos");
-    for (int i = 0; i < photos.count; i++) {
-      open_picture(i);
+    bool played_video = false;
+    for (int i = 0; i < photos.count; i++)
       if (photos.files[i].movie) {
+        open_picture(i);
 #ifdef FAST_PHOTOS
         assert(photos.image);
-        action(PICTURE_PLAY);
-        movie_pump(ms() + 100);
-        assert(photos.playing && photos.frame == 1 && photos.image);
+        check_sound(i);
 #endif
-        continue;
+        played_video = true;
+        break;
       }
+    assert(played_video);
+    for (int i = 0; i < photos.count; i++) {
+      open_picture(i);
+      if (photos.files[i].movie)
+        continue;
       assert(photos.image);
       action(PICTURE_FAV);
       assert(photos.files[i].fav);
@@ -97,7 +202,7 @@ int main(void) {
     go(HOME);
     assert(!photos.files && !cam.dev.buf);
   }
-  puts("PASS synthetic camera, library, JPEG, clip close, favorites, bin and "
+  puts("PASS YUYV, JPEG, 15 frame AVI, PCM recording and playback, bin and "
        "restore");
   return 0;
 }

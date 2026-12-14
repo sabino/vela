@@ -48,6 +48,31 @@ static void preview(const char *name) {
   }
   cairo_surface_destroy(image);
 }
+static void preview_test(int id, const char *expected, const char *alternate) {
+  for (int i = 0; i < nh; ++i)
+    if (hits[i].id == id) {
+      double x = hits[i].x + hits[i].w / 2, y = hits[i].y + hits[i].h / 2;
+      begin(x, y);
+      if (expected) {
+        assert(preview_visible() && !strcmp(bubble.glyph, expected));
+        assert(bubble.x >= 0 && bubble.x + bubble.w <= W);
+        if (id == EDIT + 3)
+          preview("key-preview");
+        motion(x, y + 25);
+        assert(bubble.alternate && preview_visible() &&
+               !strcmp(bubble.flick, alternate));
+        if (id == EDIT)
+          preview("key-alternate");
+        motion(x + 75, y + 10);
+        assert(!preview_visible());
+      } else
+        assert(!preview_visible());
+      end(x, y, true);
+      assert(!preview_visible());
+      return;
+    }
+  assert(false);
+}
 static void press_key(int id, int dy) {
   for (int i = 0; i < nh; i++)
     if (hits[i].id == id) {
@@ -112,6 +137,7 @@ static void fixture(void) {
 static void check_size(int w, int h) {
   W = w;
   H = h;
+  *notice = 0;
   char path[] = "./touch-XXXXXX";
   config = mkdtemp(path);
   assert(config);
@@ -130,7 +156,14 @@ static void check_size(int w, int h) {
   end(206, 491, false);
   assert(panel == SEARCH && edit == QUERY);
   preview("suggestions");
+  assert(key_popouts);
+  preview_test(EDIT + 3, "r", "4");
+  preview_test(EDIT + 9, "p", "0");
+  preview_test(EDIT + 31, NULL, NULL);
   press_key(EDIT, 21);
+  assert(preview_visible() && bubble.alternate && bubble.until);
+  sync_bubble(true);
+  assert(!preview_visible());
   assert(!strcmp(input, "1"));
   press_key(K_UNDO, 0);
   assert(!*input);
@@ -138,11 +171,13 @@ static void check_size(int w, int h) {
   assert(!strcmp(input, "1"));
   press_key(EDIT + 31, 0);
   press_key(K_CAPS, 0);
+  preview_test(EDIT + 10, "A", "@");
   press_key(EDIT + 10, 0);
   assert(!strcmp(input, "A"));
   press_key(K_CAPS, 0);
   press_key(EDIT + 31, 0);
   press_key(K_GLOBE, 0);
+  preview_test(EDIT, "q", "ã");
   press_key(EDIT, 24);
   assert(!strcmp(input, "ã"));
   press_key(K_GLOBE, 0);
@@ -157,6 +192,30 @@ static void check_size(int w, int h) {
   preview("");
   press_key(EDIT + 34, 0);
   assert(!panel && page == SETTINGS && section == KEYBOARD);
+  action(KEY_POPOUTS);
+  prefs();
+  assert(!key_popouts);
+  action(SEARCH);
+  preview("");
+  preview_test(EDIT, NULL, NULL);
+  close_panel();
+  action(KEY_POPOUTS);
+  assert(key_popouts);
+  action(OPTION + CODEX);
+  assert(!direct_access);
+  action(DIRECT_ACCESS);
+  assert(confirm_direct && !direct_access);
+  preview("codex-allow");
+  action(CANCEL_DIRECT);
+  action(ENABLE_DIRECT);
+  assert(!direct_access);
+  action(DIRECT_ACCESS);
+  action(ENABLE_DIRECT);
+  prefs();
+  assert(!confirm_direct && direct_access);
+  action(DIRECT_ACCESS);
+  prefs();
+  assert(!direct_access);
   action(OPTION + DISPLAY);
   action(MODE_DARK);
   action(KEYS_FOLLOW);
@@ -241,6 +300,8 @@ static void check_size(int w, int h) {
   action(RF_CHOOSE + 1);
   action(RF_CONNECT);
   assert(edit == PASSWORD);
+  preview("");
+  preview_test(EDIT, NULL, NULL);
   add("test value");
   preview("join");
   action(K_UNDO);

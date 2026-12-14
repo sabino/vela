@@ -45,10 +45,11 @@ enum {
   MODEL_LIST
 };
 static int shell_check;
+static bool confirm_direct;
 static struct {
   int view, task, in, out, offset, pidfd;
   int64_t since, deadline, redraw, last_paint;
-  bool quit, initialized, follow, repair_history;
+  bool quit, initialized, follow, repair_history, direct;
   int max_offset, history_page;
   char history_cursor[16][512];
   char thread[120], pending_thread[120], turn[120], question[4097],
@@ -167,7 +168,7 @@ static void server_hello(void) {
   J *p = obj(), *client = obj();
   put_s(client, "name", "vela");
   put_s(client, "title", "Vela");
-  put_s(client, "version", "1.2.0");
+  put_s(client, "version", "1.3.0");
   J *caps = obj();
   json_object_object_add(caps, "experimentalApi",
                          json_object_new_boolean(true));
@@ -184,6 +185,9 @@ static void server_hello(void) {
   json_object_object_add(p, "clientInfo", client);
   request(1, "initialize", p);
 }
+#ifndef VELA_CHAT_WORKSPACE
+#define VELA_CHAT_WORKSPACE "/home/mini/Projects"
+#endif
 static void start_request(void) {
   if (chat.task == MODEL_LIST ||
       (chat.task == ASK && *models.id && !models.confirmed)) {
@@ -194,7 +198,7 @@ static void start_request(void) {
   J *p = obj();
   if (chat.task == HISTORY) {
     json_object_object_add(p, "limit", json_object_new_int(5));
-    put_s(p, "cwd", "/home/mini/Projects");
+    put_s(p, "cwd", VELA_CHAT_WORKSPACE);
     if (chat.history_page)
       put_s(p, "cursor", chat.history_cursor[chat.history_page]);
     if (!chat.repair_history)
@@ -202,9 +206,9 @@ static void start_request(void) {
                              json_object_new_boolean(true));
     request(2, "thread/list", p);
   } else {
-    put_s(p, "cwd", "/home/mini/Projects");
+    put_s(p, "cwd", VELA_CHAT_WORKSPACE);
     put_s(p, "approvalPolicy", "on-request");
-    put_s(p, "sandbox", "workspace-write");
+    put_s(p, "sandbox", chat.direct ? "danger-full-access" : "workspace-write");
     if (chat.task == ASK && models.confirmed && *models.id)
       put_s(p, "model", models.id);
     const char *thread = chat.task == REOPEN && *chat.pending_thread
@@ -230,6 +234,20 @@ static void start_request(void) {
             "and create to build, test and install. Then use vela_device open "
             "my/ID.");
     }
+    if (chat.direct)
+      put_s(p, "developerInstructions",
+            "This is Vela on a real P105. Shell runs as codexmini with direct "
+            "file and network access. "
+            "Work in Projects. Keep builds single-worker. Never access "
+            "credentials, private keys or unrelated files. "
+            "Use vela_device for status and app launches, and only explicitly "
+            "authorized system changes. "
+            "Use vela_app example and create or update to make, test and "
+            "install touch apps. "
+            "Use device.status() for tablet data and net.get or net.post with "
+            "a response callback for services. "
+            "Use the vela-app-builder, vela-icon, vela-device and vela-voice "
+            "skills. Never bypass the screen lock.");
     request(3, *thread ? "thread/resume" : "thread/start", p);
   }
 }
@@ -245,6 +263,11 @@ static void ask_server(void) {
     if (*models.effort)
       put_s(p, "effort", models.effort);
   }
+  // A resumed conversation may have been created under the opposite setting.
+  J *policy = obj();
+  put_s(policy, "type", chat.direct ? "dangerFullAccess" : "workspaceWrite");
+  json_object_object_add(p, "sandboxPolicy", policy);
+  put_s(p, "approvalPolicy", "on-request");
   request(4, "turn/start", p);
   status_line("Working in Projects…");
 }
@@ -558,7 +581,9 @@ static void chat_io(short read_flags, short write_flags) {
     if (n <= 0) {
       if (chat.task == SELF_CHECK) {
         shell_check =
-            strstr(chat.rx->str, "Codex workspace and read-only checks passed.")
+            strstr(chat.rx->str,
+                   chat.direct ? "Direct project shell check passed."
+                               : "Codex workspace and read-only checks passed.")
                 ? 1
                 : -1;
         disconnect_chat(shell_check > 0
@@ -635,16 +660,18 @@ static void begin_chat(int task) {
     message("Interactive requests require a running session.");
     return;
   }
-  char *server[] = {VELA_SU,
-                    "-s",
-                    "/bin/sh",
-                    "-c",
-                    task == SELF_CHECK ? "/usr/local/bin/mini-check"
-                    : task == TRANSCRIBE
-                        ? "/usr/local/libexec/mini-session dictate"
-                        : "/usr/local/libexec/mini-session serve",
-                    "codexmini",
-                    NULL};
+  chat.direct = direct_access;
+  char *server[] = {
+      VELA_SU,
+      "-s",
+      "/bin/sh",
+      "-c",
+      task == SELF_CHECK   ? (chat.direct ? "/usr/local/bin/mini-check --direct"
+                                          : "/usr/local/bin/mini-check")
+      : task == TRANSCRIBE ? "/usr/local/libexec/mini-session dictate"
+                           : "/usr/local/libexec/mini-session serve",
+      "codexmini",
+      NULL};
   char *record[] = {"/usr/bin/arecord",
                     "-q",
                     "-D",

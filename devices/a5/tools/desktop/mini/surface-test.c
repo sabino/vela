@@ -192,7 +192,28 @@ static void verify_models(void) {
   J *call = json_tokener_parse(chat.tx->str);
   assert(!strcmp(str(field(call, "params"), "model"), "two"));
   assert(!strcmp(str(field(call, "params"), "effort"), "high"));
+  assert(!strcmp(str(field(field(call, "params"), "sandboxPolicy"), "type"),
+                 "workspaceWrite"));
   json_object_put(call);
+  strcpy(chat.thread, "resume-demo");
+  for (int i = 1; i >= 0; --i) {
+    chat.direct = i;
+    g_string_truncate(chat.tx, 0);
+    start_request();
+    call = json_tokener_parse(chat.tx->str);
+    assert(!strcmp(str(call, "method"), "thread/resume"));
+    assert(!strcmp(str(field(call, "params"), "sandbox"),
+                   i ? "danger-full-access" : "workspace-write"));
+    assert(!strcmp(str(field(call, "params"), "approvalPolicy"), "on-request"));
+    json_object_put(call);
+    g_string_truncate(chat.tx, 0);
+    ask_server();
+    call = json_tokener_parse(chat.tx->str);
+    assert(!strcmp(str(field(field(call, "params"), "sandboxPolicy"), "type"),
+                   i ? "dangerFullAccess" : "workspaceWrite"));
+    json_object_put(call);
+  }
+  *chat.thread = 0;
   disconnect_chat(NULL);
   reset_models();
   json_object_array_del_idx(field(list, "data"), 2, 1);

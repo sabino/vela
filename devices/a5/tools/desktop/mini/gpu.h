@@ -23,7 +23,8 @@ static struct {
   struct wl_egl_window *native;
   GLuint program;
   GLint solid;
-  struct texture plate, atlas, widgets, rail, app, previous;
+  struct texture plate, atlas, widgets, rail, app, previous, video;
+  bool media;
   struct vertex triangles[768];
   int vertices, day, minute, capacity;
   bool charging;
@@ -43,6 +44,8 @@ static void gpu_suspend(void) {
   drop_texture(&gpu.rail);
   drop_texture(&gpu.app);
   drop_texture(&gpu.previous);
+  drop_texture(&gpu.video);
+  gpu.media = false;
   api.eglMakeCurrent(gpu.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   api.eglDestroySurface(gpu.dpy, gpu.win);
   api.wl_egl_window_destroy(gpu.native);
@@ -529,15 +532,84 @@ static void gpu_menu(void) {
   flush_batch(gpu.rail, true);
   api.glDisable(GL_SCISSOR_TEST);
 }
+// The controls are an ARGB overlay. A live frame replaces only the
+// 640x480 texture. Rotation, mirroring, crop and zoom are UV/vertex math.
+static bool video_view(void) {
+  return !panel && !edit && !clock_app.ringing && H >= 680 &&
+         (((page == CAMERA || page == MAGNIFIER) && cam.active &&
+           cam.dev.frames) ||
+          (page == PHOTOS && photos.image && photos.playing));
+}
+static void gpu_video(void) {
+  bool lens = page != PHOTOS;
+  cairo_surface_t *image = lens ? cam.dev.buf : photos.image;
+  struct view_box area =
+      lens ? lens_area() : (struct view_box){0, 66, W, H - 159};
+  int r = lens ? lens_rotation() : photos.turn;
+  bool flip = lens && cam.lens;
+  float sw = cairo_image_surface_get_width(image),
+        sh = cairo_image_surface_get_height(image);
+  float zoom = (lens          ? 1 << cam.zoom
+                : photos.zoom ? 2
+                              : 1) *
+               MIN(area.w / (r % 2 ? sh : sw), area.h / (r % 2 ? sw : sh));
+  if (media_frame || !gpu.video.id)
+    upload(&gpu.video, image);
+  float u = flip && !(r % 2), v = flip && r % 2;
+  quad(area.x + area.w * .5, area.y + area.h * .5, sw * zoom, sh * zoom,
+       r * M_PI_2, u, v, 1 - u, 1 - v);
+  flush_batch(gpu.video, false);
+  quad(W * .5, H * .5, W, H, 0, 0, 0, 1, 1);
+  flush_batch(gpu.app, true);
+}
 static void upload_view(void) {
-  cairo_surface_t *view = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);
+  gpu.media = media_layer = video_view() && !animation.kind && !entering;
+  cairo_surface_t *view = cairo_image_surface_create(
+      media_layer ? CAIRO_FORMAT_ARGB32 : CAIRO_FORMAT_RGB24, W, H);
   draw(view);
+  media_layer = false;
   upload(&gpu.app, view);
   cairo_surface_destroy(view);
+}
+// Keep the app texture between input frames. Pack small, contiguous
+// rectangles because ES 2 has no guaranteed unpack-row-length support.
+static void gpu_ink(void) {
+  enum { CHUNK = 64 };
+  uint32_t data[CHUNK * CHUNK];
+  cairo_surface_flush(board.sheet);
+  int stride = cairo_image_surface_get_stride(board.sheet);
+  const uint8_t *pixels = cairo_image_surface_get_data(board.sheet);
+  api.glBindTexture(GL_TEXTURE_2D, gpu.app.id);
+  for (int y = board.y0; y < board.y1; y += CHUNK) {
+    int h = MIN(CHUNK, board.y1 - y);
+    for (int x = board.x0; x < board.x1; x += CHUNK) {
+      int w = MIN(CHUNK, board.x1 - x);
+      for (int j = 0; j < h; j++)
+        memcpy(data + j * w, pixels + (y + j) * stride + 4 * x, w * 4);
+      api.glTexSubImage2D(GL_TEXTURE_2D, 0, 25 + x, 92 + y, w, h, GL_RGBA,
+                          GL_UNSIGNED_BYTE, data);
+    }
+  }
 }
 static bool gpu_render(int64_t now) {
   enum transition kind = choose_transition(current_scene());
   bool home = page == HOME && H >= 680 && !edit;
+  if (board.damage) {
+    if (ink_ready() && !animation.kind && !kind && !entering && gpu.app.id)
+      gpu_ink();
+    else
+      dirty = true;
+  }
+  bool video = video_view();
+  if (!video) {
+    if (gpu.media) {
+      dirty = true;
+      gpu.media = false;
+    }
+    drop_texture(&gpu.video);
+    media_frame = false;
+  } else if (!gpu.media && !animation.kind && !kind)
+    dirty = true;
   bool menu = page == SETTINGS && !edit && H >= 680 && !clock_app.ringing;
   bool moving_menu =
       menu && !kind && !entering && rail.only && rail.image && gpu.app.id;
@@ -550,7 +622,8 @@ static bool gpu_render(int64_t now) {
   // before the user releases the button.
   bool press = pressed >= 0 && !menu_choice(pressed) && pressed != VOL_SLIDER &&
                pressed != TOUCH && pressed != STROKE && pressed != BRIGHT &&
-               !entering && !home && !kind && gpu.app.id && gpu.atlas.id;
+               !entering && !home && !kind && !video && gpu.app.id &&
+               gpu.atlas.id;
   if (dirty || entering || kind != STILL) {
     if (animation.kind)
       stop_transition();
@@ -594,6 +667,8 @@ static bool gpu_render(int64_t now) {
   if (animation.kind && t >= 1) {
     stop_transition();
     drop_texture(&gpu.previous);
+    if (video && !gpu.media)
+      upload_view();
   }
   api.glClear(GL_COLOR_BUFFER_BIT);
   if (animation.kind == OPEN_CARD || animation.kind == CLOSE_CARD) {
@@ -612,6 +687,8 @@ static bool gpu_render(int64_t now) {
     drop_texture(&gpu.app);
     discard(&cache.plate);
     discard_art();
+  } else if (video && gpu.media) {
+    gpu_video();
   } else {
     full(gpu.app);
     if (menu && rail.image && key_focus < 0)
@@ -624,7 +701,7 @@ static bool gpu_render(int64_t now) {
   if (api.glGetError() != GL_NO_ERROR)
     return false;
   bool animated = animation.kind || home_moving() || rail.coasting;
-  if (animated || settings_drag || desk.swipe ||
+  if (board.down || animated || settings_drag || desk.swipe ||
       (desk.tracking && desk.moved)) {
     pending_frame = wl_surface_frame(surface);
     wl_callback_add_listener(pending_frame, &on_frame, NULL);
@@ -634,6 +711,8 @@ static bool gpu_render(int64_t now) {
   next_wiggle = desk.arranging && !desk.tracking && !desk.settle && !desk.drop
                     ? now + 32
                     : 0;
+  media_frame = false;
+  board.damage = false;
   preview_commit(animated);
   return true;
 }

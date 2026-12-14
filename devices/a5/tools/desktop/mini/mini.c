@@ -183,7 +183,11 @@ enum {
   CONTROL_RESET,
   JUMP_CLOCK,
   JUMP_HOME,
-  MIC_ACCESS
+  MIC_ACCESS,
+  KEY_POPOUTS,
+  DIRECT_ACCESS,
+  ENABLE_DIRECT,
+  CANCEL_DIRECT
 };
 enum {
   LENS = 4100,
@@ -211,6 +215,8 @@ enum {
   PICTURE_INFO,
   CAMERA_PERMISSION,
   CAMERA_MIRROR,
+  CAMERA_AUTO_RATE,
+  CAMERA_BOOST,
   PICTURE_ITEM = 4150
 };
 struct Hit {
@@ -228,7 +234,7 @@ _Static_assert(OPTION + APPS < AUTO,
                "Settings IDs must not overlap timer controls");
 static int panel, layout_generation, widget_generation;
 static bool notes_stale = true;
-static bool mic_disabled;
+static bool mic_disabled, key_popouts = true, direct_access;
 static int W, H, page = HOME, section = GENERAL, capacity, bright, blmax,
                  auto_sec, sleep_sec, mode, edit, month_delta, selected, book;
 static bool charging, connected, rot, dtw, dim, reduce, catacomb, installed[6],
@@ -261,7 +267,10 @@ static const char *fmt(const char *f, ...) {
   va_end(args);
   return b;
 }
+#include "preference-store.h"
 static void load(const char *file, char *s, int len, const char *fallback) {
+  if ((queued_prefs.count || current_prefs.count) && read_queued(file, s, len))
+    return;
   int fd = open(file, O_RDONLY | O_CLOEXEC);
   ssize_t n = fd < 0 ? -1 : read(fd, s, len - 1);
   if (fd >= 0)
@@ -282,6 +291,8 @@ static const char *pref(const char *k) {
   return path;
 }
 static bool store(const char *k, const char *s) {
+  if (!offline && visual_preference(k) && queue_preference(pref(k), s))
+    return true;
   if (offline && !strcmp(config, CONFIG))
     return false;
   if (g_mkdir_with_parents(config, 0755))
@@ -334,6 +345,8 @@ static void prefs(void) {
   monday_start = num(pref("monday-start"), 0) != 0;
   large_type = num(pref("larger-text"), 0) != 0;
   mic_disabled = num(pref("mic-disabled"), 0) != 0;
+  key_popouts = num(pref("key-popouts"), 1) != 0;
+  direct_access = num(pref("codex-direct"), 0) == 1;
   no_hints = num(pref("hide-key-hints"), 0) != 0;
   portuguese = num(pref("keyboard-pt"), 0) != 0;
   update_colors();
@@ -716,8 +729,10 @@ static void go(int id) {
     if (id == HOME)
       turn_page(0, ms());
   }
-  if (page == SETTINGS && id != SETTINGS)
+  if (page == SETTINGS && id != SETTINGS) {
+    confirm_direct = false;
     drop_rail();
+  }
   if (page == FREEFORM) {
     finish_stroke(false);
     free_board();
@@ -1321,6 +1336,8 @@ static void draw(cairo_surface_t *surface) {
     box(W / 2 - 218, y, 436, 54, 27, INK, .96);
     txt(W / 2, y + 27, 16, 560, WHITE, C, 403, notice);
   }
+  if (offline && preview_visible())
+    preview_paint();
   draw_end();
   cairo_surface_flush(surface);
 }
@@ -1347,6 +1364,7 @@ static void begin(double x, double y) {
   press_x = x;
   press_y = y;
   pressed = at(x, y);
+  preview_begin(pressed);
   erased = false;
   erase_at = pressed == EDIT + 31 ? ms() + 410 : 0;
   key_focus = -1;
@@ -1371,13 +1389,16 @@ static void begin(double x, double y) {
     home_down(x, y, ms());
   if (pressed == BRIGHT)
     set_brightness(x);
-  if (pressed == STROKE)
+  if (pressed == STROKE) {
     board_point(x, y, true);
+    return;
+  }
   if (pressed == TOUCH)
     extra(SKETCH - CONVERT, TOUCH, x, y);
   dirty = true;
 }
 static void motion(double x, double y) {
+  preview_motion_key(x, y);
   if (erase_at && at(x, y) != EDIT + 31)
     erase_at = 0;
   if (panel || edge_pending) {
@@ -1432,6 +1453,7 @@ static void motion(double x, double y) {
   }
 }
 static void end(double x, double y, bool cancel) {
+  preview_lift(x, y, cancel);
   erase_at = 0;
   if (erased) {
     cancel = true;

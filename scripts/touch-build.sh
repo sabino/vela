@@ -15,5 +15,5 @@ docker run --rm --memory=600m --memory-swap=768m --cpus=1.25 --network none --pl
 "${VELA_IMAGE:-vela-arm-test:local}" sh -ec '
   make -j1 liblua.a MYCFLAGS="-Os -ffunction-sections -fdata-sections"
   cc -Os -s -fstack-protector-strong -Wl,-z,relro,-z,now,--gc-sections -Werror -Wall -Wextra -Wno-unused-parameter \
-    -I. -I/sdk /native/touch.c liblua.a $(pkg-config --cflags --libs gtk+-3.0) -lm -o /out/vela-app
+    -I. -I/sdk /native/touch.c liblua.a $(pkg-config --cflags --libs gtk+-3.0 libcurl json-c) -lm -o /out/vela-app
 '

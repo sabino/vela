@@ -22,7 +22,7 @@ No running desktop, network or input process is restarted by the installer. The 
 
 To restore files, run the exact printed command, for example sh /root/mini-before.XXXXXX/restore with the actual generated suffix. Restore removes newly installed files and puts the previous files back. It deliberately retains account data, the codexmini user, notes and preferences. Sign out of Codex first when retiring a device. Apply restored startup files on the next normal session. Restore the most recent installation first.
 
-## Home and settings in 1.2
+## Home and settings in 1.3
 
 The new preview uses a native 40 px status strip on the existing upper edge surface. Linux windows retain Waybar and its task list. Control Center is available from the top edge, and the battery opens the panel by touch. The left time opens Clock. Compact mode is in Settings → Status Bar. On an ordinary native page, the middle group opens Home, Search or Codex.
 
@@ -34,12 +34,18 @@ Settings has 24 sections. Use its search field or flick the sidebar. The menu is
 
 ## Local media and notes
 
-* Camera and Magnifier use 640 × 480 YUYV and the device’s V4L2 driver. Camera never starts from a Codex tool request. Lock, a covering app or opening an overlay stops the lens. The Camera app can rotate the picture, apply a digital zoom and delay the shutter. Photos reads local JPEG, PNG and Vela clips from /root/Pictures. Favorites and recently deleted items are local. Video has no audio and is limited to 60 seconds, 900 frames or about 96 MiB.
+* Camera and Magnifier use 640 × 480 YUYV and the device’s V4L2 driver. Camera never starts from a Codex tool request. Lock, a covering app or opening an overlay stops the lens. The Camera app can rotate the picture, apply a digital zoom and delay the shutter. Photos reads local JPEG, PNG and Vela clips from /root/Pictures. Favorites and recently deleted items are local. Video uses 15 fps Motion JPEG plus 24 kHz signed 16-bit mono PCM, for up to 60 seconds or 28 MiB. The microphone clock determines frame timing. A late camera repeats a frame while the audio continues. Denying microphone access prevents recording. Older silent clips still play.
+
+The ISP opens and closes on a worker. A four-buffer V4L2 queue supplies the latest YUYV frame, with a read fallback and a full-range path for H4ISP. Cortex-A9 NEON handles conversion. The accelerated renderer keeps controls on a separate layer. Recording hands completed buffers to the encoder by exchanging ownership. The compressed file stays in bounded anonymous memory until capture stops. A worker syncs a hidden file and renames it for Photos. Wait for the save confirmation before powering off.
 * Music reads local tracks in /root/Music with libsndfile and aplay. Voice Memos writes up to 15 minutes of mono 16 kHz WAV to /root/Recordings. Opening another app or locking ends recording. Allow voice input in Privacy & Security. A network service is used only for Codex voice or transcription.
 * Notes uses mini-note-0 through mini-note-31 plus note-state. Contacts, reminders and journal entries use item-* files, and daily calendar text uses event-YYYY-MM-DD. All are local plaintext. The bin for Notes is reversible and counts toward its 32 entries. Reminders provides a checklist. Alarms and timers require a running Vela session. They do not survive restarting the launcher.
 * Weather uses a city search and an explicit refresh. The city name goes to the Open-Meteo geocoding API, and the selected coordinates go to its forecast API. The last reply is saved locally. Forget city clears it. See the [provider terms](https://open-meteo.com/en/terms) and [location attribution](https://open-meteo.com/en/docs/geocoding-api). Maps uses the OpenStreetMap website. No location listener runs in the background.
 
-## Codex in 1.2
+## Codex in 1.3
+
+Public installations use workspace-write by default. Direct shell access in Settings → Codex is optional. It sets danger-full-access for the project account on new and resumed requests. Turning it off restores workspace-write for the next request. Reopen existing Terminal windows after changing modes. Direct commands can access that account’s sign-in files and network. The root tool still requires exact command review. The offline direct check invokes command/exec against an empty temporary Codex home.
+
+Character preview in Settings → Keyboard enlarges the held character and follows downward flicks. Vela suppresses the preview in its password editor. Disable the feature for sensitive input in external windows.
 
 The picker requests visible models through model/list. Model and effort choices are validated against the server and saved in codex-model. Choosing Use thread setting leaves the conversation’s own overrides in effect. The picker is for text, distinct from experimental live voice. If an account changes, refresh the list. To limit memory, Vela displays recent messages, keeps up to 16 exchanges in memory and presents history five sessions at a time. The server stores the longer history. A failed resume leaves the active conversation unchanged. Work continues in the background subject to the existing limits on voice, project tools and approval. Text rendering is coalesced while replies stream.
 
@@ -64,7 +70,7 @@ The picker requests visible models through model/list. Model and effort choices 
 
 ## Motion in the current source
 
-The released v1.1.0 archive predates the motion changes. The preview runs in the existing native client. It adds no polling service. The launcher uses the Wayland frame callback only during motion. On the tested tablet it loads EGL and GLES at runtime, draws a cached wallpaper and batches icons, labels and live widgets into two texture sheets. It uses one ordinary app texture and a second during panel changes. Resizing, locking or covering the desktop cancels gestures and releases the window and textures. An EGL failure switches to the two-buffer Cairo path. Launch with VELA_SOFTWARE=1 to force that path. The lock slider uses small damage rectangles. An interrupted slide glides back over 175 ms.
+Motion runs in the native client. It adds no polling service. The launcher uses the Wayland frame callback only during motion. On the tested tablet it loads EGL and GLES at runtime, draws a cached wallpaper and batches icons, labels and live widgets into two texture sheets. It uses one ordinary app texture and a second during panel changes. Resizing, locking or covering the desktop cancels gestures and releases the window and textures. An EGL failure switches to the two-buffer Cairo path. Launch with VELA_SOFTWARE=1 to force that path. The lock slider uses small damage rectangles. An interrupted slide glides back over 175 ms.
 
 * Tap a page dot or swipe horizontally. Arrow keys change pages. Hold an app icon for 430 ms, then drag it over another icon to swap. The same gesture works between the dock and the grid. Pause for 370 ms inside the outer 32 pixels to carry an icon between pages. Release away from a destination to cancel. Tap Done, empty space or Home to leave editing. Home again from the second page returns to the first.
 * The home-order file records stable IDs, positions and sizes, starting with the dock. A completed swap schedules an atomic save. The launcher ignores duplicates and unavailable names. Unfamiliar files cannot specify executables.

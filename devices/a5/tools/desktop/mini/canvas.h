@@ -18,45 +18,54 @@ struct mark {
 static struct {
   struct mark *marks;
   int count, total, color, weight, tab;
-  bool confirm, down;
+  bool confirm, down, loading, failed, damage;
+  int x0, y0, x1, y1;
+  cairo_t *pen;
   int width, height;
   cairo_surface_t *sheet;
 } board;
 static Color pens[] = {0x1a1b20, 0x007aff, 0xff3b30, 0xff9f0a,
                        0x29b65b, 0x8e57dc, 0xffffff};
 static int pen_widths[] = {3, 8, 17};
-static void free_board(void) {
+static void discard_sheet(void) {
+  if (board.pen)
+    cairo_destroy(board.pen);
+  board.pen = NULL;
   discard(&board.sheet);
+  board.damage = false;
+}
+#include "drawing-store.h"
+static void free_board(void) {
+  discard_sheet();
+  board.loading = board.failed = false;
   g_clear_pointer(&board.marks, g_free);
   board.count = board.total = 0;
   board.down = false;
 }
-static const char *board_path(void) {
-  return pref(fmt("drawing-%d", board.tab));
-}
 static void open_board(int tab) {
+  if (tab < 0 || tab >= COUNT(drawings))
+    return;
   free_board();
   board.tab = tab;
   board.confirm = false;
   board.marks = g_new0(struct mark, 8192);
-  int fd = open(board_path(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-  if (fd < 0)
-    return;
-  struct stat st;
-  if (!fstat(fd, &st) && S_ISREG(st.st_mode) &&
-      st.st_size <= 8192 * (off_t)sizeof(struct mark) &&
-      !(st.st_size % sizeof(struct mark)) &&
-      read(fd, board.marks, st.st_size) == st.st_size)
-    board.count = board.total = st.st_size / sizeof(struct mark);
-  close(fd);
+  load_drawing();
 }
-static void save_board(void) {
-  if ((offline && !strcmp(config, CONFIG)) ||
-      g_mkdir_with_parents(config, 0700) ||
-      !g_file_set_contents_full(board_path(), (const char *)board.marks,
-                                board.count * sizeof(struct mark),
-                                G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL))
-    message("Drawing couldn’t be saved.");
+static void mark_damage(double x, double y, int margin) {
+  int x0 = MAX(0, (int)x - margin), x1 = MIN(board.width, (int)x + margin + 1);
+  int y0 = MAX(0, (int)y - margin), y1 = MIN(board.height, (int)y + margin + 1);
+  board.x0 = board.damage ? MIN(board.x0, x0) : x0;
+  board.y0 = board.damage ? MIN(board.y0, y0) : y0;
+  board.x1 = board.damage ? MAX(board.x1, x1) : x1;
+  board.y1 = board.damage ? MAX(board.y1, y1) : y1;
+  board.damage = true;
+}
+static bool ink_ready(void) {
+  return board.damage && board.sheet && !dirty && page == FREEFORM && !edit &&
+         !panel && !clock_app.ringing && !*notice && W == board.width + 50 &&
+         H == board.height + 207 &&
+         !((board.x0 < 19 || board.x1 > board.width - 19) &&
+           (board.y0 < 19 || board.y1 > board.height - 19));
 }
 static void paint_mark(cairo_t *cr, int i) {
   struct mark p = board.marks[i], prev = i ? board.marks[i - 1] : p;
@@ -78,7 +87,8 @@ static void paint_mark(cairo_t *cr, int i) {
   }
 }
 static void board_point(double x, double y, bool first) {
-  if (!board.sheet || !board.marks || (!first && !board.down))
+  if (board.loading || board.failed || !board.sheet || !board.marks ||
+      (!first && !board.down))
     return;
   if (board.count >= 8192) {
     if (first)
@@ -91,42 +101,56 @@ static void board_point(double x, double y, bool first) {
       hypot(board.marks[board.count - 1].x - xx,
             board.marks[board.count - 1].y - yy) < 95)
     return;
+  if (first && (!board.count || board.count < board.total || board.confirm))
+    dirty = true;
   board.down = true;
   board.confirm = false;
+  int radius = pen_widths[board.weight] / 2 + 3;
+  if (!first && board.count) {
+    struct mark m = board.marks[board.count - 1];
+    mark_damage(m.x * board.width / 65535., m.y * board.height / 65535.,
+                radius);
+  }
+  mark_damage(xx * board.width / 65535., yy * board.height / 65535., radius);
   board.marks[board.count] =
       (struct mark){xx, yy, board.color, board.weight, first, 0};
-  cairo_t *cr = cairo_create(board.sheet);
-  paint_mark(cr, board.count++);
-  cairo_destroy(cr);
+  if (!board.pen)
+    board.pen = cairo_create(board.sheet);
+  paint_mark(board.pen, board.count++);
   board.total = board.count;
-  dirty = true;
 }
 static void finish_stroke(bool cancelled) {
   if (!board.down)
     return;
   board.down = false;
+  if (board.pen)
+    cairo_destroy(board.pen);
+  board.pen = NULL;
   if (cancelled) {
     while (board.count && !board.marks[--board.count].first) {
     }
     board.total = board.count;
-    discard(&board.sheet);
-  }
-  save_board();
-  dirty = true;
+    discard_sheet();
+    dirty = true;
+  } else
+    save_board();
 }
 static void board_action(int id) {
+  if ((board.loading || board.failed) &&
+      (id < BOARD_TAB || id >= BOARD_TAB + 3))
+    return;
   if (id != PEN_CLEAR)
     board.confirm = false;
   if (id == PEN_UNDO && board.count) {
     while (board.count && !board.marks[--board.count].first) {
     }
-    discard(&board.sheet);
+    discard_sheet();
     save_board();
   } else if (id == PEN_REDO && board.count < board.total) {
     do {
       board.count++;
     } while (board.count < board.total && !board.marks[board.count].first);
-    discard(&board.sheet);
+    discard_sheet();
     save_board();
   } else if (id == PEN_WIDTH)
     board.weight = (board.weight + 1) % 3;
@@ -137,21 +161,32 @@ static void board_action(int id) {
     }
     board.count = 0;
     board.confirm = false;
-    discard(&board.sheet);
+    discard_sheet();
     save_board();
   } else if (id == PEN_EXPORT && board.sheet) {
     if (save_photo(board.sheet))
-      message("Saved a copy to Photos.");
+      message("Saving a copy to Photos…");
   } else if (id >= PEN_COLOR && id < PEN_COLOR + COUNT(pens))
     board.color = id - PEN_COLOR;
   else if (id >= BOARD_TAB && id < BOARD_TAB + 3)
     open_board(id - BOARD_TAB);
 }
 static void board_view(void) {
+  board.damage = false;
   header("", BG, INK);
+  txt(89, 39, 23, 680, INK, L, 151, "Freeform");
+  for (int i = 0; i < 3; i++)
+    segment(BOARD_TAB + i, W * .5 - 87 + 58 * i, 17, 58, fmt("%d", i + 1),
+            board.tab == i);
+  if (board.loading || board.failed) {
+    txt(W * .5, H * .5, 20, 560, MUTED, C, W - 110,
+        board.loading ? "Opening board…"
+                      : "Tap the board number to try again.");
+    return;
+  }
   int w = W - 50, h = H - 207;
   if (!board.sheet || w != board.width || h != board.height) {
-    discard(&board.sheet);
+    discard_sheet();
     board.width = w;
     board.height = h;
     board.sheet = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
@@ -175,10 +210,6 @@ static void board_view(void) {
   cairo_paint(g);
   cairo_restore(g);
   hit(STROKE, 25, 92, w, h);
-  txt(89, 39, 23, 680, INK, L, 151, "Freeform");
-  for (int i = 0; i < 3; i++)
-    segment(BOARD_TAB + i, W * .5 - 87 + 58 * i, 17, 58, fmt("%d", i + 1),
-            board.tab == i);
   button(PEN_CLEAR, W - 271, 16, 113, 46, WHITE, 0xcd2d40,
          board.confirm ? "Confirm" : "Clear");
   button(PEN_EXPORT, W - 147, 16, 125, 46, BLUE, WHITE, "Save copy");

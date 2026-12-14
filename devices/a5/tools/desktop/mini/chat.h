@@ -18,9 +18,15 @@ static void setup_view(void) {
   row(x, y + 320, w, "Speaker software",
       !access("/usr/bin/aplay", X_OK) ? "Installed" : "Install ALSA utilities",
       0);
-  txt(x, y + 421, 20, 650, INK, L, w, "Shell permissions");
+  txt(x, y + 421, 20, 650, INK, L, w,
+      direct_access ? "Direct project access" : "Workspace sandbox");
   txt(x, y + 453, 16, 490, MUTED, L, w,
-      running           ? "Testing a private folder as the project user…"
+      running ? "Testing a private folder as the project user…"
+      : direct_access
+          ? (shell_check > 0 ? "Passed. Codex wrote a test file as codexmini."
+             : shell_check < 0
+                 ? "Direct shell failed. Check the CLI and Projects folder."
+                 : "Runs as codexmini. Root actions still require approval.")
       : shell_check > 0 ? "Passed. Project writes worked and writes outside "
                           "the folder were blocked."
       : shell_check < 0 ? "Failed. Check bubblewrap and kernel namespaces. My "
@@ -29,7 +35,9 @@ static void setup_view(void) {
                           "files and no microphone.");
   if (!running)
     button(TEST_SHELL, x, y + 482, w, 54, BLUE, WHITE,
-           shell_check ? "Test again" : "Test workspace");
+           shell_check     ? "Test again"
+           : direct_access ? "Test direct shell"
+                           : "Test workspace");
   else
     txt(W / 2, y + 509, 18, 610, BLUE, C, w, "Checking…");
 }

@@ -33,7 +33,7 @@ static void end_voice(void) {
 #define VELA_MIC "/usr/bin/arecord"
 #define VELA_PLAYER "/usr/bin/aplay"
 #endif
-static bool open_audio_pipe(bool capture) {
+static bool pcm_pipe(bool capture, GPid *child, int *fd, bool video) {
   char *args[] = {capture ? VELA_MIC : VELA_PLAYER,
                   "-q",
                   "-D",
@@ -46,10 +46,10 @@ static bool open_audio_pipe(bool capture) {
                   "1",
                   "-t",
                   "raw",
-                  "--buffer-time=120000",
+                  video && capture ? "--buffer-time=240000"
+                                   : "--buffer-time=120000",
+                  video ? "--period-time=20000" : NULL,
                   NULL};
-  GPid *child = capture ? &voice.rec : &voice.play;
-  int *fd = capture ? &voice.mic : &voice.speaker;
   if (!g_spawn_async_with_pipes(NULL, args, NULL,
                                 G_SPAWN_STDERR_TO_DEV_NULL |
                                     G_SPAWN_CLOEXEC_PIPES |
@@ -57,7 +57,14 @@ static bool open_audio_pipe(bool capture) {
                                 NULL, NULL, child, capture ? NULL : fd,
                                 capture ? fd : NULL, NULL, NULL))
     return false;
-  return fcntl(*fd, F_SETFL, O_NONBLOCK) == 0;
+  if (fcntl(*fd, F_SETFL, O_NONBLOCK) == 0)
+    return true;
+  close_audio_pipe(fd, child);
+  return false;
+}
+static bool open_audio_pipe(bool capture) {
+  return pcm_pipe(capture, capture ? &voice.rec : &voice.play,
+                  capture ? &voice.mic : &voice.speaker, false);
 }
 static void realtime_start(void) {
   J *p = obj(), *transport = obj();

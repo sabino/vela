@@ -111,15 +111,84 @@ static int text(lua_State *L) {
   g_object_unref(layout);
   return 0;
 }
+// The source file is authoritative. Publish regenerated launcher data by
+// atomic rename, without forcing a separate flash checkpoint for each icon.
+static bool publish_artwork(const char *file, const void *data, size_t n) {
+  char *tmp = g_strconcat(file, ".XXXXXX", NULL);
+  int fd = g_mkstemp_full(tmp, O_RDWR | O_CLOEXEC, 0600);
+  if (fd < 0) {
+    g_free(tmp);
+    return false;
+  }
+  size_t off = 0;
+  while (off < n) {
+    ssize_t written = write(fd, (const char *)data + off, n - off);
+    if (written < 0 && errno == EINTR)
+      continue;
+    if (written <= 0)
+      break;
+    off += written;
+  }
+  bool ok = close(fd) == 0 && off == n && rename(tmp, file) == 0;
+  if (!ok)
+    unlink(tmp);
+  g_free(tmp);
+  return ok;
+}
+// One checkpoint per burst of taps. The app window can be dismissed while
+// the last saved state is being committed. Workers never touch the Lua VM.
+static struct {
+  char *next;
+  GThread *thread;
+  guint timer;
+  gint result;
+} checkpoint;
+static gpointer write_state(gpointer arg) {
+  bool ok = g_file_set_contents_full(
+      statefile, arg, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
+  g_free(arg);
+  g_atomic_int_set(&checkpoint.result, ok ? 1 : -1);
+  return NULL;
+}
+static gboolean flush_state(gpointer unused) {
+  if (checkpoint.thread) {
+    if (running && !g_atomic_int_get(&checkpoint.result))
+      return G_SOURCE_CONTINUE;
+    g_thread_join(checkpoint.thread);
+    checkpoint.thread = NULL;
+    if (checkpoint.result < 0)
+      fail("Could not save");
+  }
+  if (checkpoint.next) {
+    char *s = g_steal_pointer(&checkpoint.next);
+    if (!running) {
+      write_state(s);
+      if (checkpoint.result < 0)
+        fail("Could not save");
+    } else {
+      g_atomic_int_set(&checkpoint.result, 0);
+      checkpoint.thread = g_thread_try_new("vela-state", write_state, s, NULL);
+      if (!checkpoint.thread) {
+        g_free(s);
+        fail("Could not save");
+      }
+      return G_SOURCE_CONTINUE;
+    }
+  }
+  checkpoint.timer = 0;
+  return G_SOURCE_REMOVE;
+}
 static int save(lua_State *L) {
   size_t n;
   const char *s = luaL_checklstring(L, 1, &n);
   if (n > sizeof state - 1 || !g_utf8_validate(s, n, NULL))
     return luaL_error(L, "State must be UTF-8 up to 16 KiB");
-  if (running &&
-      (!g_file_set_contents_full(statefile, s, n,
-                                 G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL)))
-    return luaL_error(L, "Could not save");
+  if (running) {
+    g_free(checkpoint.next);
+    checkpoint.next = g_strndup(s, n);
+    if (!checkpoint.timer)
+      checkpoint.timer = g_timeout_add(1200, flush_state, NULL);
+  }
   return 0;
 }
 static void call(int arguments) {
@@ -128,6 +197,7 @@ static void call(int arguments) {
   if (lua_pcall(vm, arguments, 0, 0) != LUA_OK)
     fail(lua_tostring(vm, -1) ?: "Lua error");
 }
+#include "connection.h"
 #include "style.h"
 #include "touch-ui.h"
 static void prepare(int n) {
@@ -160,6 +230,7 @@ static void prepare(int n) {
   lua_setglobal(vm, "state");
   lua_sethook(vm, guard, LUA_MASKCOUNT, 1000);
   register_controls();
+  register_connections();
   if (luaL_loadbufferx(vm, source, n, "app", "t"))
     fail(lua_tostring(vm, -1));
   call(0);
@@ -204,7 +275,9 @@ static gboolean tap(GtkWidget *widget, GdkEventButton *e, gpointer unused) {
   lua_pushnumber(vm, e->y);
   lua_pushinteger(vm, gtk_widget_get_allocated_width(widget));
   lua_pushinteger(vm, gtk_widget_get_allocated_height(widget));
+  in_tap = true;
   call(4);
+  in_tap = false;
   gtk_widget_queue_draw(widget);
   return TRUE;
 }
@@ -233,8 +306,14 @@ static void show(void) {
   g_signal_connect_swapped(done, "clicked", G_CALLBACK(gtk_widget_destroy),
                            win);
   g_signal_connect(win, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+  app_canvas = canvas;
+  g_object_add_weak_pointer(G_OBJECT(canvas), (gpointer *)&app_canvas);
   gtk_widget_show_all(win);
   gtk_main();
+  running = false;
+  if (checkpoint.timer)
+    g_source_remove(checkpoint.timer);
+  flush_state(NULL);
 }
 // Preconnect once as the seat owner. Lower privileges before touching project
 // data.
@@ -292,9 +371,9 @@ int main(int argc, char **argv) {
     seat();
   }
   if (!strcmp(op, "example")) {
-    int n = read_regular(getenv("VELA_TEMPLATE")
-                             ?: "/usr/local/share/vela/counter.lua",
-                         source, sizeof source);
+    const char *file=!strcmp(id,"vitals")?"/usr/local/share/vela/vitals.lua":
+                     getenv("VELA_TEMPLATE")?:"/usr/local/share/vela/counter.lua";
+    int n = read_regular(file, source, sizeof source);
     if (n <= 0)
       fail("Template unavailable");
     fwrite(source, 1, n, stdout);
@@ -447,14 +526,11 @@ int main(int argc, char **argv) {
     char *bytes = g_malloc(size);
     memcpy(bytes, &tile, sizeof tile);
     memcpy(bytes + sizeof tile, source, n);
-    if (!g_file_set_contents_full(bundle, bytes, size,
-                                  G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL))
+    if (!publish_artwork(bundle, bytes, size))
       fail("Install failed");
     g_free(bytes);
     if (memcmp(artwork.light, artwork.dark, sizeof tile.pixels)) {
-      if (!g_file_set_contents_full(sidecar, (char *)&artwork, sizeof artwork,
-                                    G_FILE_SET_CONTENTS_CONSISTENT, 0600,
-                                    NULL)) {
+      if (!publish_artwork(sidecar, &artwork, sizeof artwork)) {
         unlink(sidecar);
         fprintf(stderr, "Using the generated dark icon.\n");
       }

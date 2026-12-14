@@ -6,6 +6,9 @@ gcc=$(dirname "$(find "$s" -name libgcc.a -print -quit)")
 if [ -f "$s/lib/libc.so" ]; then libc="$s/lib/libc.so"; else libc="$ARM_SYSROOT/lib/ld-musl-armhf.so.1"; fi
 cc=(clang -B"$gcc" -L"$gcc" --target=armv7-alpine-linux-musleabihf -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard --sysroot="$ARM_SYSROOT" -fuse-ld=lld -Qunused-arguments)
 if [[ -n "${VELA_JPEG_INCLUDE:-}" ]];then cc+=(-idirafter "$VELA_JPEG_INCLUDE");fi
+# All A5 variants use Cortex-A9 with NEON. Keep packages and the CLI ABI
+# independent of these camera-only intrinsics.
+if [[ " $* " == *"/mini.c "* || " $* " == *"/media-test.c "* || " $* " == *"/film.c "* || "${VELA_CAMERA_NEON:-}" = 1 ]]; then cc+=(-mfpu=neon); fi
 libs=()
 for f in wayland-client:0 cairo:2 pango-1.0:0 pangocairo-1.0:0 glib-2.0:0 gobject-2.0:0 gio-2.0:0 xkbcommon:0 fontconfig:1 json-c:5 curl:4; do libs+=("$a/lib${f%:*}.so.${f#*:}"); done
 if [[ " $* " = *" -shared "* ]]; then exec "${cc[@]}" -shared -nostdlib "$@" "$gcc/libgcc.a" "$libc" -s; fi

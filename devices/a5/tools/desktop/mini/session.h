@@ -59,6 +59,7 @@ static int send_request(int i) {
 }
 typedef struct zwlr_foreign_toplevel_handle_v1 Top;
 typedef struct zwlr_foreign_toplevel_manager_v1 Manager;
+static void sync_bubble(bool clear);
 static void reset_motion(void);
 static void visibility(void) {
   bool v = false;
@@ -78,7 +79,7 @@ static void visibility(void) {
     if (audio.recording)
       sound_stop();
     camera_end();
-    photos.playing = false;
+    pause_movie();
     interrupt_audio();
   }
   if (v != covered)
@@ -232,6 +233,7 @@ static void frame_ready(void *data, struct wl_callback *cb, uint32_t time) {
 static const struct wl_callback_listener on_frame = {.done = frame_ready};
 static int finger = -1;
 static void reset_motion(void) {
+  sync_bubble(true);
   stop_tour();
   finish_stroke(false);
   drop_rail();
@@ -259,7 +261,7 @@ static void lock_changed(bool state) {
     if (audio.recording)
       sound_stop();
     camera_end();
-    photos.playing = false;
+    pause_movie();
     interrupt_audio();
     close_panel();
     manage_edge(false);
@@ -274,6 +276,7 @@ static void paint(void) {
     return;
   manage_edge(true);
   paint_status(false);
+  sync_bubble(false);
   int64_t now = ms();
   if (panel) {
     paint_panel(now);
@@ -287,10 +290,15 @@ static void paint(void) {
     return;
   advance_rail(now);
   preview_step(now);
-  if (!dirty && !animation.kind && (!home_moving() || now < next_wiggle))
+  if (!dirty && !media_frame && !board.damage && !animation.kind &&
+      (!home_moving() || now < next_wiggle))
     return;
   if (gpu_paint(now))
     return;
+  if (media_frame) {
+    dirty = true;
+    media_frame = false;
+  }
   for (int i = 0; i < 2; i++) {
     struct frame *f = &frames[i];
     if (f->busy)
@@ -299,10 +307,36 @@ static void paint(void) {
       live = false;
       return;
     }
-    bool partial = present(f->image, now);
+    bool ink = ink_ready() && !animation.kind && !entering && last_image;
+    bool partial = false;
+    if (ink) {
+      cairo_surface_flush(last_image);
+      cairo_surface_flush(f->image);
+      cairo_surface_flush(board.sheet);
+      unsigned char *dest = cairo_image_surface_get_data(f->image);
+      int pitch = cairo_image_surface_get_stride(f->image);
+      if (f->image != last_image)
+        memcpy(dest, cairo_image_surface_get_data(last_image),
+               (size_t)pitch * H);
+      const unsigned char *source = cairo_image_surface_get_data(board.sheet);
+      int stride = cairo_image_surface_get_stride(board.sheet);
+      for (int y = board.y0; y < board.y1; y++)
+        memcpy(dest + (92 + y) * pitch + 4 * (board.x0 + 25),
+               source + y * stride + 4 * board.x0, (board.x1 - board.x0) * 4);
+      cairo_surface_mark_dirty(f->image);
+      last_image = f->image;
+      board.damage = false;
+    } else {
+      if (board.damage)
+        dirty = true;
+      partial = present(f->image, now);
+    }
     next_wiggle = 0;
     wl_surface_attach(surface, f->wl, 0, 0);
-    if (partial) {
+    if (ink)
+      wl_surface_damage(surface, 25 + board.x0, 92 + board.y0,
+                        board.x1 - board.x0, board.y1 - board.y0);
+    else if (partial) {
       for (int j = 0; j < slot_count; j++) {
         struct slot s = slots[j];
         if (s.sheet >= 0 && s.sheet != desk.sheet)
@@ -312,8 +346,8 @@ static void paint(void) {
       }
     } else
       wl_surface_damage(surface, 0, 0, W, H);
-    if (rail.coasting || settings_drag || animation.kind || home_moving() ||
-        desk.swipe || (desk.tracking && desk.moved)) {
+    if (board.down || rail.coasting || settings_drag || animation.kind ||
+        home_moving() || desk.swipe || (desk.tracking && desk.moved)) {
       pending_frame = wl_surface_frame(surface);
       wl_callback_add_listener(pending_frame, &on_frame, NULL);
       if (desk.arranging && !desk.tracking && !desk.settle && !desk.drop)
@@ -347,7 +381,7 @@ static void resize(void *d, struct zwlr_layer_surface_v1 *l, uint32_t serial,
       close_panel();
     if (edge && W != (int)width)
       manage_edge(false);
-    if (movie.fd >= 0)
+    if (recording_clip())
       finish_clip();
     reset_motion();
     W = width;
@@ -604,12 +638,15 @@ static int session(void) {
                        {-1, POLLIN, 0},
                        {-1, POLLOUT, 0},
                        {-1, POLLIN, 0},
-                       {catalog_watch, POLLIN, 0}};
+                       {catalog_watch, POLLIN, 0},
+                       {-1, POLLIN, 0}};
   while (live) {
     if (wl_display_dispatch_pending(display) < 0)
       break;
     int64_t now = ms();
     poll_layout_write();
+    drawing_poll(now);
+    poll_preferences(now, false);
     finish_weather();
     if (transfer >= 0 && g_atomic_int_get(&download_ready))
       finish_get();
@@ -652,6 +689,9 @@ static int session(void) {
     sound_tick(now);
     camera_pump(now);
     movie_pump(now);
+    bool saving_media = poll_media_saves(false);
+    if (bubble.until && now >= bubble.until)
+      sync_bubble(true);
     repeat_erase(now);
     paint();
     if (!covered &&
@@ -672,12 +712,20 @@ static int session(void) {
         break;
       f[0].events |= POLLOUT;
     }
+    if (current_prefs.count || queued_prefs.count)
+      timeout = timeout < 0 ? 200 : MIN(timeout, 200);
     if (home_write.data)
       timeout = timeout < 0 ? 100 : MIN(timeout, 100);
     if (audio.pid)
       timeout = timeout < 0 ? 950 : MIN(timeout, 500);
-    if (cam.active && !locked)
-      timeout = MIN(timeout, MAX(1, cam.at - ms()));
+    f[9].fd = cam.active && cam.waiting && !locked ? cam.dev.fd : -1;
+    if (sensor.thread)
+      timeout = timeout < 0 ? 40 : MIN(timeout, cam.active ? 12 : 40);
+    else if (cam.active && !locked)
+      timeout =
+          MIN(timeout, MAX(1, (cam.waiting ? cam.deadline : cam.at) - ms()));
+    if (saving_media || (player && !photos.playing))
+      timeout = timeout < 0 ? 200 : MIN(timeout, 120);
     if (photos.playing && !locked)
       timeout = MIN(timeout, MAX(1, photos.next - ms()));
     if (chat.redraw)
@@ -689,7 +737,10 @@ static int session(void) {
     f[5].fd = voice.mic;
     f[6].fd = voice.sound && voice.sound->len ? voice.speaker : -1;
     f[7].fd = device.fd;
-    timeout = clock_timeout(motion_timeout(timeout, ms()), ms());
+    if (bubble.until && !locked)
+      timeout = MIN(timeout, MAX(1, bubble.until - ms()));
+    timeout = drawing_timeout(
+        clock_timeout(motion_timeout(timeout, ms()), ms()), ms());
     if (poll(f, COUNT(f), timeout) < 0) {
       if (errno == EINTR)
         continue;
@@ -721,6 +772,9 @@ static int session(void) {
         handle_request(id);
     }
   }
+  finish_stroke(false);
+  finish_drawing_writes();
+  poll_preferences(ms(), true);
   while (home_write.data) {
     poll_layout_write();
     g_usleep(2000);
@@ -730,6 +784,10 @@ static int session(void) {
   sound_stop();
   release_tracks();
   leave_media();
+  sensor_shutdown();
+  poll_media_saves(true);
+  if (player)
+    free_player();
   unlink(u.sun_path);
   return 0;
 }

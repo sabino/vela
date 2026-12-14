@@ -196,13 +196,13 @@ static void settings(void) {
   } else if (section == PRIVACY) {
     sw(x, 116, w, "Allow Camera & Magnifier", CAMERA_PERMISSION,
        !num(pref("camera-disabled"), 0));
-    sw(x, 186, w, "Allow voice input", MIC_ACCESS, !mic_disabled);
+    sw(x, 186, w, "Allow Microphone", MIC_ACCESS, !mic_disabled);
     sw(x, 256, w, "Show notes in Search and widgets", SEARCH_NOTES,
        !private_notes);
     row(x, 339, w, "Lock Screen", "Gesture lock", OPTION + PADLOCK);
     row(x, 408, w, "Codex", "Account & access", OPTION + CODEX);
     hint(x, 508, w, "The slide lock does not authenticate the owner.");
-    hint(x, 542, w, "Green indicates Camera. Orange indicates voice input.");
+    hint(x, 542, w, "Green indicates Camera. Orange indicates the mic.");
     hint(x, 576, w, "Codex sends prompts and tool results to OpenAI.");
   } else if (section == KEYBOARD) {
     const char *keys[] = {"Match iPad", "Light", "Dark"};
@@ -212,22 +212,27 @@ static void settings(void) {
               key_theme == i);
     sw(x, 220, w, "Portuguese alternatives", SWITCH_PT, portuguese);
     sw(x, 290, w, "Show key flicks", KEY_HINTS, !no_hints);
-    sw(x, 360, w, "Allow voice input", MIC_ACCESS, !mic_disabled);
-    hint(x, 451, w, "Flick down to type a key’s alternate character.");
-    hint(x, 481, w,
+    sw(x, 360, w, "Character preview", KEY_POPOUTS, key_popouts);
+    sw(x, 430, w, "Allow voice input", MIC_ACCESS, !mic_disabled);
+    hint(x, 523, w, "Flick down to type a key’s alternate character.");
+    hint(x, 553, w,
          "Double-tap Shift for Caps Lock. The globe switches hints.");
-    button(SEARCH, x, 540, w, 55, BLUE, WHITE, "Try the keyboard");
+    button(SEARCH, x, 592, w, 55, BLUE, WHITE, "Try the keyboard");
   } else if (section == CAMERA_SETTINGS) {
     sw(x, 116, w, "Allow Camera & Magnifier", CAMERA_PERMISSION,
        !num(pref("camera-disabled"), 0));
     sw(x, 185, w, "Grid", GRID_LINES, num(pref("camera-grid"), 0));
     sw(x, 254, w, "Mirror front camera", CAMERA_MIRROR,
        num(pref("camera-mirror"), 0));
-    group_row(x, 346, w, 0, "Photo format", "JPEG", 0, 3);
-    group_row(x, 401, w, 0, "Video format", "Motion JPEG", 1, 3);
-    group_row(x, 456, w, 0, "Video limit", "60s, silent", 2, 3);
-    button(CAMERA, x, 553, w / 2 - 5, 54, BLUE, WHITE, "Camera");
-    button(PHOTOS, x + w / 2 + 5, 553, w / 2 - 5, 54, WHITE, BLUE, "Photos");
+    sw(x, 323, w, "Allow Microphone", MIC_ACCESS, !mic_disabled);
+    sw(x, 392, w, "Boost quiet recordings", CAMERA_BOOST,
+       !num(pref("camera-raw-audio"), 0));
+    sw(x, 461, w, "Auto FPS in low light", CAMERA_AUTO_RATE,
+       num(pref("camera-auto-rate"), 0));
+    hint(x, 551, w, "Auto FPS favors exposure over preview speed.");
+    hint(x, 578, w, "JPEG photos  ·  Video with audio up to 60s or 28 MiB");
+    button(CAMERA, x, 613, w / 2 - 5, 54, BLUE, WHITE, "Camera");
+    button(PHOTOS, x + w / 2 + 5, 613, w / 2 - 5, 54, WHITE, BLUE, "Photos");
   } else if (section == SOUNDS) {
     box(x, 116, w, 140, 23, WHITE, 1);
     txt(x + 22, 149, 18, 620, INK, L, w - 128, "Speaker volume");
@@ -337,10 +342,25 @@ static void settings(void) {
               *models.title ? models.title : "Automatic", 0, 2);
     group_row(x, 308, w, OPEN_MODEL, "Reasoning effort",
               *models.effort ? level_title(models.effort) : "Default", 1, 2);
-    row(x, 387, w, "Account", "Sign-in & sessions", OPEN_ACCOUNT);
-    row(x, 457, w, "Setup", "Tools & audio", GO_SETUP);
-    sw(x, 526, w, "Allow voice input", MIC_ACCESS, !mic_disabled);
-    button(CODEX, x, 611, w, 53, BLUE, WHITE, "Open Codex");
+    if (confirm_direct) {
+      box(x, 385, w, 220, 24, WHITE, 1);
+      txt(x + 21, 418, 20, 650, INK, L, w - 42, "Allow direct shell access?");
+      paragraph(
+          x + 21, 449, w - 42, 122,
+          "Commands will run as codexmini without the Codex sandbox. They can "
+          "use the network and read or change files that account can access, "
+          "including its sign-in data. Root actions still need your approval.",
+          16);
+      button(CANCEL_DIRECT, x, 625, w / 2 - 7, 51, WHITE, INK, "Cancel");
+      button(ENABLE_DIRECT, x + w / 2 + 7, 625, w / 2 - 7, 51, BLUE, WHITE,
+             "Allow");
+    } else {
+      group_row(x, 376, w, OPEN_ACCOUNT, "Account", "Sign-in & sessions", 0, 2);
+      group_row(x, 431, w, GO_SETUP, "Setup", "Tools & audio", 1, 2);
+      sw(x, 495, w, "Direct shell access", DIRECT_ACCESS, direct_access);
+      sw(x, 562, w, "Allow voice input", MIC_ACCESS, !mic_disabled);
+      button(CODEX, x, 638, w, 48, BLUE, WHITE, "Open Codex");
+    }
   } else if (section == PADLOCK) {
     box(x, 151, w, 60, 16, WHITE, 1);
     txt(x + 18, 181, 17, 540, INK, L, 85, "Name");
@@ -390,6 +410,7 @@ static void settings(void) {
 }
 static void go(int id);
 static void settings_section(int id) {
+  confirm_direct = false;
   rail.coasting = 0;
   rail.only = false;
   section = id;
@@ -409,6 +430,30 @@ static void settings_section(int id) {
 }
 static void flip_switch(const char *, bool);
 static bool preference_action(int id) {
+  if (section == CODEX &&
+      (id == DIRECT_ACCESS || id == ENABLE_DIRECT || id == CANCEL_DIRECT)) {
+    if (id == CANCEL_DIRECT) {
+      confirm_direct = false;
+      return true;
+    }
+    if (chat.task) {
+      message("Finish the current request first.");
+      return true;
+    }
+    if (!direct_access && id == DIRECT_ACCESS) {
+      confirm_direct = true;
+      return true;
+    }
+    if (id == ENABLE_DIRECT && !confirm_direct)
+      return true;
+    if (store("codex-direct", id == ENABLE_DIRECT ? "1" : "0")) {
+      direct_access = id == ENABLE_DIRECT;
+      shell_check = 0;
+      confirm_direct = false;
+      message("Applies to new requests and sessions.");
+    }
+    return true;
+  }
   if (id >= OPTION + GENERAL && id < OPTION + SETTINGS_END) {
     settings_section(id - OPTION);
     return true;
@@ -494,6 +539,7 @@ static bool preference_action(int id) {
                {SHOW_SEARCH, "hide-search", hide_search},
                {SWITCH_PT, "keyboard-pt", portuguese},
                {KEY_HINTS, "hide-key-hints", no_hints},
+               {KEY_POPOUTS, "key-popouts", key_popouts},
                {MIC_ACCESS, "mic-disabled", mic_disabled}};
   for (int i = 0; i < COUNT(flags); i++)
     if (id == flags[i].id) {

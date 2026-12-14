@@ -39,6 +39,43 @@ The runner sets <code>ui.dark</code> at launch. The title must be the same in bo
 
 Controls draw in the callback’s own budget. Handle the same regions in tap and test them in both orientations. A complete check and install run the source in fresh VMs in both themes.
 
+## Read the iPad and connect to a service
+
+[Vitals](vitals.lua) is a complete example. Its device readings stay on the iPad. Tapping **Check for Updates** requests a small version file from sabino.pro. For a fresh personal copy, run these commands in Projects as codexmini.
+
+    vela-app example vitals > my-vitals.lua
+    vela-app check my-vitals
+    vela-app install my-vitals
+
+| Helper | Behavior |
+| --- | --- |
+| device.status() | Returns live=true in an open app. Battery and brightness are percentages. The fields are battery, brightness, power, wifi (link up), temperature (°C) and freeMiB (project volume). Handle missing fields. During previews and installation it returns only live=false. |
+| net.get(url, tag) | Starts an asynchronous HTTP GET. |
+| net.post(url, body, tag) | Sends a UTF-8 string as application/json. Use json.encode(table) to create a body. |
+| response(tag, status, body, err) | The app defines this callback. Status 0 means a connection or data error. Check for a successful HTTP status before parsing. An automatic redraw follows. |
+| json.encode(value), json.decode(text) | Return a result or nil plus an error. Arrays start at 1, json.array() makes an empty array and json.null represents null. Tables with string keys become objects. Limit nested data to 16 levels and 4,096 values. |
+
+Only a live tap can start a request. It returns true when queued, or nil and a reason immediately. One request can be outstanding per app. URLs are limited to 2,048 bytes, optional tags to 64 bytes, and request and response bodies to 64 KiB each. Connections have a three-second deadline and transfers an eight-second total limit. HTTPS checks certificates. Plain HTTP is available for local equipment. It exposes traffic to the network. Credentials in URLs and automatic redirects are disabled. Show the destination and what will be shared before sending. Never embed tokens in a project.
+
+For a sensor on your own network, set the endpoint to its actual address. Keep the last useful reading visible on errors. A minimal pair of handlers looks like this.
+
+    function tap(x, y, w, h)
+      if x < 32 or x > 220 or y < 40 or y > 96 then return end
+      local ok, why = net.get(endpoint, "sensor")
+      status = ok and "Reading…" or why
+    end
+    function response(tag, code, body, err)
+      if tag ~= "sensor" then return end
+      local data = code == 200 and json.decode(body)
+      if type(data) == "table" and type(data.value) == "number" then
+        reading, status = data.value, "Updated"
+      else
+        status = err or "No reading"
+      end
+    end
+
+Draw the button in the same rectangle and exercise response with sample data in test(). The checker refuses network requests, including calls made by test() or icon(). The runtime reuses libcurl and json-c. It starts a worker only for an outstanding request.
+
 ## Drawing contract
 
 | Function | Purpose |
@@ -54,13 +91,13 @@ Controls draw in the callback’s own budget. Handle the same regions in tap and
 | text(label,x,y,size,color,weight) | Center a label at the point. The optional weight defaults to 500. |
 | save(value) | Persist a UTF-8 string up to 16 KiB. The next launch receives it in state. Saves are disabled during checks. |
 
-Use 0xRRGGBB colors. Layouts should adapt to available space. The two render passes use 1024 × 670 and 768 × 926. Keep hit targets at least 48 pixels wide. The runtime limits Lua source to 256 KiB, the Lua heap to 8 MiB, and each callback to 1.5 million VM instructions and 4096 drawing operations. No filesystem, network, operating-system, package, debug or dynamic-loading API is exposed to Lua. The drawing API has no continuous update timer.
+Use 0xRRGGBB colors. Layouts should adapt to available space. The two render passes use 1024 × 670 and 768 × 926. Keep hit targets at least 48 pixels wide. The runtime limits Lua source to 256 KiB, the Lua heap to 8 MiB, and each callback to 1.5 million VM instructions and 4096 drawing operations. Lua can use the bounded HTTP and status helpers above. It has no direct file, process, package, debug or dynamic-loading APIs. The drawing API has no continuous update timer.
 
 ## Workstation checks
 
-Use a normal account with GTK 3 and Lua 5.4 development packages, a C compiler and pkg-config. From the repository root run the following.
+Use a normal account with GTK 3, Lua 5.4, libcurl and json-c development packages, a C compiler and pkg-config. From the repository root run the following.
 
-    cc -Os -Isdk/touch native/touch.c -o "$HOME/.local/bin/vela-app" $(pkg-config --cflags --libs gtk+-3.0 lua5.4) -lm
+    cc -Os -Isdk/touch native/touch.c -o "$HOME/.local/bin/vela-app" $(pkg-config --cflags --libs gtk+-3.0 lua5.4 libcurl json-c) -lm
     cd sdk/touch
     vela-app check week
     vela-app install week

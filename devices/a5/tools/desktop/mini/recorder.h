@@ -1,0 +1,358 @@
+// No background services. There is one microphone/encoder job per recording
+// and at most three outstanding stills. The draw thread never waits on storage.
+struct media_save {
+  char *root, *name;
+  int rotation, zoom;
+  bool flip;
+  cairo_surface_t *image;
+  GThread *thread;
+  gint done;
+  bool saved;
+};
+static struct media_save *stills[3];
+static struct recording {
+  struct media_save save;
+  GMutex exchange;
+  int turn, zoom, width, height;
+  bool flip, fresh, boost;
+  gint stop, frames, saving;
+  int encoded;
+  const char *error;
+} *movie;
+static bool recording_clip(void) {
+  return movie && !g_atomic_int_get(&movie->stop) &&
+         !g_atomic_int_get(&movie->saving) &&
+         !g_atomic_int_get(&movie->save.done);
+}
+static bool init_save(struct media_save *s, bool video) {
+  const char *dir = picture_dir();
+  if (!dir || !*dir || !photo_codec())
+    return false;
+  GDateTime *t = g_date_time_new_now_local();
+  char *stamp = g_date_time_format(t, "%Y%m%d-%H%M%S-%f");
+  s->root = g_strdup(dir);
+  s->name = g_strdup_printf("IMG_%s.%s", stamp, video ? "avi" : "jpg");
+  g_free(stamp);
+  g_date_time_unref(t);
+  return true;
+}
+static void drop_save(struct media_save *s) {
+  if (s->thread)
+    g_thread_join(s->thread);
+  if (s->image)
+    cairo_surface_destroy(s->image);
+  g_free(s->root);
+  g_free(s->name);
+}
+static bool write_media(struct media_save *s, const void *data, size_t n) {
+  if (!n || g_mkdir_with_parents(s->root, 0700))
+    return false;
+  int dir = open(s->root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (dir < 0)
+    return false;
+  char *tmp = g_strdup_printf(".%s.part", s->name);
+  struct statvfs fs;
+  int fd = -1;
+  if (!fstatvfs(dir, &fs) &&
+      (uint64_t)fs.f_bavail * fs.f_frsize >= n + 12 * 1024 * 1024)
+    fd = openat(dir, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                0600);
+  bool ok = false;
+  if (fd >= 0) {
+    size_t at = 0;
+    while (at < n) {
+      ssize_t w =
+          write(fd, (const uint8_t *)data + at, MIN(n - at, 512 * 1024));
+      if (w < 0 && errno == EINTR)
+        continue;
+      if (w <= 0)
+        break;
+      at += w;
+    }
+    ok = at == n && !fdatasync(fd);
+    if (close(fd))
+      ok = false;
+    ok = ok && !renameat2(dir, tmp, dir, s->name, RENAME_NOREPLACE);
+    if (!ok)
+      unlinkat(dir, tmp, 0);
+    else
+      fsync(dir);
+  }
+  close(dir);
+  g_free(tmp);
+  return ok;
+}
+static gpointer still_worker(gpointer arg) {
+  struct media_save *s = arg;
+  char *jpeg_data = NULL;
+  gsize bytes = 0;
+  cairo_surface_t *photo =
+      oriented_image(s->image, s->rotation, s->flip, s->zoom);
+  bool ok = encode_photo(photo, &jpeg_data, &bytes, "92");
+  cairo_surface_destroy(photo);
+  cairo_surface_destroy(s->image);
+  s->image = NULL;
+  s->saved = ok && write_media(s, jpeg_data, bytes);
+  g_free(jpeg_data);
+  g_atomic_int_set(&s->done, 1);
+  return NULL;
+}
+static void frame_copy(cairo_surface_t *dst, cairo_surface_t *src) {
+  cairo_surface_flush(src);
+  cairo_surface_flush(dst);
+  int stride = cairo_image_surface_get_stride(dst);
+  int h = cairo_image_surface_get_height(dst);
+  for (int i = 0; i < h; i++)
+    memcpy(cairo_image_surface_get_data(dst) + stride * i,
+           cairo_image_surface_get_data(src) +
+               cairo_image_surface_get_stride(src) * i,
+           stride);
+  cairo_surface_mark_dirty(dst);
+}
+static bool save_photo(cairo_surface_t *s) {
+  if (!s || cairo_surface_status(s))
+    return false;
+  for (int i = 0; i < COUNT(stills); i++) {
+    if (stills[i])
+      continue;
+    struct media_save *job = g_new0(struct media_save, 1);
+    if (init_save(job, false)) {
+      if (s == cam.dev.buf) {
+        job->rotation = lens_rotation();
+        job->flip = cam.lens && cam.mirror;
+        job->zoom = cam.zoom;
+      }
+      job->image = cairo_image_surface_create(
+          CAIRO_FORMAT_RGB24, cairo_image_surface_get_width(s),
+          cairo_image_surface_get_height(s));
+      if (!cairo_surface_status(job->image)) {
+        frame_copy(job->image, s);
+        job->thread = g_thread_try_new("vela-photo", still_worker, job, NULL);
+        if (job->thread) {
+          stills[i] = job;
+          return true;
+        }
+      }
+    }
+    drop_save(job);
+    g_free(job);
+    message("Could not prepare photo.");
+    return false;
+  }
+  message("Finishing previous photos…");
+  return false;
+}
+static void finish_clip(void) {
+  cam.dev.before_reuse = NULL;
+  if (movie)
+    g_atomic_int_set(&movie->stop, 1);
+  dirty = true;
+}
+// Hand off the completed preview just before its pixels would be overwritten.
+// Each surface always has exactly one owner (display, mailbox or encoder).
+// A late encoder skips stale pictures without blocking the Wayland thread.
+static void offer_camera_frame(struct camera *c) {
+  if (!recording_clip() || !c->frames || !g_mutex_trylock(&movie->exchange))
+    return;
+  cairo_surface_t *available = movie->save.image;
+  movie->save.image = c->buf;
+  c->buf = available;
+  movie->zoom = cam.zoom;
+  movie->fresh = true;
+  g_mutex_unlock(&movie->exchange);
+}
+static bool pcm_read_block(int fd, gint *stop, uint8_t *data, int length) {
+  int received = 0;
+  int64_t until = ms() + 2500;
+  while (received < length) {
+    if (g_atomic_int_get(stop) || ms() > until)
+      return false;
+    struct pollfd readfd = {fd, POLLIN, 0};
+    int events = poll(&readfd, 1, 30);
+    if (events < 0 && errno == EINTR)
+      continue;
+    if (events < 0)
+      return false;
+    if (!events)
+      continue;
+    ssize_t n = read(fd, data + received, length - received);
+    if (n < 0 && (errno == EINTR || errno == EAGAIN))
+      continue;
+    if (n <= 0)
+      return false;
+    received += n;
+  }
+  return true;
+}
+static gpointer record_worker(gpointer arg) {
+  struct recording *m = arg;
+  int fd = -1;
+  GPid child = 0;
+  uint8_t pcm[CLIP_PCM];
+  struct avi *a = g_new0(struct avi, 1);
+  int w = m->width, h = m->height;
+  a->w = m->turn % 2 ? h : w;
+  a->h = m->turn % 2 ? w : h;
+  cairo_surface_t *image = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+  char *jpeg_data = NULL;
+  gsize n = 0;
+  // Reserve virtual address space, faulting in only the actual compressed
+  // bytes. No writes to NAND while the microphone is running.
+  a->data = mmap(NULL, CLIP_LIMIT, PROT_READ | PROT_WRITE,
+                 MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+  if (a->data == MAP_FAILED || cairo_surface_status(image)) {
+    m->error = "Not enough memory for video.";
+    goto done;
+  }
+  if (g_atomic_int_get(&m->stop))
+    goto done;
+  if (!pcm_pipe(true, &child, &fd, true)) {
+    m->error = "Could not start the microphone.";
+    goto done;
+  }
+  while (a->frames < CLIP_FRAMES && !g_atomic_int_get(&m->stop)) {
+    if (!pcm_read_block(fd, &m->stop, pcm, sizeof pcm)) {
+      if (!g_atomic_int_get(&m->stop))
+        m->error = "Microphone stopped.";
+      break;
+    }
+    g_mutex_lock(&m->exchange);
+    bool fresh = m->fresh;
+    int zoom = m->zoom;
+    if (fresh) {
+      cairo_surface_t *prev = image;
+      image = m->save.image;
+      m->save.image = prev;
+      m->fresh = false;
+    }
+    g_mutex_unlock(&m->exchange);
+    if (fresh) {
+      cairo_surface_t *frame = oriented_image(image, m->turn, m->flip, zoom);
+      g_clear_pointer(&jpeg_data, g_free);
+      n = 0;
+      int avg = a->used / MAX(1, a->frames);
+      bool encoded = encode_photo(frame, &jpeg_data, &n,
+                                  avg > 30000   ? "58"
+                                  : avg > 26500 ? "68"
+                                                : "78");
+      cairo_surface_destroy(frame);
+      if (!encoded) {
+        m->error = "Video encoder stopped.";
+        break;
+      }
+      m->encoded++;
+    }
+    if (!avi_pair(a, jpeg_data, n, pcm)) {
+      m->error = "Video size limit reached.";
+      break;
+    }
+    g_atomic_int_set(&m->frames, a->frames);
+  }
+done:
+  g_atomic_int_set(&m->saving, 1);
+  close_audio_pipe(&fd, &child);
+  g_free(jpeg_data);
+  explicit_bzero(pcm, sizeof pcm);
+  cairo_surface_destroy(image);
+  if (m->boost && a->frames)
+    adjust_movie_gain(a);
+  int bytes = avi_finish(a);
+  if (bytes)
+    m->save.saved = write_media(&m->save, a->data, bytes);
+  if (a->data != MAP_FAILED)
+    munmap(a->data, CLIP_LIMIT);
+  g_free(a);
+  g_atomic_int_set(&m->save.done, 1);
+  return NULL;
+}
+static void start_clip(void) {
+  if (movie) {
+    message("Finishing the previous video…");
+    return;
+  }
+  if (mic_disabled) {
+    message("Allow Microphone in Camera settings.");
+    return;
+  }
+  if (locked || covered || panel || page != CAMERA || !cam.dev.buf)
+    return;
+#ifndef VELA_TEST_MEDIA
+  if (offline)
+    return;
+#endif
+  struct recording *m = g_new0(struct recording, 1);
+  if (init_save(&m->save, true)) {
+    m->turn = lens_rotation();
+    m->boost = cam.boost;
+    m->width = cam.dev.w;
+    m->height = cam.dev.h;
+    m->save.image =
+        cairo_image_surface_create(CAIRO_FORMAT_RGB24, cam.dev.w, cam.dev.h);
+    if (!cairo_surface_status(m->save.image)) {
+      m->flip = cam.lens && cam.mirror;
+      m->zoom = cam.zoom;
+      // Seed the first picture even if the sensor stalls before the next frame.
+      frame_copy(m->save.image, cam.dev.buf);
+      m->fresh = true;
+      g_mutex_init(&m->exchange);
+      movie = m;
+      m->save.thread = g_thread_try_new("vela-video", record_worker, m, NULL);
+      if (m->save.thread) {
+        cam.dev.before_reuse = offer_camera_frame;
+        *notice = 0;
+        dirty = true;
+        return;
+      }
+      movie = NULL;
+      g_mutex_clear(&m->exchange);
+    }
+  }
+  drop_save(&m->save);
+  g_free(m);
+  message("Cannot start video.");
+}
+static void scan_photos(void);
+static bool poll_media_saves(bool wait) {
+  bool saved = false, pending = false;
+  if (movie) {
+    struct recording *m = movie;
+    if (wait || g_atomic_int_get(&m->save.done)) {
+      cam.dev.before_reuse = NULL;
+      drop_save(&m->save);
+      g_mutex_clear(&m->exchange);
+      saved = m->save.saved;
+      if (saved)
+        message(m->error ? "Recording stopped early. Video saved."
+                         : "Video saved to Photos.");
+      else if (g_atomic_int_get(&m->frames))
+        message("Video not saved. Check free space.");
+      else
+        message(m->error ?: "Too short. Hold the camera steady and try again.");
+      g_free(m);
+      movie = NULL;
+    } else
+      pending = true;
+  }
+  for (int i = 0; i < COUNT(stills); i++) {
+    struct media_save *s = stills[i];
+    if (!s)
+      continue;
+    if (wait || g_atomic_int_get(&s->done)) {
+      drop_save(s);
+      saved |= s->saved;
+      if (!s->saved)
+        message("Photo not saved. Check free space.");
+      else if (page == FREEFORM)
+        message("Saved a copy to Photos.");
+      g_free(s);
+      stills[i] = NULL;
+    } else
+      pending = true;
+  }
+  if (saved && !wait && page == PHOTOS && photos.index < 0 &&
+      photos.album == 0 && !locked && !covered) {
+    scan_photos();
+    dirty = true;
+  }
+  return pending;
+}

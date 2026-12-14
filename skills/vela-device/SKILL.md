@@ -7,7 +7,7 @@ description: Launch an app, inspect battery, storage, Wi-Fi or lock settings, ch
 
 Use vela_device in the Vela touch client. Call status with value empty first. Read the actual available app IDs and device state. Never infer an installed app from its name alone. Open by exact id, for example calculator, controls, store, settings or browser. Use vela_app list and open my/ID for local apps. Opening another window ends live voice.
 
-For normal project files use workspace tools. For a touch app use vela_app. If namespaces are unavailable, the app builder still works independently. Do not change sandbox permissions to force workspace execution.
+Follow the access mode selected in Settings → Codex. In Direct shell access, commands run as codexmini with its filesystem and network rights. Prefer short, single-worker commands in Projects and check real results. Never read sign-in files or keys. Use device.status() and net.get or net.post for a connected touch app. Use vela_app to build and install it. This tool also works on kernels without namespaces. Only the owner switches access modes.
 
 ## System requests
 

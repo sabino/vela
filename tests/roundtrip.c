@@ -3,6 +3,8 @@
 #define VELA_SU "./server"
 #define VELA_MIC "./source"
 #define VELA_PLAYER "./speaker"
+static char work[4096];
+#define VELA_CHAT_WORKSPACE work
 #define main vela_main
 #include "../devices/a5/tools/desktop/mini/mini.c"
 #undef main
@@ -21,6 +23,7 @@ static void drive_offline(int task) {
 int main(int argc, char **argv) {
   assert(geteuid() != 0);
   signal(SIGPIPE, SIG_IGN);
+  assert(getcwd(work, sizeof work));
   config = "./prefs";
   W = 1024;
   H = 728;
@@ -28,6 +31,20 @@ int main(int argc, char **argv) {
   tick();
   prefs();
   bool live_test = argc > 1 && !strcmp(argv[1], "voice");
+  if (argc > 1 && !strcmp(argv[1], "direct")) {
+    direct_access = true;
+    strcpy(chat.question, "Run the local direct-access check.");
+    drive_offline(ASK);
+    char contents[48];
+    load("arm-test.txt", contents, sizeof contents, "");
+    if (strcmp(chat.reply, "Fixture complete") ||
+        strcmp(contents, "mini-armv7")) {
+      fprintf(stderr, "Direct project action failed: %s\n", chat.state);
+      return 2;
+    }
+    puts("PASS app-server ran a real shell write as the project user");
+    return 0;
+  }
   strcpy(chat.question, "Check the tablet and open Calculator.");
   chat.view = live_test ? RECORD_INFO : 0;
   if (!live_test) {
