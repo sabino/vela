@@ -1,0 +1,93 @@
+<!-- Storage is an iOS preference and an explicit USB handoff. -->
+<style>
+#vol-open {font:600 17px -apple-system-font,"Helvetica Neue",sans-serif;display:block;width:100%;color:#eaf5ff;background:#243f4e;border:1px solid #365868;border-radius:15px;padding:0 18px;height:62px;line-height:60px;text-align:left;-webkit-appearance:none;margin:12px 0;}
+#vol-open span {float:right;color:#b0c8d4;font-size:15px;font-weight:400;}
+#vol-open:active{background:#315263;}
+#capacity{min-height:100vh;font:17px/1.4 -apple-system-font,"Helvetica Neue",sans-serif;color:#17202a;background:#f1f2f6;padding:27px 30px 54px;}
+#capacity .col{max-width:684px;margin:auto;}
+#capacity button{-webkit-appearance:none;text-align:center;font:600 17px -apple-system-font,"Helvetica Neue",sans-serif;color:#0065d9;border:0;background:none;min-height:47px; padding:0 11px;}
+#capacity button:disabled{opacity:.40;}
+#capacity button:active{opacity:.57;}
+#capacity .barline{height:51px;margin:0 -10px 8px;}
+#capacity h1{font-size:36px;color:#101820;font-weight:700;letter-spacing:-1px;line-height:44px;margin:6px 0 18px 4px;}
+#capacity .sub{color:#606876;float:right;line-height:46px;font-size:15px;padding-right:13px;}
+#capacity .deck{padding:23px 24px;background:white;border-radius:21px;margin-bottom:19px;}
+#capacity label,#capacity .deck h2{color:#121921;letter-spacing:0;text-transform:none; font-weight:600;font-size:19px;margin:0;}
+#capacity .micro{color:#566370;font-size:15px;margin:7px 0 0;}
+#capacity .chart{height:28px;width:100%;background:#e3e8ef;margin:22px 0 20px;overflow:hidden;border-radius:9px;display:-webkit-flex;}
+#capacity .chart b{height:100%;border-right:2px solid white;-webkit-transition:width .14s ease-out;}
+#capacity .chart b:last-child{border:none;}
+#capacity .legend{display:-webkit-flex;-webkit-flex-flow:row nowrap;justify-content:space-between;font-size:15px;color:#555f6c;}
+#capacity .legend span{-webkit-flex:1;}
+#capacity .legend i{display:inline-block;width:10px;height:10px;margin-right:7px;border-radius:8px;}
+#capacity .legend strong{display:block;margin:3px 0 2px 17px;font-size:20px;font-weight:600;color:#111b29;}
+#capacity .sys{background:#798aa1;}
+#capacity .used{background:#1684eb;}
+#capacity .remaining{background:#46bd97;}
+#capacity .linux{background:#f78b44;}
+#vol-selected{float:right;font-size:29px;font-weight:700;color:#16212c;line-height:26px;}
+#capacity .rail{display:-webkit-flex;-webkit-align-items:center;margin:26px 0 8px;}
+#capacity .rail button{min-width:49px;width:49px;height:49px;border-radius:25px;background:#f0f5ff;font-size:28px;font-weight:400;}
+#vol-slider{-webkit-appearance:none;-webkit-flex:1;display:block;margin:0 17px;height:48px;background:transparent;min-width:114px;}
+#vol-slider::-webkit-slider-runnable-track{background:#dfe5ef;height:7px;border-radius:5px;}
+#vol-slider::-webkit-slider-thumb{-webkit-appearance:none;width:33px;height:33px;background:white;box-shadow:0 1px 7px rgba(15,25,54,.28);border-radius:50%;margin-top:-13px;border:1px solid #bbcde6;}
+#capacity .slots{display:-webkit-flex;-webkit-flex-flow:row wrap; margin:7px -4px 17px;}
+#capacity .slots button{-webkit-flex:1;margin:4px;border-radius:12px;color:#303b48;background:#eff1f5;font-size:16px;}
+#capacity .slots button.chosen{color:white;background:#0a72e8;}
+#capacity .line{border-top:1px solid #e8ebef;min-height:52px;padding:13px 0 8px;}
+#capacity .line strong{float:right;font-weight:600;}
+#capacity .tip{color:#46576b;font-size:15px;line-height:1.45;margin:9px 0 0;}
+#capacity .warn{background:#fff5e3;color:#924208;border-radius:13px;padding:11px 16px;margin:7px 0 12px;}
+#capacity .wide{font-size:17px;border-radius:25px;display:block;width:100%;margin:17px 0 0;min-height:52px;color:white;background:#0071e3;}
+#capacity .wipe{color:#d53434;width:100%;margin:6px 0 0;}
+#capacity .good{color:#067453;}
+#capacity .system-settings{padding:0;text-align:left;display:block;}
+#capacity .back{font-size:18px;}
+#capacity #vol-review-box{margin:14px 0 3px;background:#f2f7ff;border-radius:18px;padding:17px;}
+#capacity .foot{margin:5px 18px;font-size:14px;color:#69737e;}
+@media (max-width:620px){#capacity{padding:25px 13px;}#capacity .deck{padding:19px 15px;}#capacity .legend{font-size:12px;}#capacity .legend strong{margin:2px 0 3px 0;font-size:15px;}#vol-selected{font-size:21px;}#capacity .sub{font-size:13px;}}
+</style>
+<section id="capacity" hidden>
+ <div class="col">
+  <div class="barline"><button class="back" type="button" id="vol-back">‹ Cascadia</button><span class="sub" id="vol-device">iPad mini</span></div>
+  <h1>Storage</h1>
+  <div class="deck">
+   <h2>After resizing</h2>
+   <p id="vol-summary" class="micro" aria-live="polite">Reading storage…</p>
+   <div class="chart" aria-hidden="true"><b id="vol-system-bar" class="sys"></b><b id="vol-used-bar" class="used"></b><b id="vol-free-bar" class="remaining"></b><b id="vol-linux-bar" class="linux"></b></div>
+   <div class="legend">
+    <span><i class="sys"></i>System<strong id="vol-system">—</strong></span>
+    <span><i class="used"></i>Apps &amp; data<strong id="vol-used">—</strong></span>
+    <span><i class="remaining"></i>iOS free<strong id="vol-free">—</strong></span>
+    <span><i class="linux"></i>Linux<strong id="vol-lin">—</strong></span>
+   </div>
+  </div>
+  <div class="deck">
+   <strong id="vol-selected">—</strong><label for="vol-slider">Linux size</label>
+   <div class="rail"><button type="button" id="vol-minus" aria-label="Decrease Linux target">−</button><input type="range" id="vol-slider" min="0" max="1" step="1" value="0"><button id="vol-plus" type="button" aria-label="Increase Linux target">+</button></div>
+   <div class="slots" id="vol-options"></div>
+   <div class="line"><strong id="vol-current">—</strong>Current Linux size</div>
+   <div class="line"><strong id="vol-take">—</strong>Space to transfer</div>
+   <div class="line"><strong id="vol-headroom">—</strong>Estimated iOS free space</div>
+   <p class="warn" hidden id="vol-warning"></p>
+   <p class="tip" id="vol-note"></p>
+   <button type="button" class="wide" id="vol-review" disabled>Review change</button>
+   <div id="vol-review-box" hidden>
+    <h2 id="vol-question">Save target?</h2>
+    <p class="tip" id="vol-impact"></p>
+    <p class="tip">This records your choice for Cascadia’s USB maintenance tool. It won’t change partitions or delete apps. Back up both systems before resizing.</p>
+    <button id="vol-confirm" class="wide" type="button">Save target</button><button id="vol-cancel" type="button">Cancel</button>
+   </div>
+   <p class="tip good" id="vol-result" role="status"></p>
+   <button class="wipe" id="vol-reset" hidden type="button">Clear saved target</button>
+  </div>
+  <div class="deck">
+   <h2>Make more room</h2>
+   <p class="tip">Review larger apps in iOS Settings. Removing an app can remove its documents. Keep anything you need backed up.</p>
+   <button class="system-settings" id="vol-apps" type="button">Review iOS storage ›</button>
+   <p class="micro">General → Storage &amp; iCloud Usage → Manage Storage</p>
+   <button class="system-settings" id="vol-refresh" type="button">Refresh available space</button>
+  </div>
+  <p class="foot">Choose in 256 MiB steps. This version can grow Linux. Returning space to iOS requires a separate offline operation. The chart uses GiB and excludes space reserved by the device.</p>
+ </div>
+</section>

@@ -1,3 +1,68 @@
+# Vela 1.4.1 on the P105
+
+These checks used the installed programs and the existing labwc session on the physical Wi-Fi iPad mini. Input came from a Wayland virtual pointer on the built-in 768 × 1024 display. Timings include the test controller and polling interval. They are single observations, with different file and graphics cache conditions.
+
+## Navigation and responsiveness
+
+* The running compositor and SSH service retained their process IDs. The display woke through the normal button service, the unlock legend changed between samples, and dragging the slider opened Home. A left-edge drag switched between Calculator and Task Manager in both directions. The slow bottom gesture produced the same switcher header as the Home double-press command.
+* In Settings the sidebar moved, Services opened from the scrolled list, and its Task Manager shortcut returned to the live process monitor. The previous-app gesture alternated between the two. No service switch was changed during this check.
+* A game save showed that even the tiny button daemon could lose its program pages to reclamation. The static button service now retains its current mappings. Vela and the lock use on-fault retention on selected read-only program and Wayland library pages. One measurement after interactive tests showed 1,364 KiB of system-wide locked memory. The lock watches its visual settings for file changes instead of reading them at every wake.
+* A mobile keyboard and an app have different coordinate systems. Both touch and pointer routes now treat the keyboard’s own bottom edge as the start of a system gesture. The left edge also stays available above it.
+
+* The physical Home path received timed key events 230 ms apart through the existing button input device. A small on-device pixel comparison identified Calculator after the first release, then the switcher after the second press. Home in the switcher returned to Calculator. Another single press kept the current app until the 340 ms deadline, then the dock matched a deliberate Home request. The top Home control passed its double-tap check. The pressure strip opened the same Task Manager header as a direct launch. No physical-display image was exported by these checks.
+* On a test compositor the same dismissal restored a separate Wayland terminal. Host and ARM tests also cover finding the origin after reordering, retaining the selected calendar day and the scrolled Settings pane, closing the origin first, and reaching final entries in two model columns, Photos, Search and App Library. Portrait, landscape, light and dark runs passed. The 60 Hz [illustration](docs/Switcher.mp4) uses the renderer with synthetic data. It does not measure panel frame rate.
+
+## Home launches
+
+| Entry | Page on this tablet | Approximate time to a window | Result |
+| --- | ---: | ---: | --- |
+| SuperTux | 3 | 16.7 s | Screenpad started, then released its controls at Home. The game paused, resumed for closure and exited after saving. |
+| Neverball | 3 | 3.2 s | Opened, paused in the background and closed from the switcher. |
+| Numpty Physics | 1 | 2.0 s | Opened, paused in the background and closed from the switcher. |
+| Screenpad | 3 | 10.9 s | The editor opened. A flick in the switcher closed it and its interpreter exited. |
+
+These were launch and lifecycle checks. Gameplay, sound quality and physical touch mapping still need hands-on testing. The original SuperTux launch tried X11. The supported games now request SDL’s Wayland driver explicitly. SuperTux reached a low point of 90,176 KiB available in the test. The two launchers share a single instance and the memory check now reserves room for startup. Close a paused game before starting a large application.
+
+## Camera and Browser
+
+The Camera test opened the real lens without taking a picture. The video device was open within 0.25 seconds of the request. Tapping the latest thumbnail released it within 0.33 seconds. Tapping Camera at the top of Photos reopened the same device within 0.42 seconds. Returning Home closed the device. These times describe device ownership, not the first displayed frame. The test collected no camera media or gallery images.
+
+The first test on the physical display revealed an extra compositor title bar and a missed gesture above the browser keyboard. After correction the address bar worked directly below the status bar. Reopening a running browser reused its window. Both edge gestures and a flick to close passed. The full browser process tree exited. The touch window took about 8–20 seconds to open in the observed runs.
+
+Vela’s page input handler accepts only a fixed keyboard mode for the active HTTPS web frame. On the [public Selenium form](https://www.selenium.dev/selenium/web/web-form.html), the normal field showed a key preview. Holding the same key in the password field suppressed it. The text area, focus loss and disabled field behaved as expected. No form was submitted. The status bar still offers a manual keyboard for custom controls.
+
+The optional LibreWolf engine ran from its installed read-only image. Four cold-start trials with direct loop I/O averaged about 17.5 seconds versus 20.1 seconds with the earlier mount. Site complexity, file cache and flash reclamation affect this significantly. The first request after installation can be much slower.
+
+## YouTube player
+
+The independent [player](opaline/) is about 1.5 MiB on ARM. A real Home session opened its window in about 1.9 seconds. A touch test verified thumbnails, entered a public video identifier through the system keyboard and observed the ALSA playback endpoint about 1.9 seconds after submission. Four timed samples of a small area of video produced four distinct fingerprints. Speakers were muted during the automated check and restored. Entering the switcher closed audio. Pressing Home returned to the same process. After a history save, flicking its card closed the app in under one second. A pending flash operation can delay exit. A separate workstation test played past a 90-second seek with both public streams.
+
+Six matching vertical pointer swipes were delivered through the same compositor. Each sample counted display updates for 1.47 seconds using the SGX display counter. The update intervals include the compositor and pointer, so these are approximate whole-screen measurements. All trials started after real thumbnails appeared. The final version caches a few rendered rows and uses source rectangles to scroll them.
+
+| P105 result | Redraw entire view | Cached row trial | Installed check |
+|---|---:|---:|---:|
+| Range of per-swipe 90th percentile intervals | 136–187 ms | 25 ms | 25–26 ms |
+| Total player CPU ticks | 659 | 74 | 81 |
+| Last anonymous footprint | 23,212 KiB | 19,528 KiB | 19,572 KiB |
+
+## Codex startup
+
+On the actual account the previous model request twice timed out at around one minute while Codex was waiting for directory and legacy diagnostic log writes. The saved-list path used the existing CLI catalog and showed Apply within 0.71 seconds of the test request, without an app-server process. Cancel preserved the configuration. The test did not send a chat. Cached choices are provisional and checked against the server before a text request. If the catalog is absent, or when the user selects Refresh, the client requests the live model list.
+
+A retired server that is still waiting for storage is reaped before starting a new one. The keyboard, tab, privacy, app ownership and serialization tests run in the desktop and ARM test suites.
+
+The signed-in ARM server returned 12 visible models with 71 supported reasoning choices across them. On the installed picker, Apply appeared in 0.75 seconds, a drag scrolled the list, and Refresh used a single process and returned in 1.60 seconds including UI settling. The unmodified account, project and settings locations were retained.
+
+On the tablet the ARM WebRTC helper negotiated an Opus track with the signed-in account. A synthetic spoken prompt asked for a single fixed word. The remote transcript matched exactly and the reply contained active audio. Peak anonymous CLI memory was 7,204 KiB with 300,144 KiB or more available. A separate on-screen dictation tap opened the real microphone, and Home released it without a transcription request. This does not assess human conversation quality, acoustic echo or every account tier.
+
+With a stale catalog, temporary conversation creation took 22.71 seconds and two catalog writes hit the flash queue. The Vela voice launch now uses the same on-device text catalog if present, disables shell snapshots and keeps empty temporary CLI helper directories on a small RAM mount. The same pre-audio step took 0.48 seconds with no traced flash writes and 0.49 seconds on the final installation. Those are warm, pre-connection timings. Model Refresh and resumed sessions use the ordinary discovery route.
+
+## System and storage
+
+Both read-only mounts reported direct I/O. The 94.14 MiB compressed Codex image reproduced the exact 237,242,848-byte ARM executable. The installed desktop, programs and supporting files were verified individually. On the P105 the live driver identified PowerVR SGX543MP2 with Mesa 26.1.8, OpenGL 2.1 and OpenGL ES 2.0. It exposed zero vertex texture units. The launcher and native player both used graphics device descriptors.
+
+Small writes can still stall the underlying 32 GB NAND driver. Live logs showed repeated single-block reclamation with roughly 3,674 active logical blocks and a 312-block context about every 5.25 seconds. Earlier and later observations show varying densities. The desktop installer neither replaces this driver nor repartitions the tablet. Keep power connected until the install finishes. The custom third-party desktop is independent of Apple, Google and OpenAI.
+
 # Vela 1.4.0 on the P105
 
 Checked on 14 December 2026 on an original Wi-Fi iPad mini running Cascadia Alpine ARM hard-float with the PowerVR SGX543MP2 renderer. The tablet had about 469 MiB usable RAM and no swap. The live update preserved the running compositor and SSH session. It changed user space only. The browser is an optional install.

@@ -1,8 +1,8 @@
-# Opaline for Vela
+# YouTube player for Vela
 
 A native, signed-out YouTube player for Cascadia Linux. This separate GPLv3 program ports the small-screen layout and the public playback path of [Opaline Legacy](https://github.com/Joeviocoe/Opaline) and our iOS 9 Red edition. See [attribution and licenses](NOTICE.md).
 
-Open **YouTube** on Home or find **Opaline** in App Store. Use the search field for keywords, a video link or a video ID. Home opens a set of topic searches, starting with open films. The results and suggested videos come directly from YouTube.
+Open **YouTube** on Home or find **YouTube** in App Store. Use the search field for keywords, a video link or a video ID. Home opens a set of topic searches, starting with open films. The results and suggested videos come directly from YouTube.
 
 * In portrait the player sits above the title, channel and related videos. Landscape places the recommendations beside the player.
 * Tap the picture to reveal the controls. Double-tap its left or right edge for ten seconds back or forward. Drag across the time bar to scrub. The corner control fills the window and preserves the picture’s proportions.
@@ -13,7 +13,7 @@ Open **YouTube** on Home or find **Opaline** in App Store. Use the search field 
 
 ## Design and limits
 
-One window, one network worker, one active decoder. The player retains five pictures at most, two short read-ahead buffers per track, a bounded audio queue and at most 15 thumbnail images. The launcher uses the system app registry and keeps the last app preview only in RAM. App lock and Search suppress that preview. App lock uses a salted passcode verifier and rate limiting. It protects the screen and leaves the library file unencrypted.
+One window, one network worker, one active decoder. The GPU moves cached rows as the user scrolls. Text and images are laid out again only when a row changes or enters the cache. The player retains five pictures at most, two short read-ahead buffers per track, a bounded audio queue and at most 15 thumbnail images. The launcher uses the system app registry and keeps the last app preview only in RAM. App lock and Search suppress that preview. App lock uses a salted passcode verifier and rate limiting. It protects the screen and leaves the library file unencrypted.
 
 The compact FFmpeg build decodes H.264 and AAC in MP4. Auto starts at a modest resolution, and can reduce it when frames fall behind. Available explicit resolutions depend on the stream, up to 480p and 30 fps. The P105 uses CPU decoding. YouTube can change the response format or availability at any time. Live streams, DRM, Google account sync, purchases, offline downloads, comments, Shorts mode and cast controls are outside this version.
 
