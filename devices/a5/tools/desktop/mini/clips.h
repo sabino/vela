@@ -1,7 +1,8 @@
 // Motion JPEG + little-endian mono PCM. One audio block per picture.
 // The microphone is the clock, so camera jitter cannot stretch the soundtrack.
 #define CLIP_FPS 15
-#define CLIP_FRAMES (60 * CLIP_FPS)
+#define CLIP_HIGH_FPS 30
+#define CLIP_FRAMES (60 * CLIP_HIGH_FPS)
 #define CLIP_HZ 24000
 #define CLIP_PCM (2 * CLIP_HZ / CLIP_FPS)
 #define CLIP_LIMIT (28 * 1024 * 1024)
@@ -10,8 +11,11 @@
 struct avi {
   uint8_t *data;
   int frames, used, w, h;
+  bool fast;
   uint8_t index[CLIP_FRAMES * 32];
 };
+static int movie_rate(bool fast) { return fast ? CLIP_HIGH_FPS : CLIP_FPS; }
+static int audio_bytes(bool fast) { return fast ? CLIP_PCM / 2 : CLIP_PCM; }
 static void patch32(uint8_t *p, uint32_t n) {
   n = GUINT32_TO_LE(n);
   memcpy(p, &n, 4);
@@ -23,6 +27,7 @@ static inline uint32_t unpack32(const uint8_t *p) {
 }
 static void clip_header(struct avi *a) {
   uint8_t *p = a->data;
+  int fps = movie_rate(a->fast);
   const int w = a->w, h = a->h, frames = a->frames, bytes = a->used;
   memset(p, 0, CLIP_HEADER);
   memcpy(p, "RIFF", 4);
@@ -31,7 +36,7 @@ static void clip_header(struct avi *a) {
   patch32(p + 16, 292);
   memcpy(p + 20, "hdrlavih", 8);
   patch32(p + 28, 56);
-  patch32(p + 32, (1000000 + CLIP_FPS / 2) / CLIP_FPS);
+  patch32(p + 32, (1000000 + fps / 2) / fps);
   patch32(p + 36, 3000000);
   patch32(p + 44, 0x110);
   patch32(p + 48, frames);
@@ -45,7 +50,7 @@ static void clip_header(struct avi *a) {
   patch32(p + 104, 56);
   memcpy(p + 108, "vidsMJPG", 8);
   patch32(p + 128, 1);
-  patch32(p + 132, CLIP_FPS);
+  patch32(p + 132, fps);
   patch32(p + 140, frames);
   patch32(p + 144, w * h * 3);
   patch32(p + 148, UINT32_MAX);
@@ -65,8 +70,8 @@ static void clip_header(struct avi *a) {
   memcpy(p + 232, "auds", 4);
   patch32(p + 252, 2);
   patch32(p + 256, CLIP_HZ * 2);
-  patch32(p + 264, frames * (CLIP_PCM / 2));
-  patch32(p + 268, CLIP_PCM);
+  patch32(p + 264, frames * (audio_bytes(a->fast) / 2));
+  patch32(p + 268, audio_bytes(a->fast));
   patch32(p + 272, UINT32_MAX);
   patch32(p + 276, 2);
   memcpy(p + 288, "strf", 4);
@@ -96,13 +101,14 @@ static void avi_add(struct avi *a, const void *bytes, int n, bool sound) {
 }
 static bool avi_pair(struct avi *a, const void *image, gsize n,
                      const uint8_t *pcm) {
-  if (!image || !n || n > 4 * 1024 * 1024 || !pcm || a->frames >= CLIP_FRAMES ||
-      CLIP_HEADER + a->used + 16 + n + (n & 1) + CLIP_PCM + 8 +
+  if (!image || !n || n > 4 * 1024 * 1024 || !pcm ||
+      a->frames >= 60 * movie_rate(a->fast) ||
+      CLIP_HEADER + a->used + 16 + n + (n & 1) + audio_bytes(a->fast) + 8 +
               (a->frames + 1) * 32 >
           CLIP_LIMIT)
     return false;
   avi_add(a, image, n, false);
-  avi_add(a, pcm, CLIP_PCM, true);
+  avi_add(a, pcm, audio_bytes(a->fast), true);
   a->frames++;
   return true;
 }
@@ -112,7 +118,7 @@ static int adjust_movie_gain(struct avi *a) {
   int peak = 0;
   for (int i = 0; i < a->frames; ++i) {
     const uint8_t *pcm = a->data + 320 + unpack32(a->index + 32 * i + 24) + 8;
-    for (int k = 0; k < CLIP_PCM; k += 2) {
+    for (int k = 0; k < audio_bytes(a->fast); k += 2) {
       int v = (int16_t)(pcm[k] | (pcm[k + 1] << 8));
       peak = MAX(peak, abs(v));
     }
@@ -122,7 +128,7 @@ static int adjust_movie_gain(struct avi *a) {
   int gain = MIN(4 * 4096, (29000 * 4096) / peak);
   for (int i = 0; i < a->frames; ++i) {
     uint8_t *pcm = a->data + 320 + unpack32(a->index + 32 * i + 24) + 8;
-    for (int k = 0; k < CLIP_PCM; k += 2) {
+    for (int k = 0; k < audio_bytes(a->fast); k += 2) {
       int v = (int16_t)(pcm[k] | (pcm[k + 1] << 8));
       int scaled = v * gain / 4096;
       pcm[k] = scaled;
@@ -145,7 +151,7 @@ static int avi_finish(struct avi *a) {
 // Limit playback to Vela's two AVI layouts. Validate every chunk before
 // attempting JPEG decompression or sending any bytes to the sound card.
 struct avi_reader {
-  int fd, frames, us, base;
+  int fd, frames, us, base, block;
   bool audio;
   off_t tail;
   uint8_t *index;
@@ -171,12 +177,16 @@ static bool avi_open(struct avi_reader *v, int fd, off_t length) {
   int base = streams == 1 ? 220 : 320;
   if (n < base + 4 || memcmp(p + base, "movi", 4))
     return false;
+  uint32_t rate = unpack32(p + 132);
+  int block = audio_bytes(rate == CLIP_HIGH_FPS);
   if (streams == 2 &&
       (memcmp(p + 232, "auds", 4) || unpack32(p + 296) != 65537 ||
        unpack32(p + 300) != CLIP_HZ || unpack32(p + 304) != CLIP_HZ * 2 ||
        unpack32(p + 308) != (2 | (16 << 16)) ||
-       unpack32(p + 264) != frames * (CLIP_PCM / 2) || unpack32(p + 128) != 1 ||
-       unpack32(p + 132) != CLIP_FPS))
+       unpack32(p + 264) != frames * (block / 2) || unpack32(p + 128) != 1 ||
+       (rate != CLIP_FPS && rate != CLIP_HIGH_FPS) || frames > 60 * rate ||
+       unpack32(p + 32) != (1000000 + rate / 2) / rate ||
+       unpack32(p + 268) != (uint32_t)block))
     return false;
   int bytes = frames * 16 * streams;
   off_t pos = length - bytes - 8;
@@ -195,9 +205,9 @@ static bool avi_open(struct avi_reader *v, int fd, off_t length) {
     return false;
   }
   *v = (struct avi_reader){
-      copy, frames,       CLAMP(unpack32(p + 32), 33333u, 1000000u),
-      base, streams == 2, pos,
-      index};
+      copy, frames, CLAMP(unpack32(p + 32), 33333u, 1000000u),
+      base, block,  streams == 2,
+      pos,  index};
   return true;
 }
 static int avi_read(const struct avi_reader *v, int frame, bool audio,
@@ -208,7 +218,8 @@ static int avi_read(const struct avi_reader *v, int frame, bool audio,
   uint32_t offset = unpack32(item + 8), n = unpack32(item + 12);
   if (memcmp(item, audio ? "01wb" : "00dc", 4) || offset < 4 ||
       offset > 105 * 1024 * 1024 ||
-      (audio ? n != CLIP_PCM : !n || n > 4 * 1024 * 1024) || n > (unsigned)cap)
+      (audio ? n != (uint32_t)v->block : !n || n > 4 * 1024 * 1024) ||
+      n > (unsigned)cap)
     return -1;
   off_t from = v->base + (off_t)offset;
   uint8_t header[8];

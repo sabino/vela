@@ -247,8 +247,9 @@ int main(void) {
   cairo_destroy(cr);
   cam.grid = true;
   save("camera");
-  struct recording example = {.frames = 9 * CLIP_FPS};
-  cam.active = cam.video = true;
+  cam.active = cam.video = cam.fast = true;
+  save("video-rate");
+  struct recording example = {.frames = 9 * CLIP_HIGH_FPS, .fast = true};
   movie = &example;
   save("recording");
   movie = NULL;

@@ -360,6 +360,17 @@ int main(void) {
   inter();
   prefs();
   tick();
+  // Driver hints belong only to the desktop. Preserve an explicit user value.
+  g_setenv("SGX_LINEAR_TEX", "1", TRUE);
+  launcher_texture_mode = true;
+  char **env = application_environment();
+  assert(!g_environ_getenv(env, "SGX_LINEAR_TEX"));
+  g_strfreev(env);
+  launcher_texture_mode = false;
+  env = application_environment();
+  assert(!strcmp(g_environ_getenv(env, "SGX_LINEAR_TEX"), "1"));
+  g_strfreev(env);
+  g_unsetenv("SGX_LINEAR_TEX");
   W = 1024;
   H = 728;
   canvas = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);

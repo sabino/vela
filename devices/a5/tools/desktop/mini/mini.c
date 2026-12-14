@@ -25,7 +25,7 @@
 #define LOCK "/run/cascadia-screen-locked"
 #define CONFIG "/etc/cascadia"
 #define VELA_SERIES "1.3"
-#define VELA_VERSION VELA_SERIES ".0"
+#define VELA_VERSION VELA_SERIES ".1"
 #define WHITE 0xffffff
 #define INK 0x151518
 #define MUTED 0x67676e
@@ -219,6 +219,7 @@ enum {
   CAMERA_MIRROR,
   CAMERA_AUTO_RATE,
   CAMERA_BOOST,
+  VIDEO_RATE,
   PICTURE_ITEM = 4150
 };
 struct Hit {
@@ -649,6 +650,13 @@ static void get_app(int i, bool remove) {
   }
   prefs();
 }
+static bool launcher_texture_mode;
+static char **application_environment(void) {
+  char **env = g_get_environ();
+  if (launcher_texture_mode)
+    env = g_environ_unsetenv(env, "SGX_LINEAR_TEX");
+  return g_environ_setenv(env, "VELA_DARK", dark ? "1" : "0", true);
+}
 static void launch(const char *prog, const char *arg) {
   if (offline) {
     message("External programs are disabled in preview.");
@@ -656,8 +664,7 @@ static void launch(const char *prog, const char *arg) {
   }
   const char *argv[] = {prog, arg, NULL};
   GError *err = NULL;
-  char **env =
-      g_environ_setenv(g_get_environ(), "VELA_DARK", dark ? "1" : "0", true);
+  char **env = application_environment();
   if (dark)
     env = g_environ_setenv(env, "GTK_THEME", "Adwaita:dark", true);
   bool ok = g_spawn_async(NULL, (char **)argv, env, G_SPAWN_SEARCH_PATH, NULL,
@@ -1335,6 +1342,10 @@ static void draw(cairo_surface_t *surface) {
   }
   if (*notice && ms() < toast_until) {
     int y = H - (edit ? keyboard_height() + 68 : 93);
+    if (!panel && (page == CAMERA || page == MAGNIFIER))
+      y = lens_area().y + 86;
+    if (!panel && page == FREEFORM)
+      y = H - 175;
     box(W / 2 - 218, y, 436, 54, 27, INK, .96);
     txt(W / 2, y + 27, 16, 560, WHITE, C, 403, notice);
   }
@@ -1617,6 +1628,11 @@ int main(int argc, char **argv) {
   if (!offline && argc > 1)
     return send_request(!strcmp(argv[1], "motion") ? PREVIEW_MOTION
                                                    : lookup(argv[1]));
+  // P105 Mesa can sample the native, clamped, single-level RGBA surfaces
+  // directly. Set this before font or driver startup, never in a drawing
+  // callback. Honor explicit settings and do not change other applications.
+  if (!offline && !getenv("SGX_LINEAR_TEX") && !getenv("VELA_SOFTWARE"))
+    launcher_texture_mode = setenv("SGX_LINEAR_TEX", "1", 0) == 0;
   inter();
   load_model_choice();
   load_weather();

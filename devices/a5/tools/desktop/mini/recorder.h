@@ -14,7 +14,7 @@ static struct recording {
   struct media_save save;
   GMutex exchange;
   int turn, zoom, width, height;
-  bool flip, fresh, boost;
+  bool flip, fresh, boost, fast;
   gint stop, frames, saving;
   int encoded;
   const char *error;
@@ -86,10 +86,12 @@ static gpointer still_worker(gpointer arg) {
   struct media_save *s = arg;
   char *jpeg_data = NULL;
   gsize bytes = 0;
+  cairo_surface_t *temp = NULL;
   cairo_surface_t *photo =
-      oriented_image(s->image, s->rotation, s->flip, s->zoom);
-  bool ok = encode_photo(photo, &jpeg_data, &bytes, "92");
-  cairo_surface_destroy(photo);
+      camera_pixels(s->image, s->rotation, s->flip, s->zoom, &temp);
+  bool ok = photo && encode_photo(photo, &jpeg_data, &bytes, "92");
+  if (temp)
+    cairo_surface_destroy(temp);
   cairo_surface_destroy(s->image);
   s->image = NULL;
   s->saved = ok && write_media(s, jpeg_data, bytes);
@@ -190,9 +192,11 @@ static gpointer record_worker(gpointer arg) {
   GPid child = 0;
   uint8_t pcm[CLIP_PCM];
   struct avi *a = g_new0(struct avi, 1);
+  a->fast = m->fast;
   int w = m->width, h = m->height;
   a->w = m->turn % 2 ? h : w;
   a->h = m->turn % 2 ? w : h;
+  cairo_surface_t *temp = NULL;
   cairo_surface_t *image = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
   char *jpeg_data = NULL;
   gsize n = 0;
@@ -210,14 +214,19 @@ static gpointer record_worker(gpointer arg) {
     m->error = "Could not start the microphone.";
     goto done;
   }
-  while (a->frames < CLIP_FRAMES && !g_atomic_int_get(&m->stop)) {
-    if (!pcm_read_block(fd, &m->stop, pcm, sizeof pcm)) {
+  while (a->frames < 60 * movie_rate(m->fast) && !g_atomic_int_get(&m->stop)) {
+    if (!pcm_read_block(fd, &m->stop, pcm, audio_bytes(m->fast))) {
       if (!g_atomic_int_get(&m->stop))
         m->error = "Microphone stopped.";
       break;
     }
+    // Recover from an overloaded encoder without pairing an earlier block
+    // of audio with a future picture. Preserve all microphone samples.
+    int buffered = 0;
+    bool behind = jpeg_data && ioctl(fd, FIONREAD, &buffered) == 0 &&
+                  buffered >= audio_bytes(m->fast);
     g_mutex_lock(&m->exchange);
-    bool fresh = m->fresh;
+    bool fresh = m->fresh && !behind;
     int zoom = m->zoom;
     if (fresh) {
       cairo_surface_t *prev = image;
@@ -227,15 +236,15 @@ static gpointer record_worker(gpointer arg) {
     }
     g_mutex_unlock(&m->exchange);
     if (fresh) {
-      cairo_surface_t *frame = oriented_image(image, m->turn, m->flip, zoom);
+      cairo_surface_t *frame =
+          camera_pixels(image, m->turn, m->flip, zoom, &temp);
       g_clear_pointer(&jpeg_data, g_free);
       n = 0;
       int avg = a->used / MAX(1, a->frames);
-      bool encoded = encode_photo(frame, &jpeg_data, &n,
-                                  avg > 30000   ? "58"
-                                  : avg > 26500 ? "68"
-                                                : "78");
-      cairo_surface_destroy(frame);
+      bool encoded = frame && encode_photo(frame, &jpeg_data, &n,
+                                           avg > 30000   ? "58"
+                                           : avg > 26500 ? "68"
+                                                         : "78");
       if (!encoded) {
         m->error = "Video encoder stopped.";
         break;
@@ -254,6 +263,8 @@ done:
   g_free(jpeg_data);
   explicit_bzero(pcm, sizeof pcm);
   cairo_surface_destroy(image);
+  if (temp)
+    cairo_surface_destroy(temp);
   if (m->boost && a->frames)
     adjust_movie_gain(a);
   int bytes = avi_finish(a);
@@ -284,6 +295,7 @@ static void start_clip(void) {
   if (init_save(&m->save, true)) {
     m->turn = lens_rotation();
     m->boost = cam.boost;
+    m->fast = cam.fast;
     m->width = cam.dev.w;
     m->height = cam.dev.h;
     m->save.image =

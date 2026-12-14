@@ -3,7 +3,7 @@
 static struct {
   struct camera dev;
   int lens, turn, zoom, timer;
-  bool grid, mirror, video, active, waiting, boost, auto_rate;
+  bool grid, mirror, video, active, waiting, boost, auto_rate, fast;
   int stamp;
   int64_t at, deadline, snap, flash;
   cairo_surface_t *last;
@@ -56,18 +56,65 @@ static void paint_crop(cairo_t *cr, cairo_surface_t *s, double x, double y,
   cairo_restore(cr);
 }
 static int lens_rotation(void) { return (cam.turn + (H > W ? 1 : 0)) % 4; }
-static cairo_surface_t *oriented_image(cairo_surface_t *source, int r,
-                                       bool flip, int zoom) {
-  int a = cairo_image_surface_get_width(source),
-      b = cairo_image_surface_get_height(source);
+// A quarter-turn without zoom is just a permutation of pixels. Work in
+// small tiles to keep both the read and the write side in the A5 cache.
+// Retain the destination for a recording instead of reallocating per frame.
+static cairo_surface_t *camera_pixels(cairo_surface_t *src, int r, bool flip,
+                                      int zoom, cairo_surface_t **scratch) {
+  if (!r && !flip && !zoom)
+    return src;
+  int a = cairo_image_surface_get_width(src),
+      b = cairo_image_surface_get_height(src);
   int w = r % 2 ? b : a, h = r % 2 ? a : b;
-  if (!r && !zoom && !flip)
-    return cairo_surface_reference(source);
-  cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
-  cairo_t *cr = cairo_create(s);
-  paint_crop(cr, source, 0, 0, w, h, r, flip, 1 << zoom, false);
-  cairo_destroy(cr);
-  return s;
+  if (!*scratch)
+    *scratch = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+  cairo_surface_t *out = *scratch;
+  if (cairo_surface_status(out) || cairo_surface_status(src))
+    return NULL;
+  if (zoom || cairo_image_surface_get_format(src) != CAIRO_FORMAT_RGB24) {
+    cairo_t *cr = cairo_create(out);
+    paint_crop(cr, src, 0, 0, w, h, r, flip, 1 << zoom, false);
+    cairo_destroy(cr);
+    return out;
+  }
+  cairo_surface_flush(src);
+  cairo_surface_flush(out);
+  const uint32_t *input = (uint32_t *)cairo_image_surface_get_data(src);
+  uint32_t *dest = (uint32_t *)cairo_image_surface_get_data(out);
+  int stride = cairo_image_surface_get_stride(src) / 4;
+  int pitch = cairo_image_surface_get_stride(out) / 4;
+  int first = 0, dx = 1, dy = stride;
+  switch (r) {
+  case 1:
+    first = (b - 1) * stride;
+    dx = -stride;
+    dy = 1;
+    break;
+  case 2:
+    first = (b - 1) * stride + a - 1;
+    dx = -1;
+    dy = -stride;
+    break;
+  case 3:
+    first = a - 1;
+    dx = stride;
+    dy = -1;
+    break;
+  }
+  if (flip) {
+    first += (w - 1) * dx;
+    dx = -dx;
+  }
+  for (int j = 0; j < h; j += 16)
+    for (int i = 0; i < w; i += 16)
+      for (int y = j; y < MIN(j + 16, h); ++y) {
+        int offset = first + y * dy + i * dx;
+        uint32_t *row = dest + y * pitch;
+        for (int x = i; x < MIN(i + 16, w); ++x, offset += dx)
+          row[x] = input[offset];
+      }
+  cairo_surface_mark_dirty(out);
+  return out;
 }
 #include "playback.h"
 #include "recorder.h"
@@ -75,10 +122,12 @@ static cairo_surface_t *oriented_image(cairo_surface_t *source, int r,
 #include "lens.h"
 static void media_enter(int id) {
   if (id == CAMERA || id == MAGNIFIER) {
+    *notice = 0;
     cam.grid = num(pref("camera-grid"), 0);
     cam.mirror = num(pref("camera-mirror"), 0);
     cam.boost = !num(pref("camera-raw-audio"), 0);
     cam.auto_rate = num(pref("camera-auto-rate"), 0);
+    cam.fast = !low_power && num(pref("camera-fps"), CLIP_FPS) == CLIP_HIGH_FPS;
     cam.turn = 0;
     cam.video = false;
     cam.lens = 0;
@@ -123,17 +172,19 @@ static void camera_pump(int64_t now) {
     return;
   cam.deadline = now + 4000;
   media_frame = true;
-  int stamp = recording_clip() ? g_atomic_int_get(&movie->frames) / CLIP_FPS
-              : movie          ? -2
-              : cam.snap       ? 1 + (int)MAX(0, (cam.snap - now) / 1000)
-                               : -1;
+  int stamp = recording_clip()
+                  ? g_atomic_int_get(&movie->frames) / movie_rate(movie->fast)
+              : movie    ? -2
+              : cam.snap ? 1 + (int)MAX(0, (cam.snap - now) / 1000)
+                         : -1;
   if (cam.flash && now >= cam.flash) {
     cam.flash = 0;
     dirty = true;
   }
   if (stamp != cam.stamp || cam.dev.frames == 1) {
+    if (!recording_clip() || cam.stamp < 0 || cam.dev.frames == 1)
+      dirty = true;
     cam.stamp = stamp;
-    dirty = true;
   }
   if (cam.snap && now >= cam.snap) {
     cam.snap = 0;
@@ -152,6 +203,20 @@ static void clear_view_box(void) {
   cairo_set_operator(g, CAIRO_OPERATOR_CLEAR);
   cairo_paint(g);
   cairo_set_operator(g, CAIRO_OPERATOR_OVER);
+}
+static void counter_plate(int cx, int cy) {
+  box(cx - 72, cy - 23, 144, 46, 23, 0xff3b30, .96);
+  const int bars[] = {3, 7, 10, 5, 3};
+  for (int i = 0; i < 5; ++i) {
+    int bx = cx - 44 + i * 5;
+    line(bx, cy - bars[i], bx, cy + bars[i], 2.75, WHITE, 1);
+  }
+}
+static void camera_counter(int cx, int cy) {
+  counter_plate(cx, cy);
+  int seconds = g_atomic_int_get(&movie->frames) / movie_rate(movie->fast);
+  txt(cx + 16, cy, 19, 660, WHITE, C, 84,
+      fmt("%02d:%02d", seconds / 60, seconds % 60));
 }
 static void camera_view(void) {
   bool prev = fixed_art;
@@ -192,6 +257,9 @@ static void camera_view(void) {
     int t = tall ? 15 : 28;
     button(HOME, 27, t, 93, 45, 0x2c2c2f, WHITE, "Done");
     int left = tall ? W - 365 : W - 517;
+    if (cam.video && left >= 240)
+      button(VIDEO_RATE, left - 110, t, 100, 45, 0x2c2c2f,
+             cam.fast ? 0xffd419 : WHITE, fmt("%d FPS", movie_rate(cam.fast)));
     button(GRID_LINES, left, t, 90, 45, 0x2c2c2f, cam.grid ? 0xffd419 : WHITE,
            "Grid");
     button(ROTATE_LENS, left + 99, t, 105, 45, 0x2c2c2f, WHITE, "Rotate");
@@ -202,17 +270,8 @@ static void camera_view(void) {
   if (cam.snap)
     txt(x + w / 2, y + h / 2, 106, 600, WHITE, C, w - 30,
         fmt("%d", (int)MAX(1, (cam.snap - ms() + 999) / 1000)));
-  if (recording) {
-    box(x + w / 2 - 72, y + 16, 144, 46, 23, 0xff3b30, .96);
-    int seconds = g_atomic_int_get(&movie->frames) / CLIP_FPS;
-    txt(x + w / 2 + 16, y + 39, 19, 660, WHITE, C, 84,
-        fmt("%02d:%02d", seconds / 60, seconds % 60));
-    const int bars[] = {3, 7, 10, 5, 3};
-    for (int i = 0; i < 5; i++) {
-      int bx = x + w / 2 - 44 + i * 5;
-      line(bx, y + 39 - bars[i], bx, y + 39 + bars[i], 2.75, WHITE, 1);
-    }
-  }
+  if (recording && !media_layer)
+    camera_counter(x + w / 2, y + 39);
   int top = y + h - 68;
   dot(x + w / 2, top, 23, 0x121214, .72);
   txt(x + w / 2, top, 17, 690, 0xffd417, C, 46, fmt("%d×", 1 << cam.zoom));
@@ -231,12 +290,16 @@ static void camera_view(void) {
       hit(VIDEO_MODE, mx - 57, my - 74, 114, 44);
     }
   }
-  if (cam.video)
-    txt(x + w / 2, y + h - 22, 14, 520, WHITE, C, w - 40,
+  if (cam.video) {
+    int bw = recording ? 164 : 286;
+    box(x + w / 2 - bw / 2, y + h - 37, bw, 30, 15, 0x101014, .7);
+    txt(x + w / 2, y + h - 22, 14, 520, WHITE, C, bw - 18,
         movie && !recording ? "Saving video…"
         : mic_disabled      ? "Allow Microphone in Settings"
         : recording         ? "Recording audio"
+        : cam.fast          ? "Audio on   ·   30 fps   ·   28 MiB limit"
                             : "Audio on   ·   Up to 60 seconds");
+  }
   if (recording)
     box(cx - 16, cy - 16, 32, 32, 7, 0xff3b30, 1);
   else
@@ -610,6 +673,15 @@ static void media_action(int id) {
       g_free(dst);
       g_free(dir);
     }
+    return;
+  }
+  if (id == VIDEO_RATE && !recording_clip()) {
+    if (low_power) {
+      message("Low Power Mode records at 15 fps.");
+      return;
+    }
+    if (store("camera-fps", cam.fast ? "15" : "30"))
+      cam.fast = !cam.fast;
     return;
   }
   if (id == CAMERA_PERMISSION) {

@@ -35,6 +35,35 @@ static void mock_pcm(void) {
                              -1, NULL));
   assert(!chmod(VELA_MIC, 0700) && !chmod(VELA_PLAYER, 0700));
 }
+static void rotation_test(void) {
+  cairo_surface_t *src = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 34, 22);
+  uint32_t *data = (uint32_t *)cairo_image_surface_get_data(src);
+  for (int i = 0; i < 34 * 22; i++)
+    data[i] = i * 971;
+  cairo_surface_mark_dirty(src);
+  for (int r = 0; r < 4; ++r)
+    for (int f = 0; f < 2; ++f) {
+      int w = r % 2 ? 22 : 34, h = r % 2 ? 34 : 22;
+      cairo_surface_t *want =
+          cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+      cairo_t *cr = cairo_create(want);
+      paint_crop(cr, src, 0, 0, w, h, r, f, 1, false);
+      cairo_destroy(cr);
+      cairo_surface_flush(want);
+      cairo_surface_t *temp = NULL;
+      cairo_surface_t *out = camera_pixels(src, r, f, 0, &temp);
+      assert(out && cairo_image_surface_get_width(out) == w &&
+             cairo_image_surface_get_height(out) == h);
+      const uint32_t *a = (uint32_t *)cairo_image_surface_get_data(want);
+      const uint32_t *b = (uint32_t *)cairo_image_surface_get_data(out);
+      for (int i = 0; i < w * h; i++)
+        assert((a[i] & 0xffffff) == (b[i] & 0xffffff));
+      if (temp)
+        cairo_surface_destroy(temp);
+      cairo_surface_destroy(want);
+    }
+  cairo_surface_destroy(src);
+}
 static void colour_test(void) {
   struct camera c = {.fd = -1, .w = 34, .h = 1, .stride = 72};
   c.buf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, c.w, c.h);
@@ -103,7 +132,7 @@ static void legacy_video(struct avi_reader *v) {
   avi_close(&reader);
   close(old);
 }
-static void check_sound(int i) {
+static void check_sound(int i, int fps) {
   char *file = picture_path(photos.files[i].name, false);
   int fd = open(file, O_RDONLY | O_CLOEXEC);
   struct stat st;
@@ -111,11 +140,11 @@ static void check_sound(int i) {
   assert(fd >= 0 && !fstat(fd, &st));
   assert(!avi_open(&v, fd, st.st_size - 1));
   assert(avi_open(&v, fd, st.st_size));
-  assert(v.audio && v.frames == CLIP_FPS);
+  assert(v.audio && v.frames == fps && v.block == CLIP_HZ * 2 / fps);
   uint8_t data[CLIP_PCM];
   for (int j = 0; j < v.frames; j++) {
-    assert(avi_read(&v, j, true, data, CLIP_PCM) == CLIP_PCM);
-    assert(!memcmp(data, (const uint8_t *)tone + j * CLIP_PCM, CLIP_PCM));
+    assert(avi_read(&v, j, true, data, sizeof data) == v.block);
+    assert(!memcmp(data, (const uint8_t *)tone + j * v.block, v.block));
   }
   legacy_video(&v);
   patch32(v.index + 8, UINT32_MAX);
@@ -157,6 +186,7 @@ int main(void) {
   g_free(a->data);
   g_free(a);
   colour_test();
+  rotation_test();
   offline = true;
   inter();
   tick();
@@ -189,6 +219,11 @@ int main(void) {
     printf("PASS synthetic shutter %lldms\n", (long long)(ms() - start));
     assert(cam.last);
     action(VIDEO_MODE);
+    if (k)
+      action(VIDEO_RATE);
+    assert(cam.fast == (bool)k);
+    int fps = movie_rate(cam.fast);
+    sample("rate");
     cam.boost = false; // Exact, unmodified PCM round-trip.
     mic_disabled = true;
     action(SHUTTER);
@@ -197,11 +232,11 @@ int main(void) {
     action(SHUTTER);
     assert(recording_clip());
     int64_t deadline = ms() + 10000;
-    while (g_atomic_int_get(&movie->frames) < CLIP_FPS && recording_clip() &&
+    while (g_atomic_int_get(&movie->frames) < fps && recording_clip() &&
            ms() < deadline) {
       g_usleep(5000);
     }
-    assert(g_atomic_int_get(&movie->frames) == CLIP_FPS);
+    assert(g_atomic_int_get(&movie->frames) == fps);
     sample("video");
     camera_end();
     assert(!recording_clip() && !cam.dev.buf);
@@ -215,7 +250,7 @@ int main(void) {
         open_picture(i);
 #ifdef FAST_PHOTOS
         assert(photos.image);
-        check_sound(i);
+        check_sound(i, fps);
 #endif
         played_video = true;
         break;
@@ -245,7 +280,7 @@ int main(void) {
     go(HOME);
     assert(!photos.files && !cam.dev.buf);
   }
-  puts("PASS YUYV, JPEG, 15 frame AVI, PCM recording and playback, bin and "
+  puts("PASS YUYV, JPEG, 15/30 fps AVI, PCM recording and playback, bin and "
        "restore");
   return 0;
 }

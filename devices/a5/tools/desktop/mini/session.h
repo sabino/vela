@@ -639,6 +639,7 @@ static int session(void) {
                        {-1, POLLOUT, 0},
                        {-1, POLLIN, 0},
                        {catalog_watch, POLLIN, 0},
+                       {-1, POLLIN, 0},
                        {-1, POLLIN, 0}};
   while (live) {
     if (wl_display_dispatch_pending(display) < 0)
@@ -726,7 +727,8 @@ static int session(void) {
           MIN(timeout, MAX(1, (cam.waiting ? cam.deadline : cam.at) - ms()));
     if (saving_media || (player && !photos.playing))
       timeout = timeout < 0 ? 200 : MIN(timeout, 120);
-    if (photos.playing && !locked)
+    f[10].fd = player ? player->wake_fd : -1;
+    if (photos.playing && f[10].fd < 0 && !locked)
       timeout = MIN(timeout, MAX(1, photos.next - ms()));
     if (chat.redraw)
       timeout = timeout < 0 ? 75 : MIN(timeout, MAX(1, chat.redraw - ms()));

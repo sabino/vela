@@ -52,7 +52,7 @@ async function printGuide(){
       const pages=[]
       pages.push(`<div><span class="eyebrow">User guide &nbsp; / &nbsp; Hardware preview</span><h1>Vela for<br>iPad mini.</h1>
       <p>A touch desktop for the original mini running Cascadia Linux.</p>
-      <p class="edition">Version 1.3.0 &nbsp; · &nbsp; ARMv7 &nbsp; · &nbsp; P105<br>14 December 2026</p></div>
+      <p class="edition">Version 1.3.1 &nbsp; · &nbsp; ARMv7 &nbsp; · &nbsp; P105<br>14 December 2026</p></div>
       <figure><img src="images/home.png" alt="Vela Home"></figure>`)
       const chapter=(title,sub,body,img)=>`<section class="split"><div><span class="eyebrow">${sub}</span><h2>${title}</h2>${body}</div><figure><img src="images/${img}.png" alt="${title}"></figure></section>`
       pages.push(chapter("Get started","Installation",`<p>Use an original Wi-Fi iPad mini with Cascadia Alpine ARMv7 and labwc already running. Allow roughly 850 MiB for the installation and backup, plus space for optional WebKit.</p><p>Download install.py and run it with Python 3 and OpenSSH. Replace IPAD_ADDRESS with the tablet’s address. Add --upgrade to reuse a matching Codex installation.</p><pre>python3 install.py IPAD_ADDRESS</pre><p>For on-device setup or preflight, see the <a href="install.html">installation page</a>. The installer leaves existing windows open. Start a new labwc session to activate Vela.</p>`,'library'))

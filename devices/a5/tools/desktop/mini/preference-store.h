@@ -40,6 +40,7 @@ static bool visual_preference(const char *key) {
                                "camera-auto-rate",
                                "camera-raw-audio",
                                "camera-grid",
+                               "camera-fps",
                                "weather-imperial"};
   for (int i = 0; i < COUNT(names); ++i)
     if (!strcmp(key, names[i]))

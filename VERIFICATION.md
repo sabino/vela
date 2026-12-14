@@ -1,3 +1,12 @@
+# Vela 1.3.1 performance checks
+
+On 14 December 2026 the P105 ran an offscreen EGL test on the actual PowerVR SGX543MP2. It used a generated image, a test tone and a new empty profile. No window, account or physical microphone was needed for these checks.
+
+* Changing the launcher’s own Mesa texture layout removed a redundant padded texture copy. In a synthetic, unpaced test the full video upload and controls path rose from 19.83 to 57.08 frames per second. This is processing capacity. The physical cameras supply up to about 30 frames per second. The static Home rendering was byte-identical, and a high-contrast camera scaling pattern produced the same interpolation results. The launcher drops its automatic driver override for other GUI applications.
+* Small Freeform stroke updates on that offscreen surface took 2.31 ms median with a 2.37 ms 95th percentile in this run. The first full upload took about 55 ms. These timings exclude physical touch delivery and display scanout.
+* The 15 fps format and gain control remain compatible with the original 1.3 clips. The 30 fps option was checked with synthetic input on the iPad, including a deliberate 220 ms stall. Two four-second, 120-frame clips produced picture transitions one frame after the test tone changes in both orientations while the GPU preview was running. The 15 fps run produced 60 frames with the transitions at the matching frames. Frames may repeat if the camera or encoder cannot keep up. Old silent AVI playback, error handling and both unboosted PCM rates were tested separately.
+* On a workstation, <code>tests/film.sh</code> independently decodes both rates and both orientations with FFmpeg. Each four-second soundtrack contained 96,000 samples. <code>tests/drawing.sh</code> also checks buffered settings, newer edits during a blocked save and the separate handling of sensitive settings.
+
 # Vela 1.3.0 verification
 
 Tested on 14 December 2026 on an original Wi-Fi iPad mini P105 running Cascadia Linux, and on a workstation with a private Wayland compositor and a separate ARMv7 userspace. This release changes userspace only. The system update leaves the existing kernel, partitions, firmware and account data alone.

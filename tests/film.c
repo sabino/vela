@@ -10,14 +10,16 @@
 #define SECONDS 4
 static int sound_source(void) {
   gint64 t = g_get_monotonic_time();
-  int16_t pcm[CLIP_PCM / 2];
-  for (int j = 0; j < SECONDS * CLIP_FPS; j++) {
-    int f = 440 + 220 * ((j / CLIP_FPS) % 3);
-    for (int i = 0; i < CLIP_PCM / 2; ++i)
+  int16_t pcm[CLIP_HZ / CLIP_HIGH_FPS];
+  for (int j = 0; j < SECONDS * CLIP_HIGH_FPS; j++) {
+    int f = 440 + 220 * ((j / CLIP_HIGH_FPS) % 3);
+    for (int i = 0; i < (CLIP_HZ / CLIP_HIGH_FPS); ++i)
       pcm[i] = GINT16_TO_LE(
-          (int16_t)(sin(2 * M_PI * f * (j * CLIP_PCM / 2 + i) / CLIP_HZ) *
+          (int16_t)(sin(2 * M_PI * f * (j * (CLIP_HZ / CLIP_HIGH_FPS) + i) /
+                        CLIP_HZ) *
                     16384));
-    gint64 delay = t + (j + 1) * 1000000LL / CLIP_FPS - g_get_monotonic_time();
+    gint64 delay =
+        t + (j + 1) * 1000000LL / CLIP_HIGH_FPS - g_get_monotonic_time();
     if (delay > 0)
       g_usleep(delay);
     if (write(1, pcm, sizeof pcm) != sizeof pcm)
@@ -59,6 +61,8 @@ int main(int argc, char **argv) {
   H = 728;
   page = CAMERA;
   cam.video = true;
+  cam.fast = argc > 2 && !strcmp(argv[2], "30");
+  int rate = movie_rate(cam.fast);
   cam.turn = argc > 1 && !strcmp(argv[1], "portrait");
   cam.lens = cam.mirror = cam.turn;
   cam.dev = (struct camera){
@@ -76,7 +80,7 @@ int main(int argc, char **argv) {
   gint64 start = g_get_monotonic_time();
   int samples[200], count = 0;
   while (count < 200 && recording_clip() &&
-         g_atomic_int_get(&movie->frames) < SECONDS * CLIP_FPS) {
+         g_atomic_int_get(&movie->frames) < SECONDS * rate) {
     gint64 now = g_get_monotonic_time();
     if (now - start > 8000000)
       break;
@@ -99,6 +103,7 @@ int main(int argc, char **argv) {
     if (delay > 0)
       g_usleep(delay);
   }
+  long long elapsed = (g_get_monotonic_time() - start) / 1000;
   finish_clip();
   int wait = 0;
   while (!g_atomic_int_get(&movie->save.done) && ++wait < 5000)
@@ -108,11 +113,12 @@ int main(int argc, char **argv) {
   char *file = picture_path(movie->save.name, false);
   assert(movie->save.saved && file && !stat(file, &st));
   qsort(samples, count, sizeof *samples, compare_us);
-  printf("frames=%d unique_encodes=%d preview_offers=%d convert_p50_us=%d "
+  printf("elapsed_ms=%lld frames=%d unique_encodes=%d preview_offers=%d "
+         "convert_p50_us=%d "
          "convert_p95_us=%d video_bytes=%lld\n",
-         movie->frames, movie->encoded, count, samples[count / 2],
+         elapsed, movie->frames, movie->encoded, count, samples[count / 2],
          samples[(count * 95) / 100], (long long)st.st_size);
-  assert(movie->frames == SECONDS * CLIP_FPS && movie->encoded >= 30);
+  assert(movie->frames == SECONDS * rate && movie->encoded >= 30);
   assert(!poll_media_saves(true));
   camera_end();
   for (int i = 0; i < 3; ++i)

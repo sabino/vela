@@ -2,7 +2,7 @@
 
 A native touch desktop and app platform for the first Wi-Fi iPad mini running Cascadia Linux. Vela keeps labwc and adds a Wayland home screen, a resident gesture lock, Settings, a small app store and a Codex workspace. This independent project builds on [Project Cascadia](https://github.com/rzxvx/Project-Cascadia).
 
-[Install](https://sabino.pro/vela/install.html) · [App Store](https://sabino.pro/vela/store.html) · [Illustrated guide](https://sabino.pro/vela/guide.html) · [PDF](https://sabino.pro/vela/Vela-Guide.pdf) · [SDK](https://sabino.pro/vela/sdk.html) · [Release](https://github.com/sabino/vela/releases/tag/v1.3.0)
+[Install](https://sabino.pro/vela/install.html) · [App Store](https://sabino.pro/vela/store.html) · [Illustrated guide](https://sabino.pro/vela/guide.html) · [PDF](https://sabino.pro/vela/Vela-Guide.pdf) · [SDK](https://sabino.pro/vela/sdk.html) · [Release](https://github.com/sabino/vela/releases/tag/v1.3.1)
 
 ![Landscape Home, ARM test capture](docs/images/home.png)
 
@@ -10,14 +10,14 @@ A native touch desktop and app platform for the first Wi-Fi iPad mini running Ca
 
 The target is P105, Alpine ARMv7 hard-float and a working Cascadia labwc session. Existing iOS installations, partitioning, boot firmware and kernel deployment are outside the installer. Vela 1.1.0 and the subsequent motion and touch builds ran on a physical P105. See the [test record](VERIFICATION.md#physical-ipad-mini). Treat the slide lock as a gesture guard. It has no passcode.
 
-## Vela 1.3
+## Vela 1.3.1
 
-Download the [ARMv7 release](https://github.com/sabino/vela/releases/tag/v1.3.0) or [build from source](devices/a5/tools/desktop/mini/README.md). The compact upgrade reuses a matching Codex executable.
+Download the [ARMv7 release](https://github.com/sabino/vela/releases/tag/v1.3.1) or [build from source](devices/a5/tools/desktop/mini/README.md). The compact upgrade reuses a matching Codex executable.
 
 * **Home and the status bar.** Swipe across pages, drag and swap icons, or tap the clock and battery. The first five positions belong to the dock. App Library and Search share the same catalog as Home. It includes trusted Linux desktop entries, installed store modules and validated personal apps. When both SuperTux launchers are available, Home uses touch controls. The separate keyboard version remains in App Library.
 * **Widgets.** Hold an icon or empty space and tap Add Widget. Clock, Batteries, Codex, Calendar, Notes, Storage, Wi-Fi and Weather use the same gesture system. Move, resize or remove a widget in edit mode. Layout changes go through an ordered save queue.
 * **Settings.** Swipe the sidebar or use its search field. Choose an appearance schedule, wallpaper, app icon style, text weight, keyboard settings, gestures and media permissions. Vertical speaker and brightness controls are in Control Center.
-* **Apps.** Camera uses the two P105 V4L2 devices. Shots use the preview dimensions. Video pairs 15 fps Motion JPEG with 24 kHz mono PCM sound in AVI files. Allow Microphone before recording. Each clip is limited to 60 seconds or 28 MiB. Photos can play both new and older silent clips. Camera settings include a boost for quiet recordings and Auto FPS for dim light. Freeform updates only the changed part of a stroke on the GPU and saves nearby edits together. Photos has favorites and a recoverable bin. Notes supports checklists, pinning and 32 local entries. Files, Books, Music, Voice Memos, Journal, Contacts, Reminders, Freeform, Games, Shortcuts and Tips share the native shell. Maps opens OpenStreetMap in Vela Web. Weather sends a city query and selected coordinates to [Open-Meteo](https://open-meteo.com/) on request. Review the provider’s [noncommercial terms](https://open-meteo.com/en/terms) before distribution.
+* **Apps.** Camera uses the two P105 V4L2 devices. Shots use the preview dimensions. Tap the FPS control in Video to choose 15 fps for smaller files or 30 fps for smoother motion. Both modes pair Motion JPEG with 24 kHz mono PCM in AVI files. Allow Microphone before recording. Each clip is limited to 60 seconds or 28 MiB. Photos can play both new and older silent clips. Camera settings include a boost for quiet recordings and Auto FPS for dim light. Freeform updates only the changed part of a stroke on the GPU and saves nearby edits together. Photos has favorites and a recoverable bin. Notes supports checklists, pinning and 32 local entries. Files, Books, Music, Voice Memos, Journal, Contacts, Reminders, Freeform, Games, Shortcuts and Tips share the native shell. Maps opens OpenStreetMap in Vela Web. Weather sends a city query and selected coordinates to [Open-Meteo](https://open-meteo.com/) on request. Review the provider’s [noncommercial terms](https://open-meteo.com/en/terms) before distribution.
 * **Codex.** Tap the title in chat to choose a model and one of its supported effort levels. The menu comes from the [local app server](https://developers.openai.com/codex/app-server/). Tap the two lines for recent chats, the pencil for a new one and + for project tools. Replies render in a scrollable conversation. The app builder checks the app and icon in both appearances.
 
 ![Widget gallery with local previews](docs/images/widgets.png)
@@ -42,7 +42,7 @@ In a new chat try “Build a weekly habit tracker, give it an icon, test it and 
 
 Use Voice to choose experimental live audio or dictation with review. System status and built-in launches use local tool calls. A root command requires an unlocked, foreground review of that exact command. Its output is shared with the model. A swipe lock cannot authenticate the owner.
 
-## Install Vela 1.3.0
+## Install Vela 1.3.1
 
 From a Windows, macOS or Linux host, download [install.py](https://sabino.pro/vela/install.py). Run it with Python 3 and OpenSSH, replacing IPAD_ADDRESS with a known iPad address or alias.
 
@@ -54,7 +54,7 @@ If Vela already has the matching CLI, use `python3 install.py IPAD_ADDRESS --upg
 
 Use `--check` to run only the device preflight or `--verify-only` to check the download locally. Supply `-i PATH` to select an SSH key. Confirm the iPad’s host key. On the tablet itself, download [install.sh](https://sabino.pro/vela/install.sh) and run `sh install.sh` as root. Both installers check the pinned release digest. The next normal labwc session picks up the desktop. Save the recovery command printed during installation.
 
-## What ships in 1.3.0
+## What ships in 1.3.1
 
 | Component | Runtime behavior |
 | --- | --- |

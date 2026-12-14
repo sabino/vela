@@ -1,5 +1,6 @@
 // Only the player owns the file, decoder and optional speaker child. The GUI
 // consumes a single most recent picture. Pause cancels without waiting on I/O.
+#include <sys/eventfd.h>
 struct movie_player {
   GThread *thread;
   GMutex lock;
@@ -7,7 +8,7 @@ struct movie_player {
   char *path;
   const char *error;
   cairo_surface_t *image;
-  int current, start;
+  int current, start, wake_fd;
   gint stop, done;
 };
 static struct movie_player *player;
@@ -21,6 +22,13 @@ static void pause_movie(void) {
   }
 }
 #ifdef FAST_PHOTOS
+static void movie_ready(struct movie_player *p) {
+  if (p->wake_fd >= 0) {
+    uint64_t value = 1;
+    while (write(p->wake_fd, &value, sizeof value) < 0 && errno == EINTR) {
+    }
+  }
+}
 static bool write_sound(struct movie_player *p, int fd, const uint8_t *data,
                         int n) {
   int64_t until = ms() + 1500;
@@ -67,7 +75,7 @@ static gpointer play_movie_worker(gpointer arg) {
     uint8_t pcm[CLIP_PCM];
     cairo_surface_t *image = avi_image(&v, i, 1200);
     if (!image ||
-        (v.audio && avi_read(&v, i, true, pcm, sizeof pcm) != CLIP_PCM)) {
+        (v.audio && avi_read(&v, i, true, pcm, sizeof pcm) != v.block)) {
       if (image)
         cairo_surface_destroy(image);
       p->error = "Incomplete video.";
@@ -83,9 +91,10 @@ static gpointer play_movie_worker(gpointer arg) {
     p->image = image;
     p->current = i;
     g_mutex_unlock(&p->lock);
+    movie_ready(p);
     if (old)
       cairo_surface_destroy(old);
-    if (v.audio && !write_sound(p, out, pcm, sizeof pcm)) {
+    if (v.audio && !write_sound(p, out, pcm, v.block)) {
       p->error = "Audio playback stopped.";
       break;
     }
@@ -114,12 +123,15 @@ done:
   close_audio_pipe(&out, &speaker);
   avi_close(&v);
   g_atomic_int_set(&p->done, 1);
+  movie_ready(p);
   return NULL;
 }
 #endif
 static void free_player(void) {
   if (player->thread)
     g_thread_join(player->thread);
+  if (player->wake_fd >= 0)
+    close(player->wake_fd);
   discard(&player->image);
   g_mutex_clear(&player->lock);
   g_cond_clear(&player->wake);
@@ -143,6 +155,7 @@ static void start_movie(void) {
   g_mutex_init(&player->lock);
   g_cond_init(&player->wake);
   player->start = photos.frame;
+  player->wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
   player->path = file;
   player->thread =
       g_thread_try_new("vela-play", play_movie_worker, player, NULL);
@@ -162,7 +175,12 @@ static void movie_pump(int64_t now) {
     return;
   if (photos.playing && (locked || covered || panel || page != PHOTOS))
     pause_movie();
-  if (photos.playing && now < photos.next)
+  if (player->wake_fd >= 0) {
+    uint64_t value;
+    if (read(player->wake_fd, &value, sizeof value) < 0 &&
+        !g_atomic_int_get(&player->done))
+      return;
+  } else if (photos.playing && now < photos.next)
     return;
   bool done = g_atomic_int_get(&player->done);
   if (photos.playing) {
@@ -176,7 +194,7 @@ static void movie_pump(int64_t now) {
       photos.image = image;
       media_frame = true;
     }
-    photos.next = now + (image ? 45 : 12);
+    photos.next = now + (image ? 22 : 8);
   }
   if (done) {
     if (photos.playing) {

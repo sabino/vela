@@ -23,7 +23,7 @@ static struct {
   struct wl_egl_window *native;
   GLuint program;
   GLint solid;
-  struct texture plate, atlas, widgets, rail, app, previous, video;
+  struct texture plate, atlas, widgets, rail, app, previous, video, timer;
   bool media;
   struct vertex triangles[768];
   int vertices, day, minute, capacity;
@@ -45,6 +45,7 @@ static void gpu_suspend(void) {
   drop_texture(&gpu.app);
   drop_texture(&gpu.previous);
   drop_texture(&gpu.video);
+  drop_texture(&gpu.timer);
   gpu.media = false;
   api.eglMakeCurrent(gpu.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   api.eglDestroySurface(gpu.dpy, gpu.win);
@@ -540,6 +541,45 @@ static bool video_view(void) {
            cam.dev.frames) ||
           (page == PHOTOS && photos.image && photos.playing));
 }
+// One 60 KiB texture, prepared when the user selects Video. Seconds only
+// change UV coordinates. No font layout, texture update or driver fence on
+// the microphone clock.
+static void video_timer(struct view_box area) {
+  enum { TW = 192, TH = 80 };
+  if (!gpu.timer.id) {
+    cairo_surface_t *tile =
+        cairo_image_surface_create(CAIRO_FORMAT_ARGB32, TW, TH);
+    if (cairo_surface_status(tile)) {
+      cairo_surface_destroy(tile);
+      return;
+    }
+    int n = nh;
+    bool fixed = fixed_art;
+    fixed_art = true;
+    draw_start(tile);
+    counter_plate(73, 24);
+    for (int i = 0; i < 11; ++i)
+      txt(i * 16 + 8, 65, 19, 660, WHITE, C, 16, i == 10 ? ":" : fmt("%d", i));
+    draw_end();
+    nh = n;
+    fixed_art = fixed;
+    upload(&gpu.timer, tile);
+    cairo_surface_destroy(tile);
+  }
+  if (!recording_clip())
+    return;
+  int seconds = g_atomic_int_get(&movie->frames) / movie_rate(movie->fast);
+  int digits[] = {0, seconds / 60, 10, seconds % 60 / 10, seconds % 10};
+  int offset[] = {-22, -10, 0, 10, 22};
+  int cx = area.x + area.w / 2, cy = area.y + 39;
+  quad(cx, cy, 144, 46, 0, 1.f / TW, 1.f / TH, 145.f / TW, 47.f / TH);
+  for (int i = 0; i < 5; ++i) {
+    float left = digits[i] * 16;
+    quad(cx + 16 + offset[i], cy, 16, 28, 0, left / TW, 51.f / TH,
+         (left + 16) / TW, 79.f / TH);
+  }
+  flush_batch(gpu.timer, true);
+}
 static void gpu_video(void) {
   bool lens = page != PHOTOS;
   cairo_surface_t *image = lens ? cam.dev.buf : photos.image;
@@ -561,6 +601,8 @@ static void gpu_video(void) {
   flush_batch(gpu.video, false);
   quad(W * .5, H * .5, W, H, 0, 0, 0, 1, 1);
   flush_batch(gpu.app, true);
+  if (lens && cam.video)
+    video_timer(area);
 }
 static void upload_view(void) {
   gpu.media = media_layer = video_view() && !animation.kind && !entering;
@@ -601,6 +643,8 @@ static bool gpu_render(int64_t now) {
       dirty = true;
   }
   bool video = video_view();
+  if (!video || !cam.video || page != CAMERA)
+    drop_texture(&gpu.timer);
   if (!video) {
     if (gpu.media) {
       dirty = true;
