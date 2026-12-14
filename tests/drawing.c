@@ -11,7 +11,8 @@ extern gboolean __real_g_file_set_contents_full(const gchar *, const gchar *,
 gboolean __wrap_g_file_set_contents_full(const gchar *name, const gchar *p,
                                          gssize n, GFileSetContentsFlags flags,
                                          gint mode, GError **err) {
-  assert(strstr(name, "/drawing-"));
+  assert(strstr(name, "/drawing-") || strstr(name, "/key-popouts") ||
+         strstr(name, "/camera-grid"));
   g_atomic_int_inc(&writes);
   g_atomic_int_set(&started, 1);
   while (g_atomic_int_get(&blocked))
@@ -99,6 +100,26 @@ int main(void) {
   assert(!board.count);
   free_board();
   finish_drawing_writes();
+  assert(!visual_preference("codex-direct") &&
+         !visual_preference("mic-disabled") &&
+         !visual_preference("camera-disabled"));
+  g_atomic_int_set(&writes, 0);
+  g_atomic_int_set(&started, 0);
+  g_atomic_int_set(&blocked, 1);
+  for (int i = 0; i < 50; ++i)
+    assert(store("key-popouts", i % 2 ? "0" : "1"));
+  assert(!num(pref("key-popouts"), 1));
+  poll_preferences(INT64_MAX, false);
+  while (!g_atomic_int_get(&started))
+    g_usleep(1000);
+  assert(store("key-popouts", "1") && store("camera-grid", "1"));
+  assert(num(pref("key-popouts"), 0) == 1);
+  g_atomic_int_set(&blocked, 0);
+  poll_preferences(0, true);
+  assert(g_atomic_int_get(&writes) == 3 && !current_prefs.count &&
+         !queued_prefs.count);
+  assert(num(pref("key-popouts"), 0) == 1 && num(pref("camera-grid"), 0) == 1);
+  puts("PASS settings coalescing, in-flight reads and permission separation");
   puts("PASS coalesced two boards, ink damage, immediate reopen, undo/redo, "
        "clear, blocked storage and exact reload");
   return 0;

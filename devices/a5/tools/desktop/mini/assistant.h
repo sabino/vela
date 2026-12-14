@@ -168,7 +168,7 @@ static void server_hello(void) {
   J *p = obj(), *client = obj();
   put_s(client, "name", "vela");
   put_s(client, "title", "Vela");
-  put_s(client, "version", "1.3.0");
+  put_s(client, "version", VELA_VERSION);
   J *caps = obj();
   json_object_object_add(caps, "experimentalApi",
                          json_object_new_boolean(true));

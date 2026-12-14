@@ -24,6 +24,8 @@
 #define BAT "/sys/class/power_supply/battery/"
 #define LOCK "/run/cascadia-screen-locked"
 #define CONFIG "/etc/cascadia"
+#define VELA_SERIES "1.3"
+#define VELA_VERSION VELA_SERIES ".0"
 #define WHITE 0xffffff
 #define INK 0x151518
 #define MUTED 0x67676e

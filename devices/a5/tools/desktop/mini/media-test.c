@@ -61,6 +61,48 @@ static void colour_test(void) {
   camera_close(&c);
 }
 #ifdef FAST_PHOTOS
+// Build the old 224-byte, video-only layout around one real test frame.
+static void legacy_video(struct avi_reader *v) {
+  uint8_t head[224] = {0}, tail[24] = "idx1";
+  assert(pread(v->fd, head, 212, 0) == 212);
+  int n = avi_read(v, 0, false, NULL, 4 * 1024 * 1024);
+  assert(n > 0);
+  int bytes = 8 + n + (n & 1);
+  uint8_t *payload = g_malloc0(bytes);
+  memcpy(payload, "00dc", 4);
+  patch32(payload + 4, n);
+  assert(avi_read(v, 0, false, payload + 8, n) == n);
+  patch32(head + 4, 224 + bytes + 16);
+  patch32(head + 16, 192);
+  patch32(head + 44, 16);
+  patch32(head + 48, 1);
+  patch32(head + 56, 1);
+  patch32(head + 128, 66667);
+  patch32(head + 132, 1000000);
+  patch32(head + 140, 1);
+  memcpy(head + 212, "LIST", 4);
+  patch32(head + 216, 4 + bytes);
+  memcpy(head + 220, "movi", 4);
+  patch32(tail + 4, 16);
+  memcpy(tail + 8, "00dc", 4);
+  patch32(tail + 12, 16);
+  patch32(tail + 16, 4);
+  patch32(tail + 20, n);
+  int old = memfd_create("silent", MFD_CLOEXEC);
+  assert(old >= 0 && write(old, head, sizeof head) == sizeof head &&
+         write(old, payload, bytes) == bytes &&
+         write(old, tail, sizeof tail) == sizeof tail);
+  g_free(payload);
+  struct avi_reader reader = {.fd = -1};
+  assert(avi_open(&reader, old, sizeof head + bytes + sizeof tail));
+  assert(reader.frames == 1 && !reader.audio);
+  assert(avi_read(&reader, 0, true, NULL, CLIP_PCM) < 0);
+  cairo_surface_t *preview = avi_image(&reader, 0, 200);
+  assert(preview && !cairo_surface_status(preview));
+  cairo_surface_destroy(preview);
+  avi_close(&reader);
+  close(old);
+}
 static void check_sound(int i) {
   char *file = picture_path(photos.files[i].name, false);
   int fd = open(file, O_RDONLY | O_CLOEXEC);
@@ -75,6 +117,7 @@ static void check_sound(int i) {
     assert(avi_read(&v, j, true, data, CLIP_PCM) == CLIP_PCM);
     assert(!memcmp(data, (const uint8_t *)tone + j * CLIP_PCM, CLIP_PCM));
   }
+  legacy_video(&v);
   patch32(v.index + 8, UINT32_MAX);
   assert(!avi_image(&v, 0, 240));
   patch32(v.index + 28, CLIP_PCM + 1);
