@@ -30,6 +30,12 @@ static struct xkb_context *xc;
 static struct xkb_state *xs;
 static int sock = -1;
 static bool session_lock(void) { return !access(LOCK, F_OK); }
+static struct wl_subcompositor *sub;
+static struct wl_surface *edge, *overlay, *pointed;
+static void manage_edge(bool on);
+static void paint_panel(int64_t now);
+static void edge_begin(double x, double y);
+#include "virtual-keys.h"
 static int endpoint(struct sockaddr_un *u) {
   const char *dir = getenv("XDG_RUNTIME_DIR") ?: "/tmp/xdg-0";
   *u = (struct sockaddr_un){.sun_family = AF_UNIX};
@@ -39,7 +45,8 @@ static int endpoint(struct sockaddr_un *u) {
   return socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
 }
 static int send_request(int i) {
-  if ((i < 0 || i >= COUNT(ids)) && i != PREVIEW_MOTION)
+  if ((i < 0 || i >= COUNT(ids)) && i != PREVIEW_MOTION && i != SYSTEM_KEYS &&
+      i != SHOW_KEYS && i != HIDE_KEYS)
     return 2;
   struct sockaddr_un u;
   int fd = endpoint(&u);
@@ -58,11 +65,15 @@ static void visibility(void) {
     if (!p->minimized)
       v = true;
   if (!v && covered) {
+    if (panel == SYSTEM_KEYS)
+      close_panel();
     tick();
     dirty = true;
   }
-  if (v && !covered) interrupt_audio();
-  if (v != covered) reset_motion();
+  if (v && !covered)
+    interrupt_audio();
+  if (v != covered)
+    reset_motion();
   covered = v;
 }
 static void wtitle(void *d, Top *t, const char *s) {
@@ -119,6 +130,25 @@ static const struct zwlr_foreign_toplevel_manager_v1_listener wl_mgr = {newwin,
 static void handle_request(int id) {
   if (session_lock())
     return;
+  if (id == HIDE_KEYS) {
+    if (panel == SYSTEM_KEYS)
+      close_panel();
+    return;
+  }
+  if (id == SHOW_KEYS && panel == SYSTEM_KEYS)
+    return;
+  if (id == SHOW_KEYS)
+    id = SYSTEM_KEYS;
+  if (id == SYSTEM_KEYS || id == CONTROL || id == SEARCH) {
+    stop_tour();
+    if (panel == id)
+      dismiss_panel();
+    else
+      show_panel(id, false);
+    return;
+  }
+  if (panel)
+    close_panel();
   if (id == PREVIEW_MOTION) {
     preview_motion();
     return;
@@ -137,6 +167,12 @@ static void handle_request(int id) {
     launch("mini-hide-keyboard", NULL);
   action(id);
 }
+static void open_target(int id) {
+  if (offline)
+    action(id);
+  else
+    handle_request(id);
+}
 static void release(void *d, struct wl_buffer *b) {
   ((struct frame *)d)->busy = false;
 }
@@ -150,11 +186,11 @@ static void recycle(struct frame *f) {
     munmap(f->p, f->len);
   *f = (struct frame){0};
 }
-static bool allocate(struct frame *f) {
+static bool buffer_create(struct frame *f, int width, int height, bool alpha) {
   int fd = memfd_create("mini", MFD_CLOEXEC);
   if (fd < 0)
     return false;
-  f->len = W * H * 4;
+  f->len = width * height * 4;
   if (ftruncate(fd, f->len)) {
     close(fd);
     return false;
@@ -166,12 +202,14 @@ static bool allocate(struct frame *f) {
   }
   struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, f->len);
   close(fd);
-  f->wl =
-      wl_shm_pool_create_buffer(pool, 0, W, H, W * 4, WL_SHM_FORMAT_XRGB8888);
+  f->wl = wl_shm_pool_create_buffer(pool, 0, width, height, width * 4,
+                                    alpha ? WL_SHM_FORMAT_ARGB8888
+                                          : WL_SHM_FORMAT_XRGB8888);
   wl_shm_pool_destroy(pool);
   wl_buffer_add_listener(f->wl, &blist, f);
-  f->image = cairo_image_surface_create_for_data(f->p, CAIRO_FORMAT_RGB24, W, H,
-                                                 W * 4);
+  f->image = cairo_image_surface_create_for_data(
+      f->p, alpha ? CAIRO_FORMAT_ARGB32 : CAIRO_FORMAT_RGB24, width, height,
+      width * 4);
   return true;
 }
 static bool gpu_paint(int64_t now);
@@ -190,6 +228,9 @@ static void reset_motion(void) {
     wl_callback_destroy(pending_frame);
   pending_frame = NULL;
   stop_transition();
+  erase_at = 0;
+  erased = false;
+  clear_keyboard();
   gpu_suspend();
   home_cancel();
   forget_home();
@@ -202,14 +243,28 @@ static void reset_motion(void) {
 }
 static void lock_changed(bool state) {
   locked = state;
-  if (locked)
+  if (locked) {
     interrupt_audio();
+    close_panel();
+    manage_edge(false);
+    if (edit == PASSWORD)
+      cancel_edit();
+    edge_pending = false;
+  }
   reset_motion();
 }
 static void paint(void) {
-  if (!W || !H || locked || covered)
+  if (!W || !H || locked)
     return;
+  manage_edge(true);
   int64_t now = ms();
+  if (panel) {
+    paint_panel(now);
+    if (panel)
+      return;
+  }
+  if (covered)
+    return;
   home_due(now);
   if (pending_frame)
     return;
@@ -222,7 +277,7 @@ static void paint(void) {
     struct frame *f = &frames[i];
     if (f->busy)
       continue;
-    if (!f->wl && !allocate(f)) {
+    if (!f->wl && !buffer_create(f, W, H, false)) {
       live = false;
       return;
     }
@@ -253,7 +308,9 @@ static void paint(void) {
   }
 }
 static int motion_timeout(int timeout, int64_t now) {
-  if (locked || covered)
+  if (erase_at && !locked)
+    timeout = MIN(timeout, MAX(1, erase_at - now));
+  if (locked || covered || panel)
     return timeout;
   int64_t due[] = {pending_frame ? 0 : tour.at, desk.hold, desk.edge,
                    !pending_frame && home_moving() ? next_wiggle : 0};
@@ -268,6 +325,10 @@ static void resize(void *d, struct zwlr_layer_surface_v1 *l, uint32_t serial,
   if (!width || !height || width > 4096 || height > 4096)
     return;
   if (W != (int)width || H != (int)height) {
+    if (panel && W != (int)width)
+      close_panel();
+    if (edge && W != (int)width)
+      manage_edge(false);
     reset_motion();
     W = width;
     H = height;
@@ -278,8 +339,6 @@ static void resize(void *d, struct zwlr_layer_surface_v1 *l, uint32_t serial,
     wl_surface_set_opaque_region(surface, r);
     wl_region_destroy(r);
   }
-  pressed = -1;
-  dirty = true;
 }
 static void closed(void *d, struct zwlr_layer_surface_v1 *l) { live = false; }
 static const struct zwlr_layer_surface_v1_listener layer_listener = {resize,
@@ -287,12 +346,16 @@ static const struct zwlr_layer_surface_v1_listener layer_listener = {resize,
 static double tx, ty, px, py;
 static void down(void *d, struct wl_touch *t, uint32_t s, uint32_t time,
                  struct wl_surface *a, int id, wl_fixed_t x, wl_fixed_t y) {
-  if (finger != -1 || a != surface || locked)
+  if (finger != -1 || locked || !a ||
+      (panel ? a != overlay : (a != surface && a != edge)))
     return;
   finger = id;
   tx = wl_fixed_to_double(x);
   ty = wl_fixed_to_double(y);
-  begin(tx, ty);
+  if (a == edge)
+    edge_begin(tx, ty);
+  else
+    begin(tx, ty);
 }
 static void up(void *d, struct wl_touch *t, uint32_t s, uint32_t time, int id) {
   if (finger == id) {
@@ -309,6 +372,8 @@ static void move_touch(void *d, struct wl_touch *t, uint32_t time, int id,
   }
 }
 static void cancel_touch(void *d, struct wl_touch *t) {
+  if (finger < 0)
+    return;
   finger = -1;
   end(tx, ty, true);
 }
@@ -320,13 +385,16 @@ static const struct wl_touch_listener touch_list = {.down = down,
                                                     .cancel = cancel_touch};
 static void enter(void *d, struct wl_pointer *p, uint32_t s,
                   struct wl_surface *a, wl_fixed_t x, wl_fixed_t y) {
+  pointed = a;
   px = wl_fixed_to_double(x);
   py = wl_fixed_to_double(y);
 }
 static void leave(void *d, struct wl_pointer *p, uint32_t s,
                   struct wl_surface *a) {
-  if (finger < 0)
+  if (finger < 0 && pointed == a &&
+      (pressed >= 0 || edge_pending || desk.tracking))
     end(px, py, true);
+  pointed = NULL;
 }
 static void move_pointer(void *d, struct wl_pointer *p, uint32_t tm,
                          wl_fixed_t x, wl_fixed_t y) {
@@ -339,9 +407,15 @@ static void click(void *d, struct wl_pointer *p, uint32_t s, uint32_t time,
                   uint32_t btn, uint32_t state) {
   if (finger >= 0 || locked || btn != 272)
     return;
-  if (state)
-    begin(px, py);
-  else
+  if (state) {
+    if (!pointed ||
+        (panel ? pointed != overlay : (pointed != surface && pointed != edge)))
+      return;
+    if (pointed == edge)
+      edge_begin(px, py);
+    else
+      begin(px, py);
+  } else
     end(px, py, false);
 }
 static void axis(void *d, struct wl_pointer *p, uint32_t time, uint32_t ax,
@@ -423,6 +497,12 @@ static void seat_name(void *d, struct wl_seat *s, const char *str) {}
 static const struct wl_seat_listener slist = {caps, seat_name};
 static void global(void *d, struct wl_registry *r, uint32_t n,
                    const char *iface, uint32_t version) {
+  if (!strcmp(iface, viewporter_interface.name))
+    viewporter = wl_registry_bind(r, n, &viewporter_interface, 1);
+  if (!strcmp(iface, manager_iface.name))
+    vk_manager = wl_registry_bind(r, n, &manager_iface, 1);
+  if (!strcmp(iface, "wl_subcompositor"))
+    sub = wl_registry_bind(r, n, &wl_subcompositor_interface, 1);
   if (!strcmp(iface, "wl_compositor"))
     compositor = wl_registry_bind(r, n, &wl_compositor_interface, 1);
   if (!strcmp(iface, "wl_shm"))
@@ -484,7 +564,10 @@ static int session(void) {
                        {sock, POLLIN, 0},
                        {infd, POLLIN, 0},
                        {-1, POLLIN, 0},
-                       {-1, POLLOUT, 0}, {-1,POLLIN,0},{-1,POLLOUT,0},{-1,POLLIN,0}};
+                       {-1, POLLOUT, 0},
+                       {-1, POLLIN, 0},
+                       {-1, POLLOUT, 0},
+                       {-1, POLLIN, 0}};
   while (live) {
     if (wl_display_dispatch_pending(display) < 0)
       break;
@@ -514,6 +597,9 @@ static int session(void) {
     if (chat.task && now >= chat.deadline)
       disconnect_chat("Request timed out. Open History to check.");
     device_poll();
+    if (!animation.kind || panel || covered || locked)
+      rf_poll();
+    repeat_erase(now);
     paint();
     if (!covered && ((watch_at && page == CLOCK) || refreshing))
       next = MIN(next, now + 1000);
@@ -524,6 +610,8 @@ static int session(void) {
       timeout = 2000;
     if (transfer >= 0 && !locked)
       timeout = MIN(timeout, 150);
+    if (job && !locked)
+      timeout = MIN(timeout, 110);
     f[0].events = POLLIN;
     if (wl_display_flush(display) < 0) {
       if (errno != EAGAIN)
@@ -534,9 +622,9 @@ static int session(void) {
       timeout = timeout < 0 ? 1000 : MIN(1000, timeout);
     f[3].fd = chat.out;
     f[4].fd = chat.tx && chat.tx->len ? chat.in : -1;
-    f[5].fd=voice.mic;
-    f[6].fd=voice.sound && voice.sound->len ? voice.speaker : -1;
-    f[7].fd=device.fd;
+    f[5].fd = voice.mic;
+    f[6].fd = voice.sound && voice.sound->len ? voice.speaker : -1;
+    f[7].fd = device.fd;
     timeout = motion_timeout(timeout, ms());
     if (poll(f, COUNT(f), timeout) < 0) {
       if (errno == EINTR)
@@ -553,7 +641,8 @@ static int session(void) {
         next = 0;
       }
     }
-    if(voice.active) live_io(f[5].revents,f[6].revents);
+    if (voice.active)
+      live_io(f[5].revents, f[6].revents);
     if (chat.out >= 0 && f[3].fd == chat.out)
       chat_io(f[3].revents, f[4].revents);
     if (f[0].revents & (POLLHUP | POLLERR))

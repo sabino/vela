@@ -8,6 +8,6 @@ case "${1:-new}" in
  *) exit 2 ;;
 esac
 [ -d /home/mini/Projects ] || exit 1
-pkill -USR2 -x wvkbd-mobintl 2>/dev/null || :
+(sleep .5; cascadia-mini show-keyboard || pkill -USR2 -x wvkbd-mobintl 2>/dev/null || :) </dev/null >/dev/null 2>&1 &
 exec foot -m -a cascadia-codex -T Codex -c /usr/local/share/cascadia-mini/foot.ini \
     /bin/su -s /bin/sh -c "/usr/local/libexec/mini-session $mode" codexmini

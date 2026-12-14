@@ -17,7 +17,7 @@ for i in layer-shell foreign xdg-shell; do
 done
 libs=""
 if [ -z "${CROSS:-}" ]; then
-    libs=$(pkg-config --cflags --libs wayland-client pangocairo xkbcommon fontconfig libcurl json-c)
+    libs=$(pkg-config --cflags --libs wayland-client pangocairo xkbcommon fontconfig libcurl json-c gio-2.0)
     libs="$libs -lm"
 fi
 cc=${CROSS:-cc}
@@ -36,3 +36,10 @@ for name in convert sketch focus pairs glow trio; do
 done > hashes.inc
 "$cc" "$@" "$here/mini.c" layer-shell.c xdg-shell.c foreign.c -o cascadia-mini $libs
 "$cc" "$@" "$here/../lockscreen-native/lockscreen.c" layer-shell.c xdg-shell.c -o cascadia-lockscreen $libs
+# Only a native compiler can run the artwork generator. It uses the same
+# labels, key layout and Cairo paint functions as the ARM launcher.
+if [ -z "${CROSS:-}" ]; then
+    "$cc" "$@" "$here/ui-art.c" layer-shell.c xdg-shell.c foreign.c -o ui-art $libs
+    cp "$here/../../../../../assets/Inter.ttf" .
+    MINI_ART="$PWD" ./ui-art
+fi

@@ -99,6 +99,16 @@ This complete 198-interval GPU run preceded the final texture replacement and de
 
 The playback clip is a deterministic rendering of the Settings tour at 50 samples per second, with a sample clock and battery. The native test source is [tests/motion-film.c](tests/motion-film.c). The [gesture suite](devices/a5/tools/desktop/mini/motion-test.c) covers cancellations, cross-page and dock swaps, persistent ordering, lock interruption, reduced motion and both orientations.
 
+### Search, Control Center, connections and keyboard
+
+On 13 December 2026 (local time) the touch preview ran on the same P105. Only the launcher needed a restart for the artwork update. The session retained its labwc, Waybar, button, lock and Wi-Fi processes. Vela reported PowerVR SGX543MP2 for Home. The overlays use Wayland subsurfaces. The public [guide](https://sabino.pro/vela/guide.html#search) uses the native renderer and sample data for the new pages.
+
+* [Touch tests](devices/a5/tools/desktop/mini/touch-test.c) exercised both orientations on the host, QEMU Cortex-A9 and the tablet. They cover short and cancelled gestures, local calculations and settings, symbol flicks, Portuguese accents, undo, redo, filtering, selection during a scan and after a reorder, password cancellation at lock, hit targets and idle deadlines. The SDK player passed rotation, save and exit.
+* A separate headless Wayland session tested pulling down on Home, typing and stopping a top-edge drag halfway. A focused terminal received text through the virtual keyboard. On the physical tablet the launcher opened Search and Control Center, then returned Home. These checks used software input and the same native handlers. They do not measure the digitizer or confirm how a physical swipe feels.
+* A live Wi-Fi scan on the P105 returned ten networks, including the active saved connection and IPv4 status. A powered BlueZ scan returned nine entries in about 3.3 seconds. With the service off the same view found the saved pairing without starting discovery. Tests did not switch the Wi-Fi connection, replace passwords, forget devices or pair a new accessory.
+* The first profiling run spent about 1.2 seconds drawing the keyboard. In the final instrumented run with build-time artwork, Search submitted its first panel in 57 ms on both openings and Control Center in 118 ms. The first callbacks came at 159 and 136 ms for Search and 164 ms for Control Center. Subsequent submissions during motion were typically 20–23 ms apart. These are software timings from the preview and exclude end-to-end display latency.
+* Before the last radio tile optimization, after showing both overlays and returning Home, the launcher used 19,075 KiB proportional memory, 9,452 KiB private dirty and no swap in one sample. CPU tick counts stayed unchanged over five seconds. External applications, the compositor and GPU allocations are separate.
+
 ## Remaining hardware acceptance
 
 1. Check the board and free space, run the installer with --check, save the recovery path and start a fresh labwc session. Verify existing network and input services and test restoration with a known working SSH connection.

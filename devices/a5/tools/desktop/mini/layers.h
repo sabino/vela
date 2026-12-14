@@ -1,0 +1,491 @@
+// One transparent edge above Waybar. The compositor retains the original
+// touch focus when a contact crosses its boundary. Popup children have empty
+// input regions, so every gesture stays in the parent's coordinate space.
+// A drag moves already-rendered surfaces without rasterizing or reading back
+// the underlying application.
+static struct zwlr_layer_surface_v1 *edge_layer;
+struct slice {
+  struct wl_surface *surface;
+  struct wl_subsurface *sub;
+  int x, y, w, h;
+};
+static struct {
+  struct zwlr_layer_surface_v1 *layer;
+  struct slice head, keys, feedback;
+  struct wl_callback *frame;
+  int w, h, legend, nh;
+  struct Hit keyboard[48];
+  bool mapped, move, held, opening, drag, animate, opening_to;
+  int64_t start, down;
+  double amount, from;
+} pop;
+static void drop_slice(struct slice *s) {
+  if (s->sub)
+    wl_subsurface_destroy(s->sub);
+  if (s->surface)
+    wl_surface_destroy(s->surface);
+  *s = (struct slice){0};
+}
+static void unmap_overlay(void) {
+  drop_slice(&pop.feedback);
+  drop_slice(&pop.keys);
+  drop_slice(&pop.head);
+  if (pop.frame)
+    wl_callback_destroy(pop.frame);
+  if (viewport) {
+    wl_proxy_marshal_flags(viewport, 0, NULL, 1, WL_MARSHAL_FLAG_DESTROY);
+    viewport = NULL;
+  }
+  if (pop.layer)
+    zwlr_layer_surface_v1_destroy(pop.layer);
+  if (overlay)
+    wl_surface_destroy(overlay);
+  if (pointed == overlay)
+    pointed = NULL;
+  overlay = NULL;
+  memset(&pop, 0, sizeof pop);
+}
+static void close_panel(void) {
+  edge_pending = false;
+  if (!panel)
+    return;
+  if (panel == SEARCH) {
+    if (edit == QUERY)
+      cancel_edit();
+    if (index_items) {
+      explicit_bzero(index_items, 256 * sizeof *index_items);
+      g_free(index_items);
+      index_items = NULL;
+    }
+    index_count = first_result = shown_results = 0;
+    explicit_bzero(last_query, sizeof last_query);
+    explicit_bzero(displayed, sizeof displayed);
+  }
+  if (panel == SYSTEM_KEYS) {
+    stop_keys();
+    reset_keys();
+  }
+  unmap_overlay();
+  panel = expanded = nh = 0;
+  key_focus = pressed = -1;
+  dirty = true;
+}
+static void attach_frame(struct wl_surface *dest, struct frame *f, int w,
+                         int h) {
+  cairo_surface_flush(f->image);
+  wl_surface_attach(dest, f->wl, 0, 0);
+  wl_surface_damage(dest, 0, 0, w, h);
+  wl_surface_commit(dest);
+  // Allocate once per content change. The server owns its reference after
+  // commit and we never modify or reuse an in-flight buffer.
+  recycle(f);
+}
+static void overlay_configured(void *d, struct zwlr_layer_surface_v1 *l,
+                               uint32_t serial, uint32_t w, uint32_t h) {
+  zwlr_layer_surface_v1_ack_configure(l, serial);
+  if (!w || !h || w > 4096 || h > 4096)
+    return;
+  if (l == edge_layer) {
+    struct frame f = {0};
+    if (buffer_create(&f, w, h, true))
+      attach_frame(edge, &f, w, h);
+    return;
+  }
+  if (pop.w == (int)w && pop.h == (int)h)
+    return;
+  pop.w = w;
+  pop.h = h;
+  pop.mapped = false;
+  pop.legend = -1;
+  dirty = true;
+}
+static void overlay_closed(void *d, struct zwlr_layer_surface_v1 *l) {
+  if (l == edge_layer)
+    manage_edge(false);
+  else
+    close_panel();
+}
+static const struct zwlr_layer_surface_v1_listener overlay_listener = {
+    overlay_configured, overlay_closed};
+static struct zwlr_layer_surface_v1 *create_layer(struct wl_surface *s,
+                                                  const char *name, int anchor,
+                                                  int h, int zone, bool keys) {
+  struct zwlr_layer_surface_v1 *l = zwlr_layer_shell_v1_get_layer_surface(
+      shell, s, NULL, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, name);
+  zwlr_layer_surface_v1_add_listener(l, &overlay_listener, NULL);
+  zwlr_layer_surface_v1_set_anchor(l, anchor);
+  zwlr_layer_surface_v1_set_size(l, 0, h);
+  zwlr_layer_surface_v1_set_exclusive_zone(l, zone);
+  zwlr_layer_surface_v1_set_keyboard_interactivity(
+      l, keys ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE
+              : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+  wl_surface_commit(s);
+  return l;
+}
+static void manage_edge(bool on) {
+  if (offline || !sub || !shell)
+    return;
+  if (on && !edge) {
+    edge = wl_compositor_create_surface(compositor);
+    edge_layer = create_layer(edge, "vela-edge", 13, 14, -1, false);
+  } else if (!on && edge) {
+    if (pointed == edge)
+      pointed = NULL;
+    zwlr_layer_surface_v1_destroy(edge_layer);
+    wl_surface_destroy(edge);
+    edge = NULL;
+    edge_layer = NULL;
+  }
+}
+static void edge_begin(double x, double y) {
+  stop_tour();
+  pressed = -1;
+  press_x = x;
+  press_y = y;
+  edge_pending = true;
+}
+static void settle_panel(bool open) {
+  if (offline || reduce || fabs(pop.amount - (open ? 1 : 0)) < .002) {
+    if (!open) {
+      close_panel();
+      return;
+    }
+    pop.amount = 1;
+    pop.move = true;
+    pop.animate = false;
+    return;
+  }
+  pop.animate = true;
+  pop.opening_to = open;
+  pop.from = pop.amount;
+  pop.start = 0;
+}
+static void dismiss_panel(void) { settle_panel(false); }
+static void show_panel(int kind, bool drag) {
+  if (locked)
+    return;
+  if (panel)
+    close_panel();
+  if (kind == SEARCH && edit && !commit_edit())
+    return;
+  if (kind == SYSTEM_KEYS && !covered && !offline) {
+    if (edit)
+      return;
+    kind = SEARCH;
+  }
+  if (!offline && !sub) {
+    if (kind == SEARCH)
+      launch("fuzzel", NULL);
+    else if (kind == SYSTEM_KEYS)
+      launch("kbd-toggle", NULL);
+    else
+      go(CONTROL);
+    return;
+  }
+  if (kind == SYSTEM_KEYS && !offline && !start_keys()) {
+    launch("kbd-toggle", NULL);
+    return;
+  }
+  // Sysfs battery reads can block for 100 ms. The minute tick keeps
+  // the charge up to date, and the overlay only needs these two now.
+  if (kind == CONTROL && !offline) {
+    bright = num(BL "brightness", bright);
+    rot = !access("/run/rotation-lock", F_OK);
+  }
+  home_cancel();
+  stop_transition();
+  if (pending_frame) {
+    wl_callback_destroy(pending_frame);
+    pending_frame = NULL;
+  }
+  panel = kind;
+  pressed = key_focus = -1;
+  nh = 0;
+  edge_pending = hide_keys = false;
+  dirty = true;
+  if (kind == SEARCH) {
+    edit = QUERY;
+    reset_keys();
+    *input = 0;
+    build_index();
+  } else if (kind == CONTROL) {
+    quick_status();
+  } else
+    reset_keys();
+  pop.opening = pop.held = pop.drag = drag;
+  pop.down = ms();
+  pop.legend = -1;
+  if (!offline) {
+    overlay = wl_compositor_create_surface(compositor);
+    if (viewporter)
+      viewport = wl_proxy_marshal_flags(viewporter, 1, &view_interface, 1, 0,
+                                        NULL, overlay);
+    bool kb = kind == SYSTEM_KEYS;
+    int h = kb ? keyboard_height() : 0;
+    pop.layer = create_layer(overlay,
+                             kb               ? "vela-keyboard"
+                             : kind == SEARCH ? "vela-search"
+                                              : "vela-controls",
+                             kb ? 14 : 15, h, kb ? h : -1, kind == SEARCH);
+  }
+  if (!drag)
+    settle_panel(true);
+}
+static void panel_down(void) {
+  if (pop.animate && !pop.opening_to) {
+    pressed = -1;
+    return;
+  }
+  pop.held = true;
+  pop.down = ms();
+  if (pressed == BRIGHT) {
+    set_brightness(press_x);
+    dirty = true;
+  }
+  pop.move = true;
+}
+static void panel_move(double x, double y) {
+  double dx = x - press_x, dy = y - press_y;
+  if (edge_pending) {
+    if (dy < 7 || dy < fabs(dx) * .7)
+      return;
+    show_panel(CONTROL, true);
+  }
+  if (!panel || !pop.held)
+    return;
+  if (pressed == BRIGHT) {
+    set_brightness(x);
+    dirty = true;
+    return;
+  }
+  if (panel == SYSTEM_KEYS || (pressed >= EDIT && pressed < K_LAST))
+    return;
+  if (!pop.drag && dy < -12 && -dy > fabs(dx)) {
+    pop.drag = true;
+    pop.animate = false;
+    pressed = -1;
+  }
+  if (pop.drag && !reduce) {
+    double travel = panel == CONTROL ? control_bottom() : search_bottom();
+    pop.amount = CLAMP((pop.opening ? 0. : 1.) + dy / travel, 0., 1.);
+    pop.move = true;
+  }
+}
+static bool outside_panel(double x, double y) {
+  if (panel == CONTROL)
+    return x < control_x() || x > W - 28 || y < control_top() ||
+           y > control_bottom();
+  if (panel == SEARCH) {
+    if (!hide_keys && y >= pop.h - keyboard_height())
+      return false;
+    return fabs(x - W * .5) > search_width() * .5 || y < search_y() ||
+           y > search_y() + 85 +
+                   (!*input         ? 233
+                    : shown_results ? 59 + shown_results * 62
+                                    : 144);
+  }
+  return false;
+}
+static void panel_end(double x, double y, bool cancel) {
+  if (edge_pending) {
+    edge_pending = false;
+    return;
+  }
+  if (!pop.held)
+    return;
+  pop.held = false;
+  pop.move = true;
+  int id = pressed;
+  pressed = -1;
+  if (pop.drag) {
+    bool open = !pop.opening;
+    if (!cancel) {
+      double dy = y - press_y;
+      double threshold = ms() - pop.down < 280 ? 40 : 84;
+      open = pop.opening ? dy > threshold : dy > -threshold;
+    }
+    pop.opening = pop.drag = false;
+    settle_panel(open);
+    return;
+  }
+  if (cancel)
+    return;
+  if (flick_key(id, x, y))
+    return;
+  if (id == BRIGHT || hypot(x - press_x, y - press_y) > 36)
+    return;
+  if (id < 0 && outside_panel(x, y)) {
+    dismiss_panel();
+    return;
+  }
+  if (id >= 0 && at(x, y) == id)
+    action(id);
+}
+static void panel_frame(void *d, struct wl_callback *f, uint32_t time) {
+  wl_callback_destroy(f);
+  pop.frame = NULL;
+}
+static const struct wl_callback_listener panel_listener = {panel_frame};
+static void position_slice(struct slice *s, int dy) {
+  if (s->sub)
+    wl_subsurface_set_position(s->sub, s->x, s->y + dy);
+}
+static bool create_slice(struct slice *s, struct frame *f, int x, int y, int w,
+                         int h) {
+  if (!s->surface) {
+    s->surface = wl_compositor_create_surface(compositor);
+    s->sub = wl_subcompositor_get_subsurface(sub, s->surface, overlay);
+    struct wl_region *r = wl_compositor_create_region(compositor);
+    wl_surface_set_input_region(s->surface, r);
+    wl_region_destroy(r);
+  }
+  s->x = x;
+  s->y = y;
+  s->w = w;
+  s->h = h;
+  return buffer_create(f, w, h, true);
+}
+static bool panel_content(void) {
+  struct frame f = {0};
+  layer_paint = true;
+  nh = 0;
+  if (panel != SYSTEM_KEYS) {
+    int x = panel == CONTROL ? control_x() - 9 : (W - search_width()) / 2 - 9;
+    int y = (panel == CONTROL ? control_top() : search_y()) - 9;
+    int w = panel == CONTROL ? 426 : search_width() + 18;
+    int h = (panel == CONTROL ? control_bottom() : search_bottom()) - y + 14;
+    if (!create_slice(&pop.head, &f, x, y, w, h))
+      return false;
+    draw_start(f.image);
+    cairo_translate(g, -x, -y);
+    if (panel == CONTROL)
+      control();
+    else
+      spotlight();
+    draw_end();
+    attach_frame(pop.head.surface, &f, w, h);
+  }
+  if (panel != CONTROL && !hide_keys) {
+    int state = shift + 2 * symbol + 4 * caps_lock + 8 * portuguese +
+                16 * dark_keys() + 32 * can_undo + 64 * can_redo;
+    if (pop.legend != state || !pop.keys.surface) {
+      int n = nh, h = keyboard_height();
+      if (!create_slice(&pop.keys, &f, 0, H - h, W, h))
+        return false;
+      int a = pressed;
+      pressed = -1;
+      draw_start(f.image);
+      nh = n;
+      cairo_translate(g, 0, h - H);
+      draw_keyboard();
+      draw_end();
+      pressed = a;
+      attach_frame(pop.keys.surface, &f, W, h);
+      pop.legend = state;
+      pop.nh = nh - n;
+      memcpy(pop.keyboard, hits + n, pop.nh * sizeof *hits);
+    } else {
+      memcpy(hits + nh, pop.keyboard, pop.nh * sizeof *hits);
+      nh += pop.nh;
+    }
+  } else
+    drop_slice(&pop.keys);
+  return true;
+}
+static void panel_feedback(void) {
+  if (pressed >= 0 && pressed != BRIGHT && !pop.drag) {
+    for (int i = nh - 1; i >= 0; i--) {
+      struct Hit a = hits[i];
+      if (a.id != pressed || press_x < a.x || press_x >= a.x + a.w ||
+          press_y < a.y || press_y >= a.y + a.h)
+        continue;
+      struct frame f = {0};
+      int w = round(a.w), h = round(a.h);
+      if (!create_slice(&pop.feedback, &f, round(a.x), round(a.y), w, h))
+        break;
+      cairo_t *ctx = cairo_create(f.image);
+      g = ctx;
+      bool key = pressed >= EDIT && pressed < K_LAST;
+      double p = key ? (W > 900 ? 6 : 4) : 2;
+      box(p, 5, w - 2 * p, h - 10, key ? 7 : MIN(22., h * .4),
+          key && dark_keys() ? 0xfdfdff : 0x203460, key ? .24 : .1);
+      cairo_destroy(ctx);
+      attach_frame(pop.feedback.surface, &f, w, h);
+      position_slice(&pop.feedback, 0);
+      return;
+    }
+  }
+  drop_slice(&pop.feedback);
+}
+static bool panel_update(int64_t now) {
+  // Refresh live radio text after settling. Scans may finish mid-drag.
+  if (dirty && (!pop.mapped || (!pop.animate && !pop.drag))) {
+    if (!panel_content())
+      return false;
+    dirty = false;
+  }
+  layer_paint = false;
+  pop.move = false;
+  if (pop.animate) {
+    // First map with a few pixels in view so the compositor can upload
+    // both children. Start easing on its first acknowledgement.
+    if (!pop.mapped && pop.opening_to)
+      pop.from = MAX(pop.from, .075);
+    if (!pop.start && pop.mapped)
+      pop.start = now;
+    double t = pop.start
+                   ? MAX(0, now - pop.start) / (pop.opening_to ? 235. : 185.)
+                   : 0;
+    pop.amount = pop.from + ((pop.opening_to ? 1. : 0.) - pop.from) * ease(t);
+    if (t >= 1) {
+      pop.animate = false;
+      if (!pop.opening_to)
+        return false;
+    }
+  }
+  int top = panel == CONTROL ? control_bottom() : search_bottom();
+  position_slice(&pop.head, -round((1 - pop.amount) * (top + 14)));
+  position_slice(&pop.keys, round((1 - pop.amount) * keyboard_height()));
+  if (!pop.animate)
+    panel_feedback();
+  else
+    drop_slice(&pop.feedback);
+  if (pop.animate || pop.drag || dirty || pressed == BRIGHT) {
+    pop.frame = wl_surface_frame(overlay);
+    wl_callback_add_listener(pop.frame, &panel_listener, NULL);
+  }
+  if (!pop.mapped) {
+    struct frame base = {0};
+    int step = page == HOME && !covered ? 4 : 16;
+    int w = viewport ? MAX(1, W / step) : W,
+        h = viewport ? MAX(1, H / step) : H;
+    if (!buffer_create(&base, w, h, true))
+      return false;
+    if (viewport)
+      wl_proxy_marshal_flags(viewport, 2, NULL, 1, 0, W, H);
+    cairo_t *cr = cairo_create(base.image);
+    backdrop(cr, w, h, panel);
+    cairo_destroy(cr);
+    attach_frame(overlay, &base, W, H);
+    pop.mapped = true;
+  } else {
+    wl_surface_damage(overlay, 0, 0, 1, 1);
+    wl_surface_commit(overlay);
+  }
+  return true;
+}
+static void paint_panel(int64_t now) {
+  if (pop.mapped && pop.drag && !pop.move && !pop.animate)
+    return;
+  if (!pop.w || !pop.h || pop.frame || (!dirty && !pop.move && !pop.animate))
+    return;
+  int w = W, h = H;
+  W = pop.w;
+  H = pop.h;
+  bool ok = panel_update(now);
+  layer_paint = false;
+  W = w;
+  H = h;
+  if (!ok)
+    close_panel();
+}

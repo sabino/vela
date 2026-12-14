@@ -14,7 +14,7 @@ static void chat_body(int x, int y, int w, int h, const char *s) {
   cairo_rectangle(g, x, y, w - 66, h);
   cairo_clip(g);
   cairo_move_to(g, x, y - chat.offset);
-  src(INK, 1);
+  src(lettering(INK), 1);
   pango_cairo_show_layout(g, p);
   cairo_restore(g);
   g_object_unref(p);
@@ -171,7 +171,7 @@ static void chat_view(void) {
       row(x, 291 + 69 * i, w, chat.names[i], "", PICK_CHAT + i);
     return;
   }
-  int cy = H - (composing ? 365 : 160);
+  int cy = H - (composing ? keyboard_height()+96 : 160);
   bool empty = !*chat.question && !*chat.reply;
   if (!composing) {
     const int shortcuts[] = {SHOW_RECENT, PROJECT, SHOW_MY_APPS, PREVIEW,
@@ -304,6 +304,7 @@ static void chat_action(int id) {
   if (id == WRITE_CHAT || (id >= START_BUILD && id <= START_MAP)) {
     if (edit == CODEX)
       return;
+    reset_keys();
     edit = CODEX;
     shift = symbol = false;
     const char *examples[] = {

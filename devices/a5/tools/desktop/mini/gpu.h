@@ -1,6 +1,7 @@
 // Optional ES 2.0 backend. Runtime lookup keeps the installer and the CPU
 // renderer usable on recovery images and systems without accelerated EGL.
-#if __has_include(<EGL/egl.h>) && __has_include(<GLES2/gl2.h>) && __has_include(<wayland-egl.h>)
+#if __has_include(                                                             \
+    <EGL/egl.h>) && __has_include(<GLES2/gl2.h>) && __has_include(<wayland-egl.h>)
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <wayland-egl.h>
@@ -25,7 +26,7 @@ static struct {
   struct texture plate, atlas, app, previous;
   struct vertex triangles[384];
   int vertices, mask, day, minute, capacity;
-  bool dim, charging;
+  bool dim, dark, charging, atlas_dark;
 } gpu;
 
 static void drop_texture(struct texture *t) {
@@ -222,7 +223,20 @@ static void create_atlas(void) {
   box(247, BAR + 4, 96, 96, 26, 0x0c0e31, .34);
   box(352, BAR + 6, 18, 8, 4, WHITE, 1);
   dot(362, BAR + 33, 4, WHITE, .46);
-  box(392, BAR + 4, 96, 96, 20, 0x0c0e31, .19);
+  // Feather the contact around the fingertip. The old stretched tile
+  // resembled a second rectangular button on top of each item.
+  cairo_pattern_t *halo =
+      cairo_pattern_create_radial(440, BAR + 52, 0, 440, BAR + 52, 48);
+  Color feedback = dark ? 0xe3eeff : 0x101c41;
+  stop(halo, 0, feedback, .19);
+  stop(halo, .68, feedback, .095);
+  stop(halo, 1, feedback, 0);
+  cairo_set_source(g, halo);
+  cairo_rectangle(g, 392, BAR + 4, 96, 96);
+  cairo_fill(g);
+  cairo_pattern_destroy(halo);
+  box(498, BAR + 4, 96, 96, 12, 0xfdfdfe, .25);
+  box(602, BAR + 4, 96, 96, 12, 0x0d1830, .145);
   draw_end();
   upload(&gpu.atlas, sheet);
   cairo_surface_destroy(sheet);
@@ -232,7 +246,7 @@ static void prepare_home(void) {
   place_tiles();
   int minute = tm.tm_hour * 60 + tm.tm_min;
   bool clock_change = gpu.minute != minute || gpu.day != tm.tm_yday;
-  if (!gpu.plate.id || clock_change || dim != gpu.dim ||
+  if (!gpu.plate.id || clock_change || dark != gpu.dark || dim != gpu.dim ||
       capacity != gpu.capacity || charging != gpu.charging) {
     cairo_surface_t *metrics =
         cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
@@ -243,11 +257,14 @@ static void prepare_home(void) {
     upload(&gpu.plate, cache.plate);
     discard(&cache.plate);
     gpu.dim = dim;
+    gpu.dark = dark;
     gpu.capacity = capacity;
     gpu.charging = charging;
   }
-  if (!gpu.atlas.id || apps_mask != gpu.mask || clock_change) {
+  if (!gpu.atlas.id || gpu.atlas_dark != dark || apps_mask != gpu.mask ||
+      clock_change) {
     create_atlas();
+    gpu.atlas_dark = dark;
     gpu.day = tm.tm_yday;
     gpu.minute = minute;
     gpu.mask = apps_mask;
@@ -285,8 +302,15 @@ static void highlight_press(void) {
     struct Hit h = hits[i];
     if (h.id == pressed && press_x >= h.x && press_x < h.x + h.w &&
         press_y >= h.y && press_y < h.y + h.h) {
-      atlas_quad(h.x + h.w / 2, h.y + h.h / 2, h.w, h.h, 0, 392, BAR + 4, 96,
-                 96);
+      if (pressed >= EDIT && pressed < K_LAST) {
+        double pad = W >= 900 ? 6 : 4;
+        atlas_quad(h.x + h.w / 2, h.y + h.h / 2, h.w - 2 * pad, h.h - 10, 0,
+                   dark_keys() ? 498 : 602, BAR + 4, 96, 96);
+      } else {
+        double w = MIN(h.w, MAX(86., h.h * 2.25));
+        atlas_quad(CLAMP(press_x, h.x + w / 2, h.x + h.w - w / 2),
+                   h.y + h.h / 2, w, h.h, 0, 392, BAR + 4, 96, 96);
+      }
       break;
     }
   }

@@ -12,7 +12,7 @@ static struct slot slots[COUNT(defaults)];
 static int slot_count, apps_mask = -1;
 static struct {
   int sheet, held, target, landing, exchanged, launching;
-  bool tracking, arranging, swipe, moved;
+  bool tracking, arranging, swipe, moved, compressing;
   double x, y, position, from, start_x, start_y;
   int64_t down, hold, edge, settle, drop, entrance, pulse;
 } desk = {.held = -1, .target = -1, .landing = -1, .exchanged = -1};
@@ -83,7 +83,8 @@ static int slot_at(double x, double y, bool drop) {
   return best;
 }
 static void home_cancel(void) {
-  desk.tracking = desk.swipe = desk.arranging = desk.moved = false;
+  desk.tracking = desk.swipe = desk.arranging = desk.moved = desk.compressing =
+      false;
   desk.hold = desk.edge = desk.drop = desk.entrance = desk.settle = desk.pulse =
       0;
   desk.position = desk.sheet;
@@ -108,6 +109,7 @@ static void home_down(double x, double y, int64_t now) {
   desk.down = now;
   desk.held = slot_at(x, y, false);
   desk.target = -1;
+  desk.compressing = desk.held >= 0 && !desk.arranging && !reduce;
   desk.hold = desk.held >= 0 && !desk.arranging ? now + 430 : 0;
 }
 static void home_due(int64_t now) {
@@ -129,6 +131,7 @@ static void home_move(double x, double y, int64_t now) {
   if (!desk.moved && dx * dx + dy * dy <= 121)
     return;
   desk.moved = true;
+  desk.compressing = false;
   desk.hold = 0;
   pressed = -1;
   if (desk.arranging && desk.held >= 0) {
@@ -157,7 +160,7 @@ static bool home_up(double x, double y, bool cancel, int64_t now) {
   if (!cancel && !desk.moved && hypot(x - press_x, y - press_y) > 11)
     home_move(x, y, now);
   int i = desk.held;
-  desk.tracking = false;
+  desk.tracking = desk.compressing = false;
   desk.hold = desk.edge = 0;
   desk.held = desk.target = -1;
   if (desk.swipe) {
@@ -199,6 +202,8 @@ static double ease(double t) {
   return 1 - r * r * r;
 }
 static void home_advance(int64_t now) {
+  if (desk.compressing && now - desk.down >= 100)
+    desk.compressing = false;
   if (desk.settle) {
     double t = (now - desk.settle) / 210.;
     desk.position = desk.from + (desk.sheet - desk.from) * ease(t);
@@ -214,6 +219,6 @@ static void home_advance(int64_t now) {
 }
 static bool home_moving(void) {
   return page == HOME && H >= 680 && !covered && !locked && !reduce &&
-         (desk.arranging || desk.entrance || desk.drop || desk.settle ||
-          desk.pulse);
+         (desk.compressing || desk.arranging || desk.entrance || desk.drop ||
+          desk.settle || desk.pulse);
 }

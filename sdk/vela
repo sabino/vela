@@ -34,7 +34,7 @@ case "$cmd" in
       extra=(sdl2)
     fi
     cc -I"$host" -O2 "$sdk/$src.c" "$host"/{layer-shell,foreign,xdg-shell}.c -o "$work/player" \
-       $(pkg-config --libs --cflags pangocairo fontconfig wayland-client xkbcommon json-c libcurl "${extra[@]}") -lm -ldl
+       $(pkg-config --libs --cflags pangocairo fontconfig wayland-client xkbcommon json-c gio-2.0 libcurl "${extra[@]}") -lm -ldl
     export MINI_ART="$root/assets"
     if [ "$cmd" = run ]; then
       "$work/player" "$work/app.so" "$app" "$name"

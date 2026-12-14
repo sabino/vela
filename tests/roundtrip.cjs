@@ -75,7 +75,7 @@ api.listen(0,'127.0.0.1',async()=>{
       'base_url="http://127.0.0.1:'+port+'/v1"','request_max_retries=0','stream_max_retries=0',''
     ].join('\n'))
     write('.codex/auth.json',JSON.stringify({OPENAI_API_KEY:'local-fixture'}))
-    cp.execFileSync('sh',['-ec','cc -Os -Idevices/a5/build/mini/host -Idevices/a5/tools/desktop/mini tests/roundtrip.c devices/a5/build/mini/host/layer-shell.c devices/a5/build/mini/host/xdg-shell.c devices/a5/build/mini/host/foreign.c -o "$OUT/client" $(pkg-config --cflags --libs wayland-client pangocairo xkbcommon fontconfig libcurl json-c) -lm'],{cwd:root,env:{...process.env,OUT:dir}})
+    cp.execFileSync('sh',['-ec','cc -Os -Idevices/a5/build/mini/host -Idevices/a5/tools/desktop/mini tests/roundtrip.c devices/a5/build/mini/host/layer-shell.c devices/a5/build/mini/host/xdg-shell.c devices/a5/build/mini/host/foreign.c -o "$OUT/client" $(pkg-config --cflags --libs wayland-client pangocairo xkbcommon fontconfig libcurl json-c gio-2.0) -lm'],{cwd:root,env:{...process.env,OUT:dir}})
     await client('actions')
     assert.equal(turns,3)
     await client('voice')

@@ -1,14 +1,14 @@
 // Only the moving parts are composited at frame rate. The three widgets and
 // silk wallpaper share one opaque image. Labels stay still during the wiggle.
 static struct {
-  cairo_surface_t *plate;
+  cairo_surface_t *plate, *soft;
   struct Hit widgets[3];
   struct {
     cairo_surface_t *icon, *label;
     int size;
   } art[COUNT(names)];
   int width, height, day, minute, capacity;
-  bool dim, charging;
+  bool dim, dark, charging;
 } cache;
 static void discard(cairo_surface_t **p) {
   if (*p)
@@ -17,6 +17,7 @@ static void discard(cairo_surface_t **p) {
 }
 static void forget_home(void) {
   discard(&cache.plate);
+  discard(&cache.soft);
   for (int i = 0; i < COUNT(cache.art); i++) {
     discard(&cache.art[i].icon);
     discard(&cache.art[i].label);
@@ -55,7 +56,7 @@ static void init_home(void) {
   place_tiles();
   int minute = tm.tm_hour * 60 + tm.tm_min;
   if (!cache.plate || cache.width != W || cache.height != H ||
-      cache.dim != dim || cache.capacity != capacity ||
+      cache.dark != dark || cache.dim != dim || cache.capacity != capacity ||
       cache.charging != charging || cache.day != tm.tm_yday ||
       cache.minute != minute) {
     discard(&cache.plate);
@@ -64,6 +65,7 @@ static void init_home(void) {
     cache.width = W;
     cache.height = H;
     cache.dim = dim;
+    cache.dark = dark;
     cache.minute = minute;
     cache.day = tm.tm_yday;
     cache.capacity = capacity;
@@ -81,6 +83,32 @@ static void init_home(void) {
     glass((W - dw) * .5, dock_y(), dw, 105, 34, .54);
     glass(W * .5 - 117, dock_y() - 68, 94, 39, 20, .34);
     cairo_destroy(g);
+    // Average small groups once per wallpaper/clock update. The GPU path
+    // releases the large plate after uploading, keeping only this thumbnail.
+    discard(&cache.soft);
+    int sw = MAX(1, W / 24), sh = MAX(1, H / 24);
+    cache.soft = cairo_image_surface_create(CAIRO_FORMAT_RGB24, sw, sh);
+    cairo_surface_flush(cache.plate);
+    unsigned char *pixels = cairo_image_surface_get_data(cache.plate);
+    unsigned char *out = cairo_image_surface_get_data(cache.soft);
+    int stride = cairo_image_surface_get_stride(cache.plate);
+    if (pixels && out) {
+      for (int y = 0; y < sh; y++)
+        for (int x = 0; x < sw; x++) {
+          unsigned sums[3] = {0};
+          for (int j = 0; j < 4; j++)
+            for (int i = 0; i < 4; i++) {
+              unsigned char *p = pixels +
+                                 ((y * 8 + j * 2 + 1) * H / (sh * 8)) * stride +
+                                 4 * ((x * 8 + i * 2 + 1) * W / (sw * 8));
+              for (int k = 0; k < 3; k++)
+                sums[k] += p[k];
+            }
+          for (int k = 0; k < 3; k++)
+            out[4 * (y * sw + x) + k] = sums[k] / 16;
+        }
+      cairo_surface_mark_dirty(cache.soft);
+    }
     g = parent;
     pressed = active;
   }
@@ -209,7 +237,9 @@ static void tile_positions(int64_t now, PaintTile render_tile) {
     } else if (desk.arranging && !reduce) {
       angle = wiggle_angle(i, now);
     } else if (desk.held == i && !reduce) {
-      scale = .91;
+      double t = ease((now - desk.down + 18) / 115.);
+      scale = 1 - .054 * t;
+      y += 1.5 * t;
     }
     if (desk.pulse && desk.launching == s.id) {
       double t = CLAMP((now - desk.pulse) / 220., 0., 1.);

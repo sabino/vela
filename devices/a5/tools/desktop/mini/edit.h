@@ -1,37 +1,4 @@
-// Touch editing uses its own rows, independent of application keyboard focus.
-static bool shift, symbol;
-static const char *keys(unsigned i) {
-  static const char *lower[] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
-  static const char *number[] = {"1234567890", "-/:;()$&@", "!?.,#_+"};
-  return symbol ? number[i] : lower[i];
-}
-static void keypad(void) {
-  int w = MIN(880, W - 32), x = (W - w) / 2, y = H - 263;
-  box(0, y - 6, W, 270, 0, 0xdde1eb, 1);
-  for (int i = 0; i < 3; i++) {
-    int n = strlen(keys(i));
-    for (int j = 0; j < n; j++) {
-      double xx = x + (j + (10 - n) * .5) * w / 10.;
-      double yy = y + 7 + i * 63;
-      char s[] = {keys(i)[j], 0};
-      if (shift)
-        s[0] = g_ascii_toupper(s[0]);
-      box(xx + 3, yy + 2, w / 10. - 6, 54, 10, 0xa4aab5, 1);
-      box(xx + 3, yy, w / 10. - 6, 54, 10, WHITE, 1);
-      txt(xx + w / 20., yy + 27, 24, 470, INK, C, 0, s);
-      hit(EDIT + 10 * i + j, xx, yy, w / 10., 61);
-    }
-  }
-  int cw = w * .14;
-  button(EDIT + 30, x, y + 133, cw, 54, shift ? BLUE : 0xc1c9d7,
-         shift ? WHITE : INK, "Shift");
-  button(EDIT + 31, x + w - cw, y + 133, cw, 54, 0xc1c9d7, INK, "Delete");
-  button(EDIT + 32, x, y + 196, cw, 54, 0xc1c9d7, INK, symbol ? "ABC" : "123");
-  button(EDIT + 33, x + cw + 10, y + 196, w - 2 * cw - 22, 54, WHITE, INK,
-         "space");
-  button(EDIT + 34, x + w - cw, y + 196, cw, 54, 0xc1c9d7, INK,
-         edit == NOTES ? "Return" : "Done");
-}
+#include "keyboard.h"
 static void paragraph(double x, double y, int w, int h, const char *s,
                       int size) {
   PangoLayout *p = pango_cairo_create_layout(g);
@@ -48,7 +15,7 @@ static void paragraph(double x, double y, int w, int h, const char *s,
   cairo_rectangle(g, x, y, w, h);
   cairo_clip(g);
   cairo_move_to(g, x, y - MAX(0, hh - h));
-  src(INK, 1);
+  src(lettering(INK), 1);
   pango_cairo_show_layout(g, p);
   cairo_restore(g);
   g_object_unref(p);
@@ -61,7 +28,7 @@ static void editor(void) {
          BG, INK);
   button(CANCEL, W - 207, 17, 91, 45, WHITE, MUTED, "Cancel");
   button(SAVE, W - 107, 17, 85, 45, BLUE, WHITE, "Save");
-  int h = edit == NOTES ? H - 390 : 90;
+  int h = edit == NOTES ? H - keyboard_height() - 115 : 90;
   box(28, 95, W - 56, h, 19, WHITE, 1);
   char *s = g_strconcat(input, "|", NULL);
   paragraph(53, 118, W - 106, h - 45, s, edit == NAME ? 26 : 21);
@@ -104,10 +71,22 @@ static void notes_view(void) {
 }
 static void start_edit(void) {
   edit = page == NOTES ? NOTES : NAME;
-  shift = symbol = false;
+  reset_keys();
   g_strlcpy(input, edit == NAME ? owner : notes[book], sizeof input);
 }
+static void join_password(void);
+static void finish_query(void);
+static void voice_keyboard(void);
+static void cancel_edit(void) {
+  explicit_bzero(input, sizeof input);
+  reset_keys();
+  edit = 0;
+}
 static bool commit_edit(void) {
+  if (edit == PASSWORD || edit == QUERY) {
+    cancel_edit();
+    return true;
+  }
   if (edit == CODEX) {
     g_strlcpy(draft, input, sizeof draft);
     edit = 0;
@@ -156,7 +135,8 @@ static void add(const char *s) {
   if ((edit == CUSTOM_AUTO || edit == CUSTOM_SLEEP) &&
       (strlen(input) + strlen(s) > 4 || strspn(s, "0123456789") != strlen(s)))
     return;
-  if (edit == NAME && strpbrk(s, "\r\n\t"))
+  if ((edit == NAME || edit == PASSWORD || edit == QUERY) &&
+      strpbrk(s, "\r\n\t"))
     return;
   if ((edit == NAME && g_utf8_strlen(input, -1) >= 40) ||
       strlen(input) + strlen(s) >= sizeof input) {
@@ -164,27 +144,86 @@ static void add(const char *s) {
     return;
   }
   g_strlcat(input, s, sizeof input);
-  shift = false;
+  if (!symbol)
+    shift = false;
+}
+static void remember_key(void) {
+  if (edit == PASSWORD)
+    return;
+  g_strlcpy(undo_text, input, sizeof undo_text);
+  can_undo = true;
+  can_redo = false;
+}
+static void paste_key(void) {
+  if (offline)
+    return;
+  char data[4097] = {0};
+  FILE *p = popen("/usr/bin/timeout 1 /usr/bin/wl-paste --no-newline --type "
+                  "text 2>/dev/null",
+                  "r");
+  if (!p)
+    return;
+  size_t n = fread(data, 1, sizeof data - 1, p);
+  if (pclose(p) == 0 && n && g_utf8_validate(data, n, NULL)) {
+    remember_key();
+    add(data);
+  } else
+    message("No text on the clipboard.");
+  explicit_bzero(data, sizeof data);
 }
 static void edit_key(int i) {
-  if (i == 30)
-    shift = !shift;
-  else if (i == 31) {
-    if (*input)
+  if (i == K_CAPS - EDIT) {
+    shift = false;
+    caps_lock = !caps_lock;
+    symbol = false;
+  } else if (i == 30) {
+    if (!symbol && shift && !caps_lock && ms() - last_shift < 340)
+      caps_lock = true;
+    else {
+      shift = !shift && !caps_lock;
+      caps_lock = false;
+    }
+    last_shift = ms();
+  } else if (i == 31) {
+    if (*input) {
+      remember_key();
       *g_utf8_prev_char(input + strlen(input)) = 0;
-  } else if (i == 32)
+    }
+  } else if (i == 32) {
     symbol = !symbol;
-  else if (i == 33)
-    add(" ");
-  else if (i == 34) {
-    if (edit != NOTES)
+    shift = caps_lock = false;
+  } else if (i == 34) {
+    if (edit == QUERY)
+      finish_query();
+    else if (edit == PASSWORD)
+      join_password();
+    else if (edit != NOTES)
       commit_edit();
-    else
+    else {
+      remember_key();
       add("\n");
-  } else if (i >= 0 && i < 30 && i % 10 < (int)strlen(keys(i / 10))) {
-    char s[] = {keys(i / 10)[i % 10], 0};
-    if (shift)
-      s[0] = g_ascii_toupper(s[0]);
-    add(s);
+    }
+  } else if (i == K_UNDO - EDIT && can_undo) {
+    g_strlcpy(redo_text, input, sizeof redo_text);
+    g_strlcpy(input, undo_text, sizeof input);
+    can_redo = true;
+    can_undo = false;
+  } else if (i == K_REDO - EDIT && can_redo) {
+    g_strlcpy(undo_text, input, sizeof undo_text);
+    g_strlcpy(input, redo_text, sizeof input);
+    can_undo = true;
+    can_redo = false;
+  } else if (i == K_PASTE - EDIT)
+    paste_key();
+  else if (i == K_HIDE - EDIT)
+    commit_edit();
+  else if (i == K_GLOBE - EDIT) {
+    portuguese = !portuguese;
+    store("keyboard-pt", portuguese ? "1" : "0");
+  } else if (i == K_VOICE - EDIT && edit != PASSWORD)
+    voice_keyboard();
+  else if (i == 33 || i == K_TAB - EDIT || (i >= 0 && i < 30)) {
+    remember_key();
+    add(i == 33 ? " " : i == K_TAB - EDIT ? "\t" : legend(i, false));
   }
 }

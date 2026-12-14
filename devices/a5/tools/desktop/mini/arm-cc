@@ -6,6 +6,6 @@ gcc=$(dirname "$(find "$s" -name libgcc.a -print -quit)")
 if [ -f "$s/lib/libc.so" ]; then libc="$s/lib/libc.so"; else libc="$ARM_SYSROOT/lib/ld-musl-armhf.so.1"; fi
 cc=(clang -B"$gcc" -L"$gcc" --target=armv7-alpine-linux-musleabihf -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard --sysroot="$ARM_SYSROOT" -fuse-ld=lld -Qunused-arguments)
 libs=()
-for f in wayland-client:0 cairo:2 pango-1.0:0 pangocairo-1.0:0 glib-2.0:0 gobject-2.0:0 xkbcommon:0 fontconfig:1 json-c:5 curl:4; do libs+=("$a/lib${f%:*}.so.${f#*:}"); done
+for f in wayland-client:0 cairo:2 pango-1.0:0 pangocairo-1.0:0 glib-2.0:0 gobject-2.0:0 gio-2.0:0 xkbcommon:0 fontconfig:1 json-c:5 curl:4; do libs+=("$a/lib${f%:*}.so.${f#*:}"); done
 if [[ " $* " = *" -shared "* ]]; then exec "${cc[@]}" -shared -nostdlib "$@" "$gcc/libgcc.a" "$libc" -s; fi
 exec "${cc[@]}" -Wl,--dynamic-linker=/lib/ld-musl-armhf.so.1 -Wl,--as-needed -nostdlib -no-pie "$s"/lib/crt1.o "$s"/lib/crti.o -isystem "$s/lib/glib-2.0/include" -isystem "$s/include/glib-2.0" -isystem "$s/include/cairo" -isystem "$s/include/pango-1.0" -isystem "$s/include/harfbuzz" -isystem "$s/include/freetype2" "$@" "${libs[@]}" "$gcc/libgcc.a" "$libc" "$s"/lib/crtn.o -s

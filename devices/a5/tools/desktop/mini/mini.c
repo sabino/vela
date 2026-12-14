@@ -118,7 +118,7 @@ static const char *ids[] = {"home",       "calendar", "clock",    "notes",
                             "calculator", "store",    "settings", "controls",
                             "library",    "files",    "terminal", "codex",
                             "search",     "convert",  "sketch",   "focus",
-                            "pairs",      "glow",     "trio",     "browser"};
+                            "pairs",      "glow",     "trio",     "browser", "wifi", "bluetooth"};
 static const Color colors[] = {
     0x225ae3, 0xf63856, 0x272935, 0xe6aa16, 0xff9100, 0x0079fb, 0x818a9d,
     0x2f295d, 0x897cfa, 0x3692fe, 0x17191f, 0x101426, 0x3674ec, 0x14b28a,
@@ -141,6 +141,7 @@ static char notice[192], owner[200], input[4097], notes[5][4097], when[64],
     day[32], mon[48], status[48], b[256];
 static const char *config = CONFIG;
 static struct tm tm;
+#include "appearance.h"
 static cairo_t *g;
 static PangoLayout *layout;
 static PangoFontDescription *font;
@@ -210,6 +211,10 @@ static void prefs(void) {
   dtw = num(pref("double-tap-wake"), 1) != 0;
   reduce = num(pref("reduce-motion"), 0) != 0;
   dim = num(pref("dim-wallpaper"), 0) != 0;
+  appearance=CLAMP(num(pref("appearance"),0),0,2);
+  key_theme=CLAMP(num(pref("keyboard-theme"),2),0,2);
+  portuguese=num(pref("keyboard-pt"),0)!=0;
+  update_colors();
   mode = CLAMP(num(pref("lock-design"), 0), 0, 2);
   char tmp[32];
   load(pref("desktop-session"), tmp, sizeof tmp, "labwc");
@@ -222,6 +227,7 @@ static void prefs(void) {
 static void tick(void) {
   time_t now = time(NULL);
   localtime_r(&now, &tm);
+  update_colors();
   strftime(when, sizeof when, "%H:%M", &tm);
   strftime(day, sizeof day, "%A", &tm);
   strftime(mon, sizeof mon, "%B", &tm);
@@ -254,7 +260,7 @@ static void path(double x, double y, double w, double h, double r) {
 static void box(double x, double y, double w, double h, double r, Color c,
                 double a) {
   path(x, y, w, h, r);
-  src(c, a);
+  src(paper(c), a);
   cairo_fill(g);
 }
 static void line(double x, double y, double u, double v, double w, Color c,
@@ -313,6 +319,7 @@ static void glass(double x, double y, double w, double h, double r,
 static void txt(double x, double y, double size, int weight, Color c, int align,
                 double max, const char *s) {
   pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
+  if(layer_paint && !key_paint)weight=weight<570?520:610;
   pango_font_description_set_weight(font, (PangoWeight)weight);
   pango_layout_set_font_description(layout, font);
   pango_layout_set_width(layout, -1);
@@ -326,14 +333,13 @@ static void txt(double x, double y, double size, int weight, Color c, int align,
     pango_layout_get_pixel_size(layout, &w, &h);
   }
   cairo_move_to(g, round(x - align * w * .5), round(y - h * .5));
-  src(c, 1);
+  src(lettering(c), 1);
   pango_cairo_show_layout(g, layout);
 }
 static void hit(int id, double x, double y, double w, double h) {
   if (nh < COUNT(hits))
     hits[nh++] = (struct Hit){id, x, y, w, h};
-  if (pressed == id && page != HOME)
-    box(x + 2, y + 2, w - 4, h - 4, 15, INK, .12);
+
 }
 static int at(double x, double y) {
   for (int i = nh - 1; i >= 0; i--) {
@@ -450,8 +456,10 @@ static void launch(const char *prog, const char *arg) {
   }
   const char *argv[] = {prog, arg, NULL};
   GError *err = NULL;
-  if (!g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL,
-                     NULL, &err)) {
+  char **env=dark?g_environ_setenv(g_get_environ(),"GTK_THEME","Adwaita:dark",true):NULL;
+  bool ok=g_spawn_async(NULL,(char **)argv,env,G_SPAWN_SEARCH_PATH,NULL,NULL,NULL,&err);
+  g_strfreev(env);
+  if(!ok){
     message("This program isn't installed.");
     g_clear_error(&err);
   }
@@ -522,9 +530,13 @@ static void go(int id) {
   dirty = true;
 }
 static void preview_motion(void);
+static void action(int id);
+#include "dash.h"
+#include "frost.h"
 static void action(int id) {
   dirty = true;
   key_focus = -1;
+  if (panel && panel_action(id)) return;
   if(page==CODEX && device.key && !device.project && id!=ALLOW_DEVICE && id!=DENY_DEVICE && id!=HOME) return;
   if (page == HOME) {
     if (id == PAGE_ONE || id == PAGE_TWO) {
@@ -532,7 +544,7 @@ static void action(int id) {
       return;
     }
     if (!desk.arranging && !reduce && (id == WEB || id == TERMINAL ||
-        id == FILES || id == WIFI || id == BT)) {
+        id == FILES)) {
       desk.launching = id;
       desk.pulse = ms();
     }
@@ -552,17 +564,27 @@ static void action(int id) {
     chat_action(id);
     return;
   }
+  if (page==SETTINGS && !edit && id>=RF_REFRESH && id<RF_CHOOSE+RF_LIMIT) {
+    rf_action(id);
+    return;
+  }
   if (id == KBD && H < 680) {
     launch("mini-hide-keyboard", NULL);
     return;
   }
+  if(id>=MODE_LIGHT && id<=KEYS_DARK){
+    bool keys=id>=KEYS_FOLLOW;
+    if(store(keys?"keyboard-theme":"appearance",fmt("%d",id-(keys?KEYS_FOLLOW:MODE_LIGHT))))prefs();
+    return;
+  }
   if (edit) {
-    if (id >= EDIT && id < EDIT + 35)
+    if (id >= EDIT && id < K_LAST)
       edit_key(id - EDIT);
-    if (id == SAVE)
-      commit_edit();
-    if (id == CANCEL)
-      edit = 0;
+    if (id == SAVE) {
+      if(edit==PASSWORD)join_password();
+      else commit_edit();
+    }
+    if (id == CANCEL) cancel_edit();
     if (id == HOME)
       go(HOME);
     return;
@@ -575,6 +597,7 @@ static void action(int id) {
     if (!offline)
       tick();
     section = id - OPTION;
+    if (section==WIFI || section==BT) rf_open(section==BT);
     pending_desktop = -1;
     return;
   }
@@ -639,17 +662,17 @@ static void action(int id) {
     launch("foot", NULL);
     break;
   case SEARCH:
-    launch("fuzzel", NULL);
+  case CONTROL:
+  case KBD:
+    show_panel(id==KBD?SYSTEM_KEYS:id,false);
     break;
   case WIFI:
-    launch("wifi-menu", NULL);
-    break;
   case BT:
-    launch("bt-menu", NULL);
+    section=id;
+    go(SETTINGS);
+    rf_open(id==BT);
     break;
-  case KBD:
-    launch("kbd-toggle", NULL);
-    break;
+  case DISMISS: go(HOME); break;
   case ROTATE:
     launch("rotation-lock", "toggle");
     rot = !rot;
@@ -660,7 +683,7 @@ static void action(int id) {
   case CUSTOM_AUTO:
   case CUSTOM_SLEEP:
     edit = id;
-    shift = false;
+    reset_keys();
     symbol = true;
     *input = 0;
     break;
@@ -742,6 +765,7 @@ static void action(int id) {
   }
 }
 static void draw_start(cairo_surface_t *surface) {
+  if(!edit && key_cache.surface)clear_keyboard();
   g = cairo_create(surface);
   cairo_set_line_cap(g, CAIRO_LINE_CAP_ROUND);
   cairo_set_line_join(g, CAIRO_LINE_JOIN_ROUND);
@@ -759,12 +783,23 @@ static void draw(cairo_surface_t *surface) {
   draw_start(surface);
   nh = 0;
   dirty = refreshing = false;
-  if (H < 680) {
+  if (panel || page==CONTROL || page==SEARCH) {
+    int kind=panel?panel:page;
+    if (panel && page==HOME) { home_screen(); nh=0; }
+    else silk(g,W,H,.18);
+    backdrop(g,W,H,kind);
+    layer_paint=true;
+    if(kind==CONTROL)control();
+    if(kind==SEARCH)spotlight();
+    if(kind!=CONTROL && !hide_keys)keypad();
+    layer_paint=false;
+  } else if (H < 680) {
     silk(g, W, H, .4);
     txt(W / 2., H / 2. - 51, 26, 620, WHITE, C, W - 50, "Cascadia");
     button(KBD, W / 2. - 121, H / 2., 242, 55, WHITE, BLUE, "Hide keyboard");
   } else if (edit == CODEX)
     chat_view();
+  else if (edit==PASSWORD) password_screen();
   else if (edit)
     editor();
   else
@@ -777,9 +812,6 @@ static void draw(cairo_surface_t *surface) {
       break;
     case LIBRARY:
       library();
-      break;
-    case CONTROL:
-      control();
       break;
     case SETTINGS:
       settings();
@@ -815,12 +847,12 @@ static void draw(cairo_surface_t *surface) {
       home_screen();
       break;
     }
-  if (pressed >= 0 && !(page == HOME && desk.held >= 0) && pressed != TOUCH && pressed != BRIGHT) {
+  if (pressed >= 0 && !(pressed>=EDIT && pressed<K_LAST) && !(page == HOME && desk.held >= 0) && pressed != TOUCH && pressed != BRIGHT) {
     for (int i = nh - 1; i >= 0; --i) {
       struct Hit h = hits[i];
       if (h.id == pressed && press_x >= h.x && press_x < h.x + h.w &&
           press_y >= h.y && press_y < h.y + h.h) {
-        box(h.x + 1, h.y + 1, h.w - 2, h.h - 2, 14, 0x477bce, .19);
+        box(h.x + 3, h.y + 3, h.w - 6, h.h - 6, MIN(25,h.h*.41), dark?0xe2ebff:0x142243, .09);
         break;
       }
     }
@@ -833,7 +865,7 @@ static void draw(cairo_surface_t *surface) {
     cairo_stroke(g);
   }
   if (*notice && ms() < toast_until) {
-    int y = H - (edit ? 330 : 93);
+    int y = H - (edit ? keyboard_height()+68 : 93);
     box(W / 2 - 218, y, 436, 54, 27, INK, .96);
     txt(W / 2, y + 27, 16, 560, WHITE, C, 403, notice);
   }
@@ -841,12 +873,23 @@ static void draw(cairo_surface_t *surface) {
   cairo_surface_flush(surface);
 }
 #include "preview.h"
+static int64_t erase_at;
+static bool erased;
+static void repeat_erase(int64_t now){
+  if(!erase_at || now<erase_at)return;
+  if(locked || pressed!=EDIT+31 || (covered && !panel)){erase_at=0;return;}
+  if(panel==SYSTEM_KEYS)external_key(EDIT+31,false);
+  else if(edit)edit_key(31);
+  erased=true;erase_at=now+78;dirty=true;
+}
 static void begin(double x, double y) {
   stop_tour();
   press_x = x;
   press_y = y;
   pressed = at(x, y);
+  erased=false;erase_at=pressed==EDIT+31?ms()+410:0;
   key_focus = -1;
+  if (panel) { panel_down(); return; }
   if (page == HOME && H >= 680)
     home_down(x, y, ms());
   if (pressed == BRIGHT)
@@ -856,6 +899,14 @@ static void begin(double x, double y) {
   dirty = true;
 }
 static void motion(double x, double y) {
+  if(erase_at && at(x,y)!=EDIT+31)erase_at=0;
+  if(panel || edge_pending){panel_move(x,y);return;}
+  if (desk.tracking && page==HOME && !desk.arranging && !desk.swipe &&
+      y-press_y>20 && y-press_y>fabs(x-press_x)*1.3) {
+    show_panel(press_y<18?CONTROL:SEARCH,true);
+    panel_move(x,y);
+    return;
+  }
   if (desk.tracking && page == HOME)
     home_move(x, y, ms());
   if (pressed == BRIGHT) {
@@ -868,8 +919,12 @@ static void motion(double x, double y) {
   }
 }
 static void end(double x, double y, bool cancel) {
+  erase_at=0;
+  if(erased){cancel=true;erased=false;dirty=true;}
+  if(panel || edge_pending){panel_end(x,y,cancel);return;}
   int a = pressed;
   pressed = -1;
+  if(!cancel && edit && flick_key(a,x,y))return;
   if (home_up(x, y, cancel, ms())) {
     dirty = true;
     return;
@@ -892,13 +947,15 @@ static void end(double x, double y, bool cancel) {
 static void keypress(xkb_keysym_t sym, const char *s) {
   stop_tour();
   dirty = true;
-  if (page == HOME && (sym == XKB_KEY_Left || sym == XKB_KEY_Right)) {
+  if(panel && sym==XKB_KEY_Escape){dismiss_panel();return;}
+  if(panel && panel!=SEARCH)return;
+  if (!panel && page == HOME && (sym == XKB_KEY_Left || sym == XKB_KEY_Right)) {
     turn_page(desk.sheet + (sym == XKB_KEY_Right ? 1 : -1), ms());
     return;
   }
   if (sym == XKB_KEY_Escape) {
     if (edit)
-      edit = 0;
+      cancel_edit();
     else
       go(HOME);
     return;
@@ -917,8 +974,7 @@ static void keypress(xkb_keysym_t sym, const char *s) {
       edit_key(31);
     else if (sym == XKB_KEY_Return)
       edit_key(34);
-    else if (*s && (unsigned char)*s >= 32)
-      add(s);
+    else if (*s && (unsigned char)*s >= 32) { remember_key();add(s); }
     return;
   }
   if (page == CALC) {
@@ -938,6 +994,9 @@ static void keypress(xkb_keysym_t sym, const char *s) {
   }
 }
 static int lookup(const char *s) {
+  if(!strcmp(s,"keyboard"))return SYSTEM_KEYS;
+  if(!strcmp(s,"show-keyboard"))return SHOW_KEYS;
+  if(!strcmp(s,"hide-keyboard"))return HIDE_KEYS;
   for (int i = 0; i < COUNT(ids); i++)
     if (!strcmp(ids[i], s))
       return i;
@@ -946,6 +1005,7 @@ static int lookup(const char *s) {
 #include "transitions.h"
 #include "session.h"
 #include "gpu.h"
+#include "layers.h"
 int main(int argc, char **argv) {
   config = getenv("MINI_CONFIG") ?: CONFIG;
   offline = argc > 1 && !strcmp(argv[1], "--render");
@@ -964,7 +1024,10 @@ int main(int argc, char **argv) {
   H = atoi(argv[4]);
   if (W < 640 || H < 480 || W > 2048 || H > 2048)
     return 3;
-  go(lookup(argv[2]));
+  int dest=lookup(argv[2]);
+  if(dest==SEARCH || dest==CONTROL || dest==SYSTEM_KEYS)show_panel(dest,false);
+  else if(dest==WIFI || dest==BT)action(dest);
+  else go(dest);
   cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);
   draw(s);
   for (int i = 6; i < argc; i++) {

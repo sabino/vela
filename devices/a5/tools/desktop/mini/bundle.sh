@@ -29,6 +29,7 @@ Icon=web-browser
 Categories=Network;WebBrowser;
 EOF
 cp integration/foot.ini "$B/arm/share/"* "$dst/share/cascadia-mini/"
+cp "$B"/host/ui1-*.argbz "$dst/share/cascadia-mini/"
 cp "$B/arm/cascadia-mini" "$B/arm/cascadia-lockscreen" "$dst/bin/"
 mkdir -p "$dst/share/cascadia-lockscreen" "$dst/sbin"
 cp "$B"/../lockscreen-native/*.rgb "$dst/share/cascadia-lockscreen/"

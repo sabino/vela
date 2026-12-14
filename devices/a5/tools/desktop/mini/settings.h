@@ -48,6 +48,7 @@ static void brightness(int x, int y, int w) {
   dot(x + 26 + (w - 52) * val, y + 70, 14.5, WHITE, 1);
   hit(BRIGHT, x + 26, y + 46, w - 52, 52);
 }
+#include "radios.h"
 static int pending_desktop = -1;
 static void settings(void) {
   header("", BG, INK);
@@ -91,14 +92,23 @@ static void settings(void) {
         : mode == 1 ? "Use the Home wallpaper at every wake."
                     : "Always show the battery artwork.");
   } else if (section == DISPLAY) {
-    brightness(x, 151, w);
-    sw(x, 278, w, "Rotation lock", ROTATE, rot);
-    sw(x, 352, w, "Dim wallpaper", DARK, dim);
-    sw(x, 426, w, "Reduce motion", REDUCED, reduce);
-    txt(x + 4, 512, 15, 480, MUTED, L, w - 8,
-        "Stops transitions, icon wiggles and charging motion.");
-    button(PREVIEW_MOTION, x, 567, w / 2 - 6, 55, BLUE, WHITE, "Preview motion");
-    button(LOCK_NOW, x + w / 2 + 6, 567, w / 2 - 6, 55, INK, WHITE, "Lock now");
+    const char *modes[] = {"Light", "Dark", "Automatic"};
+    const char *keys[] = {"Match iPad", "Light", "Dark"};
+    txt(x + 4, 166, 16, 620, INK, L, w - 8, "Appearance");
+    txt(x + 4, 254, 16, 620, INK, L, w - 8, "Keyboard");
+    for (int i = 0; i < 3; i++) {
+      segment(MODE_LIGHT + i, x + i * w / 3., 185, w / 3., modes[i],
+              appearance == i);
+      segment(KEYS_FOLLOW + i, x + i * w / 3., 272, w / 3., keys[i],
+              key_theme == i);
+    }
+    brightness(x, 331, w);
+    sw(x, 449, w, "Rotation lock", ROTATE, rot);
+    sw(x, 517, w, "Reduce motion", REDUCED, reduce);
+    button(PREVIEW_MOTION, x, 592, w / 2 - 6, 49, BLUE, WHITE,
+           "Preview motion");
+    button(DARK, x + w / 2 + 6, 592, w / 2 - 6, 49, dim ? BLUE : WHITE,
+           dim ? WHITE : BLUE, "Dim wallpaper");
   } else if (section == BATTERY) {
     grad(x, 151, w, 177, 23, 0x113950, 0x134330);
     power_ring(x + 76, 239, 44);
@@ -135,45 +145,13 @@ static void settings(void) {
               (double)fs.f_bavail * fs.f_frsize / (1024. * 1024 * 1024)),
           0);
     row(x, 565, w, "Power", "Shut Down…", POWER_OFF);
+  } else if (section == WIFI || section == BT) {
+    network_rows(x, w);
   } else {
-    int id = section;
-    icon(id, x + 46, 211, 76);
-    txt(x + 105, 195, 23, 650, INK, L, w - 112, names[id]);
+    icon(CODEX, x + 46, 211, 76);
+    txt(x + 105, 195, 23, 650, INK, L, w - 112, "Codex");
     txt(x + 105, 227, 16, 520, MUTED, L, w - 112,
-        id == WIFI ? (connected ? "Connected" : "Offline")
-        : id == BT ? "Wireless accessories"
-        : codex_ok ? "Installed"
-                   : "Not installed");
-    button(id, x, 300, w, 56, BLUE, WHITE,
-           id == WIFI ? "Choose a network"
-           : id == BT ? "Manage devices"
-                      : "Open Codex");
-    if (id == WIFI || id == BT)
-      row(x, 385, w, "On-screen keyboard", "Toggle", KBD);
+        codex_ok ? "Installed" : "Not installed");
+    button(CODEX, x, 300, w, 56, BLUE, WHITE, "Open Codex");
   }
-}
-static void control(void) {
-  silk(g, W, H, .46);
-  int w = MIN(W - 80, 620), x = (W - w) / 2, y = (H - 570) / 2;
-  glass(x - 20, y - 21, w + 40, 611, 37, .43);
-  txt(x + 12, y + 36, 30, 685, WHITE, L, w - 180, "Control Center");
-  button(HOME, x + w - 102, y + 13, 98, 46, WHITE, INK, "Done");
-  int ids[] = {WIFI, BT, ROTATE, KBD, CODEX, LOCK_NOW};
-  const char *labels[] = {connected ? "Wi-Fi connected" : "Wi-Fi",
-                          "Bluetooth",
-                          rot ? "Rotation locked" : "Auto-rotate",
-                          "Keyboard",
-                          "Codex",
-                          "Lock now"};
-  for (int i = 0; i < 6; i++) {
-    int xx = x + (i % 2) * (w / 2 + 6), yy = y + 92 + (i / 2) * 100;
-    box(xx, yy, w / 2 - 6, 89, 26, WHITE, .93);
-    icon((int[]){WIFI, BT, DISPLAY, TERMINAL, CODEX, PADLOCK}[i], xx + 44,
-         yy + 45, 47);
-    txt(xx + 82, yy + 45, 18, 620, INK, L, w / 2 - 97, labels[i]);
-    hit(ids[i], xx, yy, w / 2 - 6, 89);
-  }
-  brightness(x, y + 400, w);
-  txt(x + w / 2, y + 545, 16, 540, WHITE, C, w,
-      fmt("%s   ·   %s", day, status));
 }

@@ -9,7 +9,7 @@ static void power_ring(double cx, double cy, double r) {
 }
 #include "arrangement.h"
 static void home_widgets(void) {
-  silk(g, W, H, dim ? .45 : .06);
+  silk(g, W, H, dark ? .48 : dim ? .40 : .06);
   bool portrait = H > W;
   double span = MIN(888, W - 72), x = (W - span) / 2, pad = 18,
          avail = span - 2 * pad;

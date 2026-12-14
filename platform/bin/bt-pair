@@ -2,6 +2,7 @@
 """Touch pairing for one selected device. No default agent or passkey log."""
 import re
 import signal
+import shutil
 import subprocess
 import sys
 
@@ -184,7 +185,9 @@ def main(address):
         entry.set_text("")
         if typing != entry.get_visible():
             entry.set_visible(typing)
-            subprocess.run(["pkill", "-USR2" if typing else "-USR1", "-x", "wvkbd-mobintl"])
+            client = shutil.which("cascadia-mini")
+            if not client or subprocess.call([client, "show-keyboard" if typing else "hide-keyboard"]):
+                subprocess.run(["pkill", "-USR2" if typing else "-USR1", "-x", "wvkbd-mobintl"])
         if typing:
             entry.grab_focus()
         else:

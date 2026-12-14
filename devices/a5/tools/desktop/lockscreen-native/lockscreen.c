@@ -252,6 +252,8 @@ static void refresh(struct screen *s, int64_t now)
     bool reduce=raw[0]=='1';
     read_text("/etc/cascadia/dim-wallpaper",raw,sizeof(raw));
     bool dim=raw[0]=='1';
+    read_text("/etc/cascadia/appearance",raw,sizeof(raw));
+    dim |= raw[0]=='1' || (raw[0]=='2' && (local.tm_hour>=19 || local.tm_hour<7));
     if (!s->plate || glass!=s->glass || dim!=s->dim || reduce!=s->reduce || capacity != s->capacity || charging != s->charging ||
         strcmp(name, s->name) || strcmp(clock, s->clock) || strcmp(date, s->date)) {
         strcpy(s->name, name);

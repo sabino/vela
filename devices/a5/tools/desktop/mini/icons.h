@@ -5,6 +5,8 @@ static void arrow(double x, double y, int d, Color c) {
   line(x + 18 * d, y, x + 9 * d, y + 9, 5, c, 1);
 }
 static void icon(int id, double x, double y, double size) {
+  bool previous_art = fixed_art;
+  fixed_art = true;
   cairo_save(g);
   cairo_translate(g, x, y);
   cairo_scale(g, size / 80., size / 80.);
@@ -217,6 +219,7 @@ static void icon(int id, double x, double y, double size) {
   src(WHITE, .26);
   cairo_stroke(g);
   cairo_restore(g);
+  fixed_art = previous_art;
 }
 static void tile(int id, double x, double y, double a) {
   icon(id, x, y, a);
