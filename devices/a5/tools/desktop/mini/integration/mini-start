@@ -3,6 +3,9 @@
 # Back off repeated faults and try software drawing after a short-lived crash.
 exec 9>/run/cascadia-mini-start.lock
 flock -n 9 || exit 0
+if [ -x /usr/local/libexec/vela-codex-ram ]; then
+    /usr/local/libexec/vela-codex-ram 9>&- || :
+fi
 if [ -L /usr/local/bin/codex ] && [ ! -x /usr/local/bin/codex ]; then
     /usr/local/libexec/vela-mount-codex 9>&- || echo "Codex image unavailable" >&2
 fi

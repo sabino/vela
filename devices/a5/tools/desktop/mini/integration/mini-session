@@ -37,8 +37,22 @@ case "$1" in
       ram=/tmp/vela-codex-$uid
       [ -d "$ram" ] || mkdir -m 700 "$ram"
       [ ! -L "$ram" ] && [ "$(stat -c %u:%a "$ram")" = "$uid:700" ] || exit 1
+      # The realtime endpoint negotiates its own model. An unrelated text
+      # catalog refresh rewrites ~670 KiB twice on a cold P105 voice start.
+      # Use the same account's existing catalog for temporary voice only.
+      # Text, resumed chats and Refresh retain normal discovery.
+      cache=/home/mini/.codex/models_cache.json
+      if [ "$1" = voice ] && [ -f "$cache" ] && [ ! -L "$cache" ] &&
+           [ "$(stat -c %u "$cache")" = "$uid" ] &&
+           [ "$(stat -c %s "$cache")" -le 2097152 ] &&
+           tail -c 12 "$cache" | grep -q '}[[:space:]]*$' &&
+           head -c 4096 "$cache" | grep -q '"models"[[:space:]]*:[[:space:]]*\['; then
+        set -- -c "model_catalog_json=\"$cache\""
+      else
+        set --
+      fi
       set -- /usr/local/bin/codex -c features.plugins=false -c features.apps=false \
-        -c "log_dir=\"$ram/log\"" app-server
+        -c features.shell_snapshot=false -c "log_dir=\"$ram/log\"" "$@" app-server
     fi
     exec env -i HOME=/home/mini USER=codexmini LOGNAME=codexmini SHELL=/bin/sh \
       PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 CODEX_HOME=/home/mini/.codex \

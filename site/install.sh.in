@@ -23,7 +23,22 @@ if [ "$name" = vela-compact-armv7.tar.gz ]; then
         { echo "Close apps before preparing the compact install." >&2; exit 1; }
 fi
 work=$(mktemp -d "$stage/vela-stage.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+scratch=0
+cleanup(){
+    cd /
+    if [ "$scratch" = 1 ]; then
+        umount "$work" && rmdir "$work"
+    else
+        rm -rf "$work"
+    fi
+}
+trap cleanup EXIT
+# P105 /tmp is normally 128 MiB. The verified archive and extracted
+# image briefly coexist. A private, capped tmpfs avoids staging in NAND.
+if [ "$name" = vela-compact-armv7.tar.gz ]; then
+    mount -t tmpfs -o size=236m,mode=0700,nosuid,nodev tmpfs "$work"
+    scratch=1
+fi
 cd "$work"
 url=https://github.com/sabino/vela/releases/download/v1.4.1/$name
 python3 - "$url" <<'PYTHON'

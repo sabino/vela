@@ -89,6 +89,9 @@ if [ ! -d /home/mini/Projects ]; then
     chown codexmini:codexmini /home/mini/Projects
 fi
 su -s /bin/sh -c 'umask 077; mkdir -p /home/mini/.codex; test -w /home/mini/.codex && test -w /home/mini/Projects' codexmini
+if [ -x files/usr/local/libexec/vela-codex-ram ]; then
+    su -s /bin/sh -c 'umask 077; mkdir -p /home/mini/.codex/tmp/arg0-linux' codexmini
+fi
 backup=$(mktemp -d /root/mini-before.XXXXXX)
 echo "Recovery directory $backup"
 mkdir "$backup/old"

@@ -184,9 +184,9 @@ static void wdone(void *d, Top *t) {
   // the local passcode can appear in the title or a protected preview.
   if (opaline) {
     bool typing = w->active && !locked && !w->minimized &&
-                  (!strcmp(w->title, "Opaline · Search") ||
-                   !strcmp(w->title, "Opaline · Protected Search"));
-    if (strcmp(w->title, "Opaline"))
+                  (!strcmp(w->title, "YouTube · Search") ||
+                   !strcmp(w->title, "YouTube · Protected Search"));
+    if (strcmp(w->title, "YouTube"))
       discard(&w->preview);
     if (typing != w->wants_keys) {
       w->wants_keys = typing;

@@ -26,6 +26,18 @@ static void render(const char *name) {
   }
 }
 static void tap(int id) {
+  if (rows.enabled &&
+      ((id >= VIDEO && id < VIDEO + 96) || (id >= MENU && id < MENU + 96))) {
+    int column = (id % 100) % rows.cols;
+    int w = (ui.W - 46 - 18 * (rows.cols - 1)) / rows.cols;
+    int x = 23 + (w + 18) * column + (id >= MENU ? w - 14 : w / 2);
+    int y = rows.clip.y + (id >= MENU ? rows.step - 90 : 41);
+    assert(hit_at(x, y) == id);
+    pointer_down(x, y);
+    ui.now += 70;
+    pointer_up(x, y);
+    return;
+  }
   for (int i = ui.nh - 1; i >= 0; i--) {
     struct touch t = ui.hits[i];
     if (t.id != id)

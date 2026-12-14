@@ -90,6 +90,8 @@ static void check_media(const char *kind, const char *video, const char *audio,
          kind, frames, f.dropped, (long long)first, (long long)(now() - start),
          max_skew);
   fflush(stdout);
+  if (status != OP_ENDED)
+    fprintf(stderr,"incomplete: state=%d position=%lld duration=%lld queue=%lld\n",status,(long long)f.position_ms,(long long)f.duration_ms,(long long)f.buffered_ms);
   assert(status == OP_ENDED && frames >= 30 && paused && hash &&
          max_skew < 230);
   op_decoder_seek(d, 0);

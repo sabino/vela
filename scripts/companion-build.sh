@@ -8,6 +8,8 @@ flags="-O2 -s -Wall -Wextra -Werror -Wno-unused-parameter -fstack-protector-stro
 cc $flags -Os -static /tools/p105-keys.c -o /out/p105-keys
 cc $flags autorotate.c -o /out/autorotate
 cc $flags gecko.c -o /out/vela-gecko
+cc $flags -Os codex-ram.c -o /out/vela-codex-ram
+cc $flags -Os -DVELA_RUNTIME_TEST codex-ram.c -o /out/runtime-test
 cc $flags -Os voice-peer.c -o /out/vela-voice-peer -ldatachannel -lopus -ljson-c
 cc $flags -Os -DVELA_TRANSPORT_TEST voice-peer.c -o /out/voice-test -ldatachannel -lopus -ljson-c
 cc $flags web.c -o /out/vela-browser $(pkg-config --cflags --libs gtk+-3.0) -ldl

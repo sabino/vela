@@ -175,11 +175,13 @@ static void push_save(void);
 static bool in(SDL_Rect r, int x, int y) {
   return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
 }
+static void release_rows(void);
+static int row_hit(int x, int y);
 static int hit_at(int x, int y) {
   for (int i = ui.nh - 1; i >= 0; i--)
     if (in(ui.hits[i].r, x, y))
       return ui.hits[i].id;
-  return NOTHING;
+  return row_hit(x, y);
 }
 static void hit(int id, int x, int y, int w, int h) {
   if (!id || ui.nh == COUNT(ui.hits))
@@ -195,6 +197,7 @@ static void stop_scroll(void) {
   ui.scroll = (struct scroll){0};
 }
 static void reset_sheet(void) {
+  release_rows();
   if (ui.chrome)
     SDL_DestroyTexture(ui.chrome);
   ui.chrome = NULL;
@@ -356,6 +359,7 @@ static void append_page(struct feed *f, OpPage *page) {
     *f->cursor = 0;
   *f->error = 0;
 }
+static bool rows_visible(void);
 static void result_ready(void) {
   if (ui.local_only)
     return;
@@ -396,8 +400,12 @@ static void result_ready(void) {
     } else
       append_page(f, r->page);
   }
+  bool picture = r->request == OP_PHOTO;
   op_result_free(r);
-  frame_dirty();
+  if (picture && rows_visible())
+    ui.present = true;
+  else
+    frame_dirty();
 }
 
 static void controls_on(void) {
@@ -647,7 +655,7 @@ static void suspend_view(void) {
   *ui.pin = *ui.first_pin = 0;
   ui.pin_mode = ui.lib.locked ? UNLOCK : NO_PIN;
   if (ui.pin_mode) {
-    SDL_SetWindowTitle(ui.window, "Opaline · Locked");
+    SDL_SetWindowTitle(ui.window, "YouTube · Locked");
     // The compositor can retain the last submitted buffer during a restore.
     SDL_SetRenderDrawColor(ui.renderer, 18, 18, 21, 255);
     SDL_RenderClear(ui.renderer);
@@ -682,13 +690,13 @@ static void set_search(bool on) {
     }
     ui.popup = 0;
     COPY(ui.search, ui.phrase);
-    SDL_SetWindowTitle(ui.window, ui.lib.locked ? "Opaline · Protected Search"
-                                                : "Opaline · Search");
+    SDL_SetWindowTitle(ui.window, ui.lib.locked ? "YouTube · Protected Search"
+                                                : "YouTube · Search");
     SDL_StartTextInput();
   } else {
     SDL_StopTextInput();
     SDL_SetWindowTitle(ui.window,
-                       ui.lib.locked ? "Opaline · Protected" : "Opaline");
+                       ui.lib.locked ? "YouTube · Protected" : "YouTube");
   }
   frame_dirty();
 }
@@ -777,7 +785,7 @@ static void pin_digit(int key) {
       ui.pin_mode = SET_PIN;
     } else if (op_set_pin(&ui.lib, ui.pin)) {
       ui.pin_mode = 0;
-      SDL_SetWindowTitle(ui.window, "Opaline · Protected");
+      SDL_SetWindowTitle(ui.window, "YouTube · Protected");
       push_save();
       toast("App lock enabled");
     } else {
@@ -790,10 +798,10 @@ static void pin_digit(int key) {
     ui.pin_mode = 0;
     if (setup) {
       op_set_pin(&ui.lib, NULL);
-      SDL_SetWindowTitle(ui.window, "Opaline");
+      SDL_SetWindowTitle(ui.window, "YouTube");
       toast("App lock off");
     } else {
-      SDL_SetWindowTitle(ui.window, "Opaline · Protected");
+      SDL_SetWindowTitle(ui.window, "YouTube · Protected");
       wake_view();
     }
     push_save();
@@ -1067,6 +1075,9 @@ static void action(int id) {
   }
 }
 #include "view.h"
+static bool rows_visible(void) {
+  return rows.enabled && !ui.input && !ui.popup && !ui.pin_mode;
+}
 static void move_to(double x, double y);
 static void pointer_down(double x, double y) {
   if (ui.down || !ui.focus)
@@ -1114,7 +1125,8 @@ static void move_to(double x, double y) {
     ui.last_move = ui.now;
   }
   *ui.scroll.offset = CLAMP(ui.origin + (int)round(dy), 0, ui.scroll.max);
-  frame_dirty();
+  if (!scroll_rows())
+    frame_dirty();
 }
 static void pointer_up(double x, double y) {
   if (!ui.down)
@@ -1134,7 +1146,8 @@ static void pointer_up(double x, double y) {
       ui.coast = ui.now;
       ui.drag_offset = *ui.scroll.offset;
     }
-    frame_dirty();
+    if (!scroll_rows())
+      frame_dirty();
     return;
   }
   if (ui.stopping)
@@ -1179,7 +1192,8 @@ static void advance_list(void) {
   *ui.scroll.offset = CLAMP(value, 0, ui.scroll.max);
   if (value < 0 || value >= ui.scroll.max || fabs(ui.speed) * k < .035)
     ui.coast = 0;
-  frame_dirty();
+  if (!scroll_rows())
+    frame_dirty();
 }
 static void handle_key(SDL_Keycode k) {
   if (k == SDLK_ESCAPE || k == SDLK_AC_BACK) {
@@ -1312,12 +1326,18 @@ static void tick(void) {
     draw();
   if (ui.present)
     present();
+  else if (rows.idle)
+    prepare_margin();
 }
 static int wait_for_event(void) {
   if (!ui.focus)
     return -1;
-  if (ui.coast || ui.redraw || ui.present)
-    return 15;
+  if (ui.coast || ui.redraw || ui.present) {
+    int dt = (int)(SDL_GetTicks64() - ui.now);
+    return CLAMP(16 - dt, 1, 16);
+  }
+  if (rows.idle && !ui.down && !ui.popup && !ui.watch)
+    return 16;
   int wait = ui.feed.loading || ui.waiting || ui.related.loading || ui.pin_mode
                  ? 160
              : ui.toast_until ? 220
@@ -1339,13 +1359,15 @@ int main(void) {
     return 3;
   SDL_SetHint(SDL_HINT_VIDEO_WAYLAND_ALLOW_LIBDECOR, "0");
   SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
-  SDL_SetHint(SDL_HINT_APP_NAME, "Opaline");
+  SDL_SetHint(SDL_HINT_RENDER_BATCHING, "1");
+  SDL_setenv("SGX_LINEAR_TEX", "1", 1);
+  SDL_SetHint(SDL_HINT_APP_NAME, "YouTube");
   SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
   SDL_setenv("SDL_VIDEO_WAYLAND_WMCLASS", "vela-opaline", 1);
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER))
     return 4;
   ui.window =
-      SDL_CreateWindow(ui.pin_mode ? "Opaline · Locked" : "Opaline",
+      SDL_CreateWindow(ui.pin_mode ? "YouTube · Locked" : "YouTube",
                        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 900, 680,
                        SDL_WINDOW_MAXIMIZED | SDL_WINDOW_RESIZABLE |
                            SDL_WINDOW_BORDERLESS | SDL_WINDOW_SHOWN);
@@ -1372,18 +1394,21 @@ int main(void) {
       } while (ui.running && SDL_PollEvent(&e));
     }
   }
-  if (ui.focus)
+  if (ui.focus && !ui.hidden)
     remember();
   close_decoder();
+  reset_sheet();
+  clear_thumbs();
+  // A slow history commit must not hold a Wayland window or GPU buffers.
+  SDL_DestroyRenderer(ui.renderer);
+  ui.renderer = NULL;
+  SDL_DestroyWindow(ui.window);
+  ui.window = NULL;
   op_jobs_stop();
   while (ui.writer)
     reap_writer(true);
   g_free(ui.stream);
-  reset_sheet();
-  clear_thumbs();
   op_decoder_shutdown();
-  SDL_DestroyRenderer(ui.renderer);
-  SDL_DestroyWindow(ui.window);
   SDL_Quit();
   curl_global_cleanup();
   return 0;

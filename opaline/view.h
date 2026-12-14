@@ -373,6 +373,7 @@ static void image(OpVideo *v, int x, int y, int w, int h, int r) {
     center(x + 51, y + 19, 47, 12, 640, WHITE, s);
   }
 }
+#include "rows.h"
 static void nav(void) {
   int w = MIN(ui.W - 40, 500), x = (ui.W - w) / 2, y = ui.H - 81;
   box(x - 4, y + 4, w + 8, 70, 35, 0, .045);
@@ -396,7 +397,7 @@ static void hero(void) {
   int w = ui.W;
   if (ui.tab == HOME) {
     logo(46, 43, 40);
-    label(76, 43, 186, 28, 760, ui.ink, "Opaline");
+    label(76, 43, 186, 28, 760, ui.ink, "YouTube");
   } else if (ui.tab == CHANNEL || ui.tab == SEARCH) {
     circle(RETURN, 45, 43, 22, ui.fill, ui.ink);
     label(82, 43, w - 350, 25, 710, ui.ink, ui.feed.title);
@@ -506,36 +507,7 @@ static void feed_view(void) {
     int fade = 36;
     clip_list(0, top, W, h + fade, &f->offset, height + fade);
     ui.clip_bottom = top + h;
-    for (int j = f->offset / step * cols; j < f->count; j++) {
-      OpVideo *v = &f->v[j];
-      int y = top + step * (j / cols) - f->offset,
-          x = x0 + (j % cols) * (w + gap);
-      if (y >= top + h + fade)
-        break;
-      if (ui.tab == FOLLOWING) {
-        box(x, y, w, 102, 20, ui.fill, 1);
-        mono(x + 40, y + 51, 24, v->by);
-        label(x + 82, y + 38, w - 128, 17, 680, ui.ink, v->by);
-        label(x + 82, y + 65, w - 135, 14, 520, ui.sub, "View channel");
-        glyph(MENU, x + w - 24, y + 48, ui.sub, 20);
-        hit(VIDEO + j, x, y, w - 48, 102);
-        hit(MENU + j, x + w - 48, y + 20, 48, 60);
-        continue;
-      }
-      image(v, x, y, w, picture, 16);
-      if (op_saved(&ui.lib, v->id) >= 0) {
-        disc(x + w - 23, y + 23, 15, 0x09090b, .67);
-        glyph(SAVE, x + w - 23, y + 23, WHITE, 16);
-      }
-      int cy = y + picture;
-      mono(x + 19, cy + 32, 18, v->by);
-      text_box(x + 48, cy + 11, w - 78, 42, 16, 655, ui.ink, 0, 2, v->title);
-      label(x + 48, cy + 65, w - 61, 14, 525, ui.sub, v->by);
-      label(x + 48, cy + 85, w - 55, 13, 465, ui.sub, v->detail);
-      glyph(MENU, x + w - 13, cy + 26, ui.sub, 19);
-      hit(VIDEO + j, x, y, w, step - 8);
-      hit(MENU + j, x + w - 43, cy + 2, 46, 53);
-    }
+    bind_rows(f, 0, top, W, h + fade, step, cols, false);
     if (*f->cursor) {
       if (f->offset + 2 * h > rows * step && !ui.waiting)
         request_more(f);
@@ -715,20 +687,7 @@ static void relative_list(int x, int y, int w, int h, bool wide) {
   int step = deck ? th + 91 : MAX(86, th + 15);
   f->max = MAX(0, f->count * step - h);
   clip_list(x, y, w, h, &f->offset, f->count * step);
-  for (int i = f->offset / step; i < f->count; i++) {
-    int yy = y + i * step - f->offset;
-    if (yy >= y + h)
-      break;
-    OpVideo *v = &f->v[i];
-    image(v, x, yy, tw, th, 13);
-    int xx = deck ? x : x + tw + 15, top = deck ? yy + th + 9 : yy + 4,
-        ww = deck ? w : w - tw - 22;
-    text_box(xx, top, ww, 43, 16, 645, ui.ink, 0, 2, v->title);
-    label(xx, top + 56, ww, 14, 500, ui.sub, v->by);
-    if (!deck && step > 96)
-      label(xx, top + 79, ww, 13, 465, ui.sub, v->detail);
-    hit(RELATED + i, x, yy, w, step - 6);
-  }
+  bind_rows(f, x, y, w, h, step, 1, deck);
   if (f->offset + 2 * h >= f->count * step && *f->cursor)
     request_more(f);
   end_list();
@@ -855,7 +814,8 @@ static void sheet(int kind) {
     sheet_row(PREF_CLEAR, x + 6, top + 200, w - 12, "Clear watch history",
               ui.accent);
     text_box(x + 25, y + height - 95, w - 51, 81, 15, 455, ui.sub, 0, 4,
-             "Opaline plays public YouTube videos. Saved links, channels and "
+             "Independent player for public YouTube videos. Saved links, "
+             "channels and "
              "history stay on this iPad. App lock protects the screen. It does "
              "not encrypt files.");
   } else if (kind == DELETE_HISTORY) {
@@ -926,7 +886,7 @@ static void sheet(int kind) {
 static void lock_view(void) {
   int W = ui.W, H = ui.H, x = W / 2, y = MAX(73, (H - 553) / 2);
   logo(x, y + 16, 60);
-  const char *title = ui.pin_mode == UNLOCK        ? "Unlock Opaline"
+  const char *title = ui.pin_mode == UNLOCK        ? "Unlock YouTube"
                       : ui.pin_mode == SET_PIN     ? "Create a passcode"
                       : ui.pin_mode == CONFIRM_PIN ? "Confirm passcode"
                                                    : "Turn off app lock";
@@ -961,6 +921,8 @@ static void lock_view(void) {
   }
 }
 static void draw(void) {
+  rows.enabled = false;
+  rows.idle = false;
   int w = 0, h = 0;
   if (SDL_GetRendererOutputSize(ui.renderer, &w, &h) || w < 360 || h < 250 ||
       w > 2304 || h > 2304) {
@@ -1053,8 +1015,17 @@ static void present(void) {
       SDL_RenderCopy(ui.renderer, ui.frame, NULL, &dst);
     }
   }
+  if (rows.enabled)
+    show_rows();
   if (ui.chrome && (!ui.full || ui.controls || ui.popup || ui.toast_until ||
-                    ui.pin_mode || ui.input || ui.status != OP_PLAYING))
-    SDL_RenderCopy(ui.renderer, ui.chrome, NULL, NULL);
+                    ui.pin_mode || ui.input || ui.status != OP_PLAYING)) {
+    if (rows.enabled && !rows.related && !ui.popup && !ui.toast_until) {
+      int y = rows.clip.y + rows.clip.h - 52;
+      SDL_Rect top = {0, 0, ui.W, rows.clip.y}, bottom = {0, y, ui.W, ui.H - y};
+      SDL_RenderCopy(ui.renderer, ui.chrome, &top, &top);
+      SDL_RenderCopy(ui.renderer, ui.chrome, &bottom, &bottom);
+    } else
+      SDL_RenderCopy(ui.renderer, ui.chrome, NULL, NULL);
+  }
   SDL_RenderPresent(ui.renderer);
 }

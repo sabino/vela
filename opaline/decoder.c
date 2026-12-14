@@ -942,7 +942,11 @@ OpStatus op_decoder_poll(OpDecoder *d, OpFrame *f) {
   }
   while (d->count && (d->started || d->paused)) {
     AVFrame *frame = d->q[d->head];
-    if (frame->pts > d->position + 8 && !(d->paused && !d->started))
+    // Some DASH fragments retain tail PTS after the edit-list duration.
+    // Once both tracks end, wall clock clamping must not block that frame.
+    bool drain =
+        d->ended && audio == 0 && d->duration > 0 && d->position >= d->duration;
+    if (!drain && frame->pts > d->position + 8 && !(d->paused && !d->started))
       break;
     if (d->display->data[0])
       d->dropped++;

@@ -56,7 +56,7 @@ static const char *shop_caption(int id) {
   case CODEX:
     return "Chat, voice and projects";
   case OPALINE:
-    return "Opaline  ·  Native YouTube player";
+    return "Native video player and channels";
   case WEB:
     return "LibreWolf · Firefox engine";
   case CAMERA:

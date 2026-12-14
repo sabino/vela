@@ -32,6 +32,7 @@ tests/camera-stream.sh
 tests/drawing.sh
 tests/connections.sh
 scripts/companion-build.sh
+(cd "$(mktemp -d)" && QEMU_CPU=cortex-a9 "$ARM_RUN" "$b/arm/runtime-test")
 QEMU_CPU=cortex-a9 python3 tests/peer-audio.py "$ARM_RUN" "$b/arm/voice-test"
 scripts/touch-build.sh
 # Build the independent player with public, pinned sources only. Playback
