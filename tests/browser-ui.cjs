@@ -79,11 +79,22 @@ const test={
   document:doc, window:win, URL,
   setTimeout(fn,ms) { if(!ms)fn(); return 1; }, clearTimeout(){},
   Services:{
+    obs:{
+      addObserver(o){this.listener=o;},
+      removeObserver(){this.listener=null;},
+      notifyObservers(host,topic,mode){this.listener.observe(host,topic,mode);}
+    },
     prefs:{getIntPref:()=>0},
     io:{newURI:spec=>({spec,asciiHostPort:new URL(spec).host})},
     scriptSecurityManager:{createNullPrincipal:()=>principal}
   },
-  ChromeUtils:{generateQI(){},importESModule(){}},
+  ChromeUtils:{generateQI(){},importESModule(){},registerWindowActor(name, options){
+    assert.equal(name, "VelaField");
+    assert(options.safeForUntrustedWebProcess);
+    assert.deepEqual([...options.remoteTypes], ["web"]);
+    assert.deepEqual([...options.matches],["https://*/*"]);
+    assert(!options.includeChrome && options.child.events.focusin.capture);
+  }},
   Ci:{nsIWebProgressListener:state,nsIWebProgress:{NOTIFY_ALL:1}},
   Components:{isSuccessCode:s=>s===0},Cr:{NS_BINDING_ABORTED:6},
   IOUtils:{readUTF8:()=>Promise.reject(),writeUTF8:async (file,text)=>{writes.push([file,text])}},
@@ -94,6 +105,42 @@ function navigate(text) {
   dom.url.focus();
   dom.url.value=text;
   dom.address.fire("submit");
+}
+function fieldTest() {
+  const messages = [];
+  const actor = (which, base)=>{
+    const name="VelaField"+which;
+    const code=read(name+".sys.mjs").replace("export class","class");
+    return vm.runInNewContext(code+"\nnew "+name+"()",{["JSWindowActor"+which]:base, Services:test.Services});
+  };
+  const child = actor("Child",class {
+    sendAsyncMessage(name, data){messages.push({name,data});}
+  });
+  const target = {localName:"input",type:"search",
+    get value(){throw Error("Keyboard inspected a page field");}};
+  const fire=(type,isTrusted=true)=>child.handleEvent({type,target,isTrusted});
+  fire("focusin");fire("click",false);
+  assert(!messages.length);
+  fire("pointerdown");fire("focusin");fire("focusout");
+  target.type="password";fire("click");fire("pagehide");
+  target.type="checkbox";fire("click");
+  target.type="text";target.autocomplete="one-time-code";fire("click");
+  target.readOnly=true;fire("click");
+  assert.deepEqual(messages.map(m=>m.data),["text","off","protected","off","protected"]);
+  const parent = actor("Parent", class {});
+  const embedderElement=docs.at(-1);
+  parent.manager={documentURI:{scheme:"https"}};
+  parent.browsingContext={currentWindowGlobal:parent.manager,top:{embedderElement}};
+  parent.receiveMessage(messages[0]);
+  parent.receiveMessage({name:"VelaField:Mode",data:"arbitrary"});
+  parent.receiveMessage({name:"unrelated",data:"off"});
+  assert.equal(doc.title,"Vela Browser · Typing");
+  test.Services.obs.notifyObservers({}, "vela-browser-field", "protected");
+  assert.equal(doc.title,"Vela Browser · Typing");
+  parent.receiveMessage(messages[2]);
+  assert.equal(doc.title,"Vela Browser · Private");
+  parent.receiveMessage(messages[3]);
+  assert.equal(doc.title,"Browser");
 }
 async function run(){
   win.fire("load");
@@ -106,6 +153,7 @@ async function run(){
   navigate("example.invalid/page");
   assert.equal(requests.at(-1),"https://example.invalid/page");
   assert.equal(dom.url.value,"example.invalid");
+  fieldTest();
   assert(!dom.back.disabled);
   dom.more.fire();dom.sheet.button("Add to Favorites").fire();dom.sheet.button("Save").fire();
   await new Promise(done=>setImmediate(done));

@@ -10,6 +10,7 @@ static struct {
   int64_t force_at;
 } closing_helpers[MAX_CLOSING_HELPERS];
 static int closing_count;
+static pid_t draining_server;
 
 static void helper_kill(pid_t pid) {
   if (pid <= 1)
@@ -24,6 +25,8 @@ static void reap_helpers(int64_t now) {
     pid_t pid = closing_helpers[i].pid;
     pid_t r = waitpid(pid, NULL, WNOHANG);
     if (r == pid || (r < 0 && errno == ECHILD)) {
+      if (draining_server == pid)
+        draining_server = 0;
       closing_helpers[i] = closing_helpers[--closing_count];
       continue;
     }

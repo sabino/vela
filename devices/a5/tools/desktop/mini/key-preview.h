@@ -15,13 +15,15 @@ static void preview_clear(void) {
 }
 static bool preview_visible(void) {
   return bubble.show && key_popouts && !locked && (!covered || panel) &&
-         edit != PASSWORD && (edit || panel == SYSTEM_KEYS) &&
-         bubble.editor == edit && panel == bubble.panel;
+         edit != PASSWORD && !(panel == SYSTEM_KEYS && private_web_entry) &&
+         (edit || panel == SYSTEM_KEYS) && bubble.editor == edit &&
+         panel == bubble.panel;
 }
 static void preview_begin(int id) {
   preview_clear();
-  if (!key_popouts || edit == PASSWORD || (!edit && panel != SYSTEM_KEYS) ||
-      id < EDIT || id >= EDIT + 30)
+  if (!key_popouts || edit == PASSWORD ||
+      (panel == SYSTEM_KEYS && private_web_entry) ||
+      (!edit && panel != SYSTEM_KEYS) || id < EDIT || id >= EDIT + 30)
     return;
   for (int i = nh - 1; i >= 0; i--) {
     struct Hit k = hits[i];

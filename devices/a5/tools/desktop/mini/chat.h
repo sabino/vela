@@ -147,7 +147,8 @@ static void chat_action(int id) {
     id = WRITE_CHAT;
   }
   if (id == DISCARD || id == SHOW_CHAT) {
-    if (chat.task == HISTORY || chat.task == MODEL_LIST)
+    if (chat.task == HISTORY || chat.task == MODEL_LIST ||
+        chat.task == MODEL_CATALOG)
       stop_turn();
     interrupt_audio();
     chat.view = 0;

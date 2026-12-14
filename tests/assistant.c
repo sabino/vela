@@ -49,6 +49,7 @@ static void complete_test(int task) {
   begin_chat(task);
   assert(chat.task == task);
   while (chat.task && ms() < chat.deadline) {
+    codex_maintenance(ms());
     struct pollfd polls[] = {
         {chat.out, POLLIN, 0},
         {chat.in, chat.tx && chat.tx->len ? POLLOUT : 0, 0}};

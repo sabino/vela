@@ -256,7 +256,7 @@ static bool pm_can_signal(const PMSample *s, const PMRow *r) {
     return false;
   // Most graphical apps run as root on P105. Allow only recognized user
   // applications there. Never guess that a new root daemon is disposable.
-  if (!r->uid && !pm_app_name(r->name))
+  if (!r->uid && !r->screenpad_editor && !pm_app_name(r->name))
     return false;
   static const char *const protected[] = {"sh",
                                           "ash",
@@ -313,11 +313,15 @@ static int pm_visible(void) {
   return page == SETTINGS && section == SERVICES ? 2 : 0;
 }
 static bool pm_app(const PMRow *r) {
-  return !r->kernel &&
-         (r->service == PS_SHELL || pm_app_name(r->name) ||
-          !strcmp(r->name, "codex") || (!r->service && r->uid != 0));
+  return !r->kernel && (r->service == PS_SHELL || r->screenpad_editor ||
+                        pm_app_name(r->name) || !strcmp(r->name, "codex") ||
+                        (!r->service && r->uid != 0));
 }
 static const char *pm_title(const PMRow *r) {
+  if (r->screenpad_editor)
+    return "Screenpad";
+  if (!strcmp(r->name, "librewolf"))
+    return "LibreWolf";
   if (!strcmp(r->name, "codex"))
     return "Codex";
   if (!strcmp(r->name, "supertux2") || !strcmp(r->name, "supertux"))
@@ -336,8 +340,11 @@ static int pm_badge(const PMRow *r) {
   if (!strcmp(r->name, "supertux2") || !strcmp(r->name, "supertux") ||
       !strcmp(r->name, "neverball") || !strcmp(r->name, "numptyphysics"))
     return GAMES;
-  if (!strcmp(r->name, "vela-browser"))
+  if (!strcmp(r->name, "vela-browser") || !strcmp(r->name, "librewolf") ||
+      !strcmp(r->name, "vela-gecko"))
     return WEB;
+  if (r->screenpad_editor || !strcmp(r->name, "screenpad"))
+    return GAMES;
   switch (r->service) {
   case PS_CLOCK:
   case PS_NTP:

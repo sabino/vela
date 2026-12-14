@@ -166,11 +166,16 @@ static void wdone(void *d, Top *t) {
   if (page == SWITCHER)
     dirty = true;
   visibility();
-  // Touch Browser announces focus for its own address and find controls.
-  // It cannot send a shell command or ask us to type arbitrary text.
+  // Accept only fixed keyboard modes from the touch browser. Web field
+  // values and URLs never cross this interface.
   if (!g_ascii_strcasecmp(w->app_id, "vela-browser")) {
-    bool typing = w->active && !locked && !w->minimized &&
-                  !strcmp(w->title, "Vela Browser · Address");
+    bool focused = w->active && !locked && !w->minimized;
+    private_web_entry = focused && !strcmp(w->title, "Vela Browser · Private");
+    bool typing = private_web_entry ||
+                  (focused && (!strcmp(w->title, "Vela Browser · Address") ||
+                               !strcmp(w->title, "Vela Browser · Typing")));
+    if (private_web_entry && panel == SYSTEM_KEYS)
+      sync_bubble(true);
     if (typing != w->wants_keys) {
       w->wants_keys = typing;
       if (typing && covered && !panel)
@@ -186,6 +191,8 @@ static void wclose(void *d, Top *t) {
     p = &(*p)->next;
   if (*p) {
     struct win *w = d;
+    if (!g_ascii_strcasecmp(w->app_id, "vela-browser"))
+      private_web_entry = false;
     if (*w->key && !w->closing) {
       const char *name = running_title(w->key);
       if (name) {
@@ -942,6 +949,11 @@ static int session(void) {
           if (ev->wd == account_watch && ev->len &&
               !strcmp(ev->name, "auth.json")) {
             logged_in = !!(ev->mask & (IN_CREATE | IN_MOVED_TO));
+            if (chat.task == MODEL_CATALOG ||
+                (!logged_in && chat.task == MODEL_LIST))
+              stop_turn();
+            if (!logged_in || models.saved_catalog)
+              reset_models();
             if (page == CODEX || page == SETTINGS)
               dirty = true;
           }

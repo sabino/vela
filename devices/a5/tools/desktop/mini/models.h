@@ -39,7 +39,7 @@ static struct {
   struct model_info *items;
   int count, selected, level, default_item, start, level_start;
   char id[144], effort[36], title[128];
-  bool loaded, confirmed;
+  bool loaded, confirmed, saved_catalog;
 } models;
 static int arrlen(J *);
 static void load_model_choice(void) {
@@ -57,7 +57,7 @@ static void reset_models(void) {
   models.items = g_new0(struct model_info, MAX_MODELS);
   models.count = models.default_item = models.selected = models.level =
       models.start = models.level_start = 0;
-  models.confirmed = models.loaded = false;
+  models.confirmed = models.loaded = models.saved_catalog = false;
 }
 static void request_models(const char *cursor) {
   J *p = obj();
@@ -150,6 +150,60 @@ static bool parse_models(J *res) {
   }
   return true;
 }
+// Use the CLI's own list for immediate display. Keep no second model file,
+// identity, prompt or account payload. A choice from this snapshot is always
+// checked with model/list in the process that sends the first text turn.
+static bool read_model_catalog(J *root) {
+  J *input = field(root, "models"), *ordered[MAX_MODELS];
+  int count = 0;
+  if (arrlen(input) > 512)
+    return false;
+  for (int i = 0; i < arrlen(input); i++) {
+    J *m = json_object_array_get_idx(input, i);
+    if (strcmp(str(m, "visibility"), "list") ||
+        !model_token(str(m, "slug"), sizeof models.id))
+      continue;
+    int priority = json_object_get_int(field(m, "priority"));
+    int j = count;
+    while (j > 0 &&
+           json_object_get_int(field(ordered[j - 1], "priority")) > priority) {
+      if (j < MAX_MODELS)
+        ordered[j] = ordered[j - 1];
+      j--;
+    }
+    if (j < MAX_MODELS) {
+      ordered[j] = m;
+      count = MIN(count + 1, MAX_MODELS);
+    }
+  }
+  if (!count)
+    return false;
+  J *list = obj(), *rows = json_object_new_array();
+  json_object_object_add(list, "data", rows);
+  for (int i = 0; i < count; i++) {
+    J *item = ordered[i], *row = obj();
+    json_object_array_add(rows, row);
+    put_s(row, "model", str(item, "slug"));
+    put_s(row, "displayName", str(item, "display_name"));
+    put_s(row, "description", str(item, "description"));
+    put_s(row, "defaultReasoningEffort", str(item, "default_reasoning_level"));
+    J *levels = field(item, "supported_reasoning_levels");
+    J *out = json_object_new_array();
+    json_object_object_add(row, "supportedReasoningEfforts", out);
+    for (int j = 0; j < MIN(arrlen(levels), MAX_LEVELS); j++) {
+      J *level = json_object_array_get_idx(levels, j), *e = obj();
+      put_s(e, "reasoningEffort", str(level, "effort"));
+      put_s(e, "description", str(level, "description"));
+      json_object_array_add(out, e);
+    }
+  }
+  reset_models();
+  parse_models(list);
+  json_object_put(list);
+  models.confirmed = false;
+  models.saved_catalog = models.loaded;
+  return models.loaded;
+}
 static bool save_model(bool automatic) {
   if (!automatic && (!models.loaded || models.selected >= models.count))
     return false;
@@ -166,7 +220,7 @@ static bool save_model(bool automatic) {
   json_object_put(p);
   if (ok) {
     load_model_choice();
-    models.confirmed = !automatic;
+    models.confirmed = !automatic && !models.saved_catalog;
   }
   return ok;
 }

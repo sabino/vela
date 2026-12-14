@@ -251,6 +251,7 @@ static struct {
   bool disabled, grid, mirror, boost, auto_rate, fast;
 } camera_prefs;
 static bool mic_disabled, key_popouts = true, direct_access;
+static bool private_web_entry;
 static int W, H, page = HOME, section = GENERAL, capacity, bright, blmax,
                  auto_sec, sleep_sec, mode, edit, month_delta, selected, book;
 static bool charging, connected, rot, dtw, dim, reduce, catacomb, installed[6],

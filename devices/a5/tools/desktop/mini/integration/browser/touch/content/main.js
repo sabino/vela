@@ -212,6 +212,7 @@
           return;
         }
         if(u.spec==="about:blank")return;
+        if (document.activeElement?.localName !== "input") title("Browser");
         const url=publicURL(u.spec);
         if(!url){b.stop();failed("This view opens secure web pages only.");return;}
         secure=false;
@@ -453,6 +454,39 @@
       ChromeUtils.importESModule("resource://gre/modules/ActorManagerParent.sys.mjs");
     } catch {
       toastText("Some browser tools are unavailable.");
+    }
+    try {
+      const focus = {observe(host, topic, mode) {
+        if (!engine || host !== engine || topic !== "vela-browser-field" ||
+            problem || !$("veil").hidden ||
+            document.activeElement?.localName === "input") return;
+        title(mode === "protected" ? "Vela Browser · Private" :
+              mode === "text" ? "Vela Browser · Typing" : "Browser");
+      }};
+      Services.obs.addObserver(focus,"vela-browser-field");
+      window.addEventListener("unload",()=>{
+        Services.obs.removeObserver(focus,"vela-browser-field");
+      }, {once:true});
+      ChromeUtils.registerWindowActor("VelaField", {
+        // Accept only three fixed keyboard modes from HTTPS web frames.
+        safeForUntrustedWebProcess:true,
+        remoteTypes:["web"],
+        parent: {esModuleURI:"resource://vela/VelaFieldParent.sys.mjs"},
+        child: {
+          esModuleURI:"resource://vela/VelaFieldChild.sys.mjs",
+          events: {
+            pointerdown: {capture:true,mozSystemGroup:true},
+            click: {capture:true,mozSystemGroup:true},
+            focusin: {capture:true,mozSystemGroup:true},
+            focusout: {capture:true,mozSystemGroup:true},
+            pagehide: {capture:true,mozSystemGroup:true}
+          }
+        },
+        matches:["https://*/*"],
+        allFrames:true
+      });
+    } catch {
+      // The system keyboard remains available from the status bar.
     }
     for(const id of ["back","forward","home","plus","more"])$(id).append(icon(id));
     for(const id of ["earlier","later","endFind"])$(id).append(icon(id==="earlier"?"back":id==="later"?"forward":"stop"));

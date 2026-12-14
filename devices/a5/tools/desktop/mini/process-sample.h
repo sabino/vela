@@ -13,7 +13,7 @@ typedef struct {
   uid_t uid;
   PMCount birth, ticks, rss;
   double cpu;
-  bool kernel, terminal;
+  bool kernel, terminal, screenpad_editor;
   char name[24], state;
 } PMRow;
 typedef struct {
@@ -103,6 +103,30 @@ static bool pm_stat(PMRow *r, char *line, long page_size) {
   }
   return true;
 }
+// The editor runs through a shebang. Match its interpreter and the exact
+// script argument, never a substring from a Python command or a filename.
+static bool pm_editor_args(const char *args, size_t n) {
+  static const char path[] = "/usr/local/bin/screenpad-editor";
+  const char *end = memchr(args, 0, n);
+  if (!end || (strcmp(args, "python3") && strcmp(args, "/usr/bin/python3")))
+    return false;
+  size_t offset = (size_t)(end - args) + 1;
+  return n - offset >= sizeof(path) &&
+         !memcmp(args + offset, path, sizeof(path));
+}
+static bool pm_editor_process(int pid) {
+  char path[64], args[128];
+  snprintf(path, sizeof path, "/proc/%d/cmdline", pid);
+  int n = pm_read(path, args, sizeof args);
+  bool editor = n > 0 && pm_editor_args(args, n);
+  explicit_bzero(args, sizeof args);
+  if (!editor)
+    return false;
+  struct stat a, b;
+  snprintf(path, sizeof path, "/proc/%d/exe", pid);
+  return !stat(path, &a) && !stat("/usr/bin/python3", &b) &&
+         a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
 static bool pm_process(int pid, PMRow *r, long page_size) {
   char path[64], line[1024];
   struct stat st;
@@ -111,11 +135,15 @@ static bool pm_process(int pid, PMRow *r, long page_size) {
     return false;
   snprintf(path, sizeof path, "/proc/%d/stat", pid);
   *r = (PMRow){.pid = pid, .uid = st.st_uid};
-  return pm_read(path, line, sizeof line) > 0 && pm_stat(r, line, page_size);
+  if (pm_read(path, line, sizeof line) <= 0 || !pm_stat(r, line, page_size))
+    return false;
+  r->screenpad_editor = !strcmp(r->name, "python3") && pm_editor_process(pid);
+  return true;
 }
 static bool pm_same(const PMRow *a, const PMRow *b) {
   return a && b && a->pid == b->pid && a->uid == b->uid &&
-         a->birth == b->birth && !strcmp(a->name, b->name);
+         a->birth == b->birth && a->screenpad_editor == b->screenpad_editor &&
+         !strcmp(a->name, b->name);
 }
 static int pm_by_pid(const void *a, const void *b) {
   const PMRow *x = a, *y = b;

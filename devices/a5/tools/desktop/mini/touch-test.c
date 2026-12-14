@@ -157,6 +157,14 @@ static void check_size(int w, int h) {
   assert(panel == SEARCH && edit == QUERY);
   preview("suggestions");
   assert(key_popouts);
+  // Keep the same touch targets but suppress the popout on a protected
+  // field in the remote browser, even if previews are enabled globally.
+  int before = panel;
+  panel = SYSTEM_KEYS;
+  private_web_entry = true;
+  preview_test(EDIT, NULL, NULL);
+  private_web_entry = false;
+  panel = before;
   preview_test(EDIT + 3, "r", "4");
   preview_test(EDIT + 9, "p", "0");
   preview_test(EDIT + 31, NULL, NULL);

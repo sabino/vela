@@ -173,9 +173,9 @@ static int pm_identify(const PMRow *r) {
     return PS_UDEV;
   // A newly installed daemon need not have an init script. Show detached
   // system children too, without guessing a start command from their name.
-  if (r->parent == 1 && !r->terminal && !r->uid && !pm_app_name(r->name) &&
-      strcmp(r->name, "sleep") && strcmp(r->name, "sh") &&
-      strcmp(r->name, "ash"))
+  if (r->parent == 1 && !r->terminal && !r->uid && !r->screenpad_editor &&
+      !pm_app_name(r->name) && strcmp(r->name, "sleep") &&
+      strcmp(r->name, "sh") && strcmp(r->name, "ash"))
     return -1;
   return 0;
 }

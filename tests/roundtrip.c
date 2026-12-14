@@ -13,8 +13,9 @@ static void drive_offline(int task) {
   begin_chat(task);
   int64_t deadline = ms() + 40000;
   while (chat.task && ms() < deadline) {
+    codex_maintenance(ms());
     struct pollfd f[] = {{chat.out, POLLIN, 0},
-                         {chat.tx->len ? chat.in : -1, POLLOUT, 0}};
+                         {chat.tx && chat.tx->len ? chat.in : -1, POLLOUT, 0}};
     if (poll(f, 2, 100) > 0)
       chat_io(f[0].revents, f[1].revents);
   }
@@ -63,9 +64,10 @@ int main(int argc, char **argv) {
   begin_chat(live_test ? LIVE_VOICE : ASK);
   int64_t limit = ms() + 70000;
   while (chat.task && ms() < limit) {
+    codex_maintenance(ms());
     struct pollfd f[] = {
         {chat.out, POLLIN, 0},
-        {chat.tx->len ? chat.in : -1, POLLOUT, 0},
+        {chat.tx && chat.tx->len ? chat.in : -1, POLLOUT, 0},
         {voice.mic, POLLIN, 0},
         {voice.sound && voice.sound->len ? voice.speaker : -1, POLLOUT, 0}};
     if (poll(f, 4, 100) > 0) {

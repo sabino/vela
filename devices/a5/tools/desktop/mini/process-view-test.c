@@ -5,6 +5,24 @@
 #undef main
 #include <assert.h>
 static void pm_sample_test(void) {
+  const char valid[] = "python3\0/usr/local/bin/screenpad-editor";
+  const char wrong[] = "python3\0-c\0/usr/local/bin/screenpad-editor";
+  const char other[] = "python3\0/usr/local/bin/screenpad-editor.py";
+  assert(pm_editor_args(valid, sizeof valid));
+  assert(!pm_editor_args(valid, sizeof valid - 1));
+  assert(!pm_editor_args(wrong, sizeof wrong));
+  assert(!pm_editor_args(other, sizeof other));
+  PMRow editor = {.pid = 42145,
+                  .parent = 1,
+                  .birth = 34,
+                  .screenpad_editor = true,
+                  .name = "python3",
+                  .state = 'S'};
+  PMRow ordinary = editor;
+  ordinary.screenpad_editor = false;
+  assert(!pm_same(&editor, &ordinary));
+  assert(pm_app(&editor) && !pm_app(&ordinary));
+  assert(!pm_identify(&editor) && !strcmp(pm_title(&editor), "Screenpad"));
   PMRow r = {0};
   char line[] = "427 (two ) names) R 11 1 1 0 -1 4194304 0 0 0 0 80 10 0 0 20 "
                 "-4 3 0 777 100000 12 0";

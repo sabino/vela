@@ -203,6 +203,33 @@ static void check_clipboard_bytes(void) {
   assert(!copy_job.pid && copy_job.fd < 0);
   drain_voice_helpers();
 }
+static void check_serial_start(void) {
+  page = CODEX;
+  locked = covered = false;
+  begin_chat(MODEL_LIST);
+  assert(chat.pid > 1);
+  pid_t first = chat.pid;
+  disconnect_chat(NULL);
+  assert(draining_server == first);
+  begin_chat(MODEL_LIST);
+  assert(!chat.pid && chat.waiting_for_exit && chat.task == MODEL_LIST);
+  assert(kill(first, 0) == 0);
+  stop_turn();
+  assert(!chat.task && !chat.waiting_for_exit);
+  begin_chat(MODEL_LIST);
+  assert(chat.waiting_for_exit);
+  helper_kill(first);
+  int64_t end = ms() + 5000;
+  while (chat.waiting_for_exit && ms() < end) {
+    codex_maintenance(ms());
+    usleep(5000);
+  }
+  assert(!draining_server && !chat.waiting_for_exit && chat.pid > 1);
+  assert(waitpid(first, NULL, WNOHANG) == -1 && errno == ECHILD);
+  stop_turn();
+  drain_voice_helpers();
+  assert(!draining_server);
+}
 int main(void) {
   signal(SIGPIPE, SIG_IGN);
   assert(!session_lock());
@@ -225,6 +252,7 @@ int main(void) {
   if (!unrelated)
     _exit(43);
   check_helper_lifecycle();
+  check_serial_start();
   check_voice_lifecycle();
   check_clipboard_bytes();
   int status;

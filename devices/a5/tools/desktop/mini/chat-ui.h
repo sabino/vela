@@ -72,10 +72,12 @@ static void model_view(void) {
   int w = MIN(828, W - 56), x = (W - w) / 2, h = MIN(635, H - 56),
       y = (H - h) / 2;
   int left = w * .48, sp = x + left + 16, ew = w - left - 42;
-  bool busy = chat.task == MODEL_LIST;
+  bool busy = chat.task == MODEL_LIST || chat.task == MODEL_CATALOG;
   box(0, 0, W, H, 0, chat_bg(), 1);
   box(x, y, w, h, 32, dark ? 0x18181a : 0xf6f6f8, 1);
   txt(x + 26, y + 42, 26, 690, INK, L, w - 216, "Model & reasoning");
+  if (models.saved_catalog && models.loaded && !busy)
+    txt(x + w - 144, y + 43, 14, 480, MUTED, R, 166, "Saved list");
   button(busy ? STOP_CHAT : SHOW_CHAT, x + w - 124, y + 21, 99, 44, WHITE, INK,
          busy ? "Stop" : "Cancel");
   if (!models.loaded) {
@@ -158,7 +160,7 @@ static bool model_action(int id) {
   if (id == MODEL_MENU || id == MODEL_RELOAD) {
     chat.view = MODEL_MENU;
     if (id == MODEL_RELOAD || !models.loaded)
-      begin_chat(MODEL_LIST);
+      begin_chat(id == MODEL_MENU && logged_in ? MODEL_CATALOG : MODEL_LIST);
     else {
       int index = models.default_item;
       for (int i = 0; i < models.count; i++)

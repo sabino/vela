@@ -162,6 +162,38 @@ static void verify_catalog(void) {
        "drag, resize, restore and removal");
 }
 static void verify_models(void) {
+  // The cache uses a different schema than model/list. No model messages
+  // or identity metadata should be copied into the visible selection.
+  const char *sample =
+      "{\"models\":[{\"slug\":\"unlisted\",\"visibility\":\"hide\"},"
+      "{\"slug\":\"second\",\"priority\":2,\"visibility\":\"list\"},"
+      "{\"slug\":\"second\",\"priority\":3,\"visibility\":\"list\"},"
+      "{\"slug\":\"not a token\",\"visibility\":\"list\"},"
+      "{\"slug\":\"first\",\"priority\":1,\"visibility\":\"list\","
+      "\"display_name\":\"First model\",\"default_reasoning_level\":\"high\","
+      "\"supported_reasoning_levels\":[{\"effort\":\"low\"},"
+      "{\"effort\":\"high\",\"description\":\"Think longer\"}]}]}";
+  assert(!read_model_catalog(NULL));
+  int pipefd[2];
+  assert(pipe2(pipefd, O_NONBLOCK | O_CLOEXEC) == 0);
+  go(CODEX);
+  logged_in = true;
+  chat.view = MODEL_MENU;
+  chat.task = MODEL_CATALOG;
+  chat.rx = g_string_new(NULL);
+  chat.out = pipefd[0];
+  assert(write(pipefd[1], sample, strlen(sample)) == (ssize_t)strlen(sample));
+  close(pipefd[1]);
+  chat_io(POLLIN | POLLHUP, 0);
+  assert(!chat.task && !chat.rx && models.saved_catalog && models.count == 2);
+  assert(!strcmp(models.items[0].id, "first") && models.level == 1);
+  assert(!strcmp(models.items[0].levels[1].hint, "Think longer"));
+  assert(!models.confirmed);
+  verify_screen();
+  tap(MODEL_DONE);
+  assert(!models.confirmed && !strcmp(models.id, "first"));
+  assert(save_model(true));
+  logged_in = false;
   J *list = json_tokener_parse(
       "{\"data\":[{\"model\":\"hidden\",\"hidden\":true},{\"model\":\"one\","
       "\"isDefault\":true,\"defaultReasoningEffort\":\"medium\","

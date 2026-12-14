@@ -11,7 +11,16 @@ run() {
         /usr/local/bin/codex "$@"
 }
 case "$1" in
-  serve|voice|dictate)
+  catalog)
+    # Read only the bounded model list that this same account already uses.
+    # The caller has dropped all desktop credentials and extra descriptors.
+    file=/home/mini/.codex/models_cache.json
+    [ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ] &&
+      [ "$(stat -c %s "$file")" -le 2097152 ] || exit 1
+    exec /bin/busybox head -c 2097152 "$file" ;;
+  serve|voice|models|dictate)
+    transient=0
+    case "$1" in voice|models) transient=1 ;; esac
     if [ "$1" = dictate ]; then
       set -- /usr/local/libexec/vela-dictate
     else
@@ -27,7 +36,8 @@ case "$1" in
     fi
     exec env -i HOME=/home/mini USER=codexmini LOGNAME=codexmini SHELL=/bin/sh \
       PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 CODEX_HOME=/home/mini/.codex \
-      TOKIO_WORKER_THREADS=2 RAYON_NUM_THREADS=1 RUST_LOG=warn "$@" ;;
+      TOKIO_WORKER_THREADS=2 RAYON_NUM_THREADS=1 RUST_LOG=warn \
+      VELA_P105_TRANSIENT="$transient" VELA_P105_LOCAL_LOGS=1 "$@" ;;
   login) run login --device-auth || : ;;
   status) run login status || : ;;
   logout) run logout || : ;;

@@ -43,14 +43,15 @@ enum {
   TRANSCRIBE,
   LIVE_VOICE,
   SELF_CHECK,
-  MODEL_LIST
+  MODEL_LIST,
+  MODEL_CATALOG
 };
 static int shell_check;
 static bool confirm_direct;
 static struct {
   int view, task, in, out, offset;
   pid_t pid;
-  bool temporary_voice;
+  bool temporary_voice, waiting_for_exit;
   char voice_note[512];
   int64_t since, deadline, redraw, last_paint, memory_check;
   bool quit, initialized, follow, repair_history, direct;
@@ -104,6 +105,9 @@ static void clear_sound(void) {
 static void device_clear(void);
 static void device_cancel(void);
 static void end_voice(void);
+static bool needs_server(int task) {
+  return task && task != TRANSCRIBE && task != CAPTURE && task != MODEL_CATALOG;
+}
 static void disconnect_chat(const char *s) {
   device_clear();
   end_voice();
@@ -124,10 +128,17 @@ static void disconnect_chat(const char *s) {
   bool drain = !chat.quit && chat.task != CAPTURE && chat.task != TRANSCRIBE &&
                chat.task != LIVE_VOICE && ms() < chat.deadline;
   retire_helper(chat.pid, drain);
+  // The window can return to Home while the journal commits a previous
+  // turn. Do not race another server against that same account directory.
+  if (chat.pid > 1 && needs_server(chat.task))
+    for (int i = 0; i < closing_count; i++)
+      if (closing_helpers[i].pid == chat.pid)
+        draining_server = chat.pid;
   chat.pid = 0;
+  chat.waiting_for_exit = false;
   if (chat.tx && chat.task == TRANSCRIBE)
     explicit_bzero(chat.tx->str, chat.tx->len);
-  if (chat.rx && chat.task == CAPTURE)
+  if (chat.rx && (chat.task == CAPTURE || chat.task == MODEL_CATALOG))
     explicit_bzero(chat.rx->str, chat.rx->len);
   if (chat.tx)
     g_string_free(chat.tx, TRUE);
@@ -579,6 +590,7 @@ static void consume_line(const char *line) {
     json_object_put(o);
   }
 }
+static void begin_chat(int task);
 static void chat_io(short read_flags, short write_flags) {
   // POLLERR can be returned without POLLOUT after the last reader exits.
   // Consume a final response if available, but never spin on a dead pipe.
@@ -616,7 +628,17 @@ static void chat_io(short read_flags, short write_flags) {
     if (n < 0 && (errno == EINTR || errno == EAGAIN))
       break;
     if (n <= 0) {
-      if (chat.task == SELF_CHECK) {
+      if (chat.task == MODEL_CATALOG) {
+        J *data = json_tokener_parse(chat.rx->str);
+        bool use = logged_in && data && read_model_catalog(data);
+        if (data)
+          json_object_put(data);
+        disconnect_chat("");
+        dirty = true;
+        if (!use && !locked && !covered && page == CODEX &&
+            chat.view == MODEL_MENU)
+          begin_chat(MODEL_LIST);
+      } else if (chat.task == SELF_CHECK) {
         shell_check =
             strstr(chat.rx->str,
                    chat.direct ? "Direct project shell check passed."
@@ -666,7 +688,7 @@ static void chat_io(short read_flags, short write_flags) {
       return;
     }
     if (chat.task == CAPTURE || chat.task == TRANSCRIBE ||
-        chat.task == SELF_CHECK)
+        chat.task == SELF_CHECK || chat.task == MODEL_CATALOG)
       continue;
     // The prefix was already examined for a newline. Scan the new bytes
     // once, then retire all complete records in a single move.
@@ -703,7 +725,16 @@ static void begin_chat(int task) {
     status_line("Open Codex on the unlocked iPad to use the microphone.");
     return;
   }
-  if (task != CAPTURE && task != TRANSCRIBE) {
+  if (needs_server(task)) {
+    reap_helpers(ms());
+    if (draining_server) {
+      chat.task = task;
+      chat.waiting_for_exit = true;
+      chat.since = ms();
+      chat.deadline = chat.since + 25000;
+      status_line("Finishing the previous Codex request…");
+      return;
+    }
     bool saving = codex_media_busy();
     if (!service_fits(available_memory_kib(), saving)) {
       status_line(
@@ -725,8 +756,10 @@ static void begin_chat(int task) {
   }
   char *server[] = {task == SELF_CHECK ? "/usr/local/bin/mini-check"
                                        : "/usr/local/libexec/mini-session",
-                    task == SELF_CHECK   ? (chat.direct ? "--direct" : NULL)
-                    : task == TRANSCRIBE ? "dictate"
+                    task == SELF_CHECK      ? (chat.direct ? "--direct" : NULL)
+                    : task == TRANSCRIBE    ? "dictate"
+                    : task == MODEL_CATALOG ? "catalog"
+                    : task == MODEL_LIST    ? "models"
                     : task == LIVE_VOICE && !*chat.thread ? "voice"
                                                           : "serve",
                     NULL};
@@ -736,7 +769,8 @@ static void begin_chat(int task) {
                     "-c",     "1",      "-d", "8",
                     "-t",     "wav",    NULL};
   bool capture = task == CAPTURE;
-  if (!launch_helper(capture ? record : server, capture ? NULL : &chat.in,
+  bool read_only = capture || task == MODEL_CATALOG;
+  if (!launch_helper(capture ? record : server, read_only ? NULL : &chat.in,
                      &chat.out, &chat.pid, !capture, capture)) {
     status_line("Cannot start the local service. Try again shortly.");
     return;
@@ -756,6 +790,10 @@ static void begin_chat(int task) {
                                                      : 60000);
   if (task == HISTORY && !chat.history_page)
     chat.repair_history = false;
+  if (task == MODEL_CATALOG) {
+    status_line("Reading saved models…");
+    return;
+  }
   if (task == SELF_CHECK) {
     // A local probe as codexmini. No account or chat data is passed to it.
     shell_check = 0;
@@ -782,6 +820,21 @@ static void codex_maintenance(int64_t now) {
   reap_helpers(now);
   clipboard_step(now);
   paste_step(now);
+  if (chat.waiting_for_exit) {
+    if (now >= chat.deadline) {
+      disconnect_chat("Storage is busy. Try again after saving finishes.");
+    } else if (chat.task == LIVE_VOICE &&
+               (locked || covered || panel || page != CODEX || mic_disabled ||
+                session_lock())) {
+      interrupt_audio();
+    } else if (!draining_server) {
+      int task = chat.task;
+      chat.waiting_for_exit = false;
+      chat.task = IDLE;
+      begin_chat(task);
+    }
+    return;
+  }
   if (chat.task && chat.pid > 1 && now >= chat.memory_check) {
     chat.memory_check = now + (now - chat.since < 30000 ? 240 : 650);
     long kib = available_memory_kib();
