@@ -47,6 +47,9 @@ static void check_service_identity(void) {
 }
 static void complete_test(int task) {
   begin_chat(task);
+  if (chat.task != task)
+    fprintf(stderr, "start refused task=%d available=%ld KiB status=%s\n", task,
+            available_memory_kib(), chat.state);
   assert(chat.task == task);
   while (chat.task && ms() < chat.deadline) {
     codex_maintenance(ms());

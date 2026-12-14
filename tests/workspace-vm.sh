@@ -54,6 +54,16 @@ stream_max_retries=0
 CONFIG
 chown -R 1000:1000 /home/mini
 /reply &
+# The CLI is on tmpfs in this guest. Immediately after switch_root the
+# kernel can still be freeing the initramfs. Wait for the same launch
+# budget as production, with a little room for the fixture and sampler.
+# The 512 MiB limit and launcher memory checks remain in force.
+for i in $(seq 1 20); do
+    available=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+    if [ "$available" -ge 199680 ]; then break; fi
+    sleep 1
+done
+echo "Post-boot guest memory (KiB) $available"
 # Sample resident memory inside Linux. Each number is one process, not a sum.
 codex_rss() {
     for pid in $(pidof codex 2>/dev/null); do
