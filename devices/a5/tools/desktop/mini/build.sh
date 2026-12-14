@@ -36,10 +36,12 @@ for name in convert sketch focus pairs glow trio; do
 done > hashes.inc
 "$cc" "$@" "$here/mini.c" layer-shell.c xdg-shell.c foreign.c -o cascadia-mini $libs
 "$cc" "$@" "$here/../lockscreen-native/lockscreen.c" layer-shell.c xdg-shell.c -o cascadia-lockscreen $libs
+# Use the same face for text geometry on the runner as on the tablet.
+# The qemu test root may not contain any system font configuration.
+cp "$here/../../../../../assets/Inter.ttf" .
 # Only a native compiler can run the artwork generator. It uses the same
 # labels, key layout and Cairo paint functions as the ARM launcher.
 if [ -z "${CROSS:-}" ]; then
     "$cc" "$@" "$here/ui-art.c" layer-shell.c xdg-shell.c foreign.c -o ui-art $libs
-    cp "$here/../../../../../assets/Inter.ttf" .
     MINI_ART="$PWD" ./ui-art
 fi

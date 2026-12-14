@@ -43,7 +43,15 @@ static void notebook_checks(void) {
   action(NOTE_CHECK);
   keyboard_text("First task");
   assert(strstr(notes[book], "☐ First task"));
-  action(NOTE_TOGGLE);
+  bool toggle = false;
+  for (int i = 0; i < nh; i++)
+    if (hits[i].id == NOTE_TOGGLE) {
+      toggle = true;
+      assert(note.line_offsets[0] == strstr(notes[book], "☐") - notes[book]);
+      action(at(hits[i].x + 16, hits[i].y + 12));
+      break;
+    }
+  assert(toggle);
   assert(strstr(notes[book], "☑ First task"));
   action(NOTE_STAR);
   assert(note_flags[book] & 1);
