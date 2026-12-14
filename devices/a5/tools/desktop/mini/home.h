@@ -21,6 +21,12 @@ static void gallery_view(void) {
       int id = WIDGET + j;
       double u = x + 18 + (j % 4 + .5) * dx, v = y + 100 + (j / 4) * 235;
       double a = MIN(144, dx - 15);
+      if (!available(id)) {
+        icon(widget_dest[j], u, v + 63, 58);
+        txt(u, v + 151, 16, 600, INK, C, dx - 6, widget_names[j]);
+        txt(u, v + 195, 14, 510, MUTED, C, dx - 6, "Get in App Store");
+        continue;
+      }
       widget_face(id, u - a / 2, v, a, a * .89, false);
       txt(u, v + 151, 16, 600, INK, C, dx - 6, widget_names[j]);
       bool on = find_slot(id) >= 0;
@@ -84,7 +90,6 @@ static void library(void) {
   paint_home_wall();
   box(0, 0, W, H, 0, 0x080820, .47);
   txt(41, 53, 34, 730, WHITE, L, W - 270, "App Library");
-  button(HOME, W - 132, 29, 99, 47, WHITE, BLUE, "Done");
   glass(38, 95, W - 235, 54, 27, .4);
   ring(67, 119, 8, 2, 1, WHITE, 1);
   line(73, 125, 79, 131, 2, WHITE, 1);
@@ -96,7 +101,8 @@ static void library(void) {
     if (defaults[i] != LIBRARY && available(defaults[i]))
       list[n++] = defaults[i];
   for (int i = 0; i < catalog_count; i++)
-    list[n++] = EXTERNAL + i;
+    if (available(EXTERNAL + i))
+      list[n++] = EXTERNAL + i;
   int cols = H > W ? 5 : 6, rows = H > W ? 6 : 4, per = cols * rows;
   library_page = CLAMP(library_page, 0, (n - 1) / per);
   for (int i = 0; i < per && i + per * library_page < n; i++) {

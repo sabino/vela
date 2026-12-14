@@ -9,12 +9,27 @@ docker run --rm --network none --memory=600m --memory-swap=768m --cpus=1 --platf
     -v "$b":/arm:ro -v "$m/integration":/helpers:ro -v "$PWD/skills":/skills:ro \
     -v "$PWD/sdk/touch":/sdk:ro -i vela-arm-test:local /bin/sh -eu <<'GUEST'
 mkdir -p /etc/xdg/labwc /etc/xdg/waybar-cascadia /fixture
-echo 'waybar &' >/etc/xdg/labwc/autostart
+cat >/etc/xdg/labwc/autostart <<'START'
+if [ -f /usr/share/backgrounds/cascadia/stars.png ]; then
+    swaybg -i /usr/share/backgrounds/cascadia/stars.png -m fill &
+else
+    swaybg -c black &
+fi
+waybar &
+/usr/local/bin/kbd-toggle --hidden &
+if [ -x /usr/local/bin/cascadia-osd-feed ] && [ -f /etc/xdg/waybar-cascadia/osd.jsonc ]; then
+    waybar -c /etc/xdg/waybar-cascadia/osd.jsonc &
+    /usr/local/sbin/cascadia-osd-keys &
+fi
+echo keep-existing-setting
+START
 cp /etc/xdg/labwc/autostart /expected
 cd /fixture
-mkdir -p files/usr/local/bin files/usr/local/share/vela files/usr/local/share/cascadia-mini files/etc/codex/skills
+mkdir -p files/usr/local/bin files/usr/local/libexec files/usr/local/share/vela files/usr/local/share/cascadia-mini files/etc/codex/skills
 cp /helpers/install /helpers/restore /helpers/AGENTS-template .
 cp /arm/vela-app /arm/cascadia-mini /helpers/cascadia-desktop-settings files/usr/local/bin/
+cp /helpers/mini-autostart /helpers/mini-session /arm/vela-gecko /helpers/vela-install-gecko files/usr/local/libexec/
+cp -R /helpers/browser files/usr/local/share/vela/
 cp /arm/Inter.ttf files/usr/local/share/cascadia-mini/
 cp /sdk/counter.lua files/usr/local/share/vela/
 cp -R /skills/vela-* files/etc/codex/skills/
@@ -30,6 +45,13 @@ deploy(){
 }
 deploy
 first=$backup
+test -x /usr/local/libexec/vela-gecko
+test "$(wc -l </usr/local/share/vela/browser/packages)" -eq 20
+test "$(grep -c /usr/local/bin/mini-start /etc/xdg/labwc/autostart)" -eq 1
+test "$(grep -c '/usr/local/sbin/cascadia-osd-keys &' /etc/xdg/labwc/autostart)" -eq 1
+grep -q 'keep-existing-setting' /etc/xdg/labwc/autostart
+if grep -Eq 'swaybg|waybar|stars.png|kbd-toggle' /etc/xdg/labwc/autostart;then exit 1;fi
+sh -n /etc/xdg/labwc/autostart
 test ! -e "$legacy"
 test ! -e /etc/cascadia/codex-direct
 test -s /home/mini/Projects/AGENTS.md

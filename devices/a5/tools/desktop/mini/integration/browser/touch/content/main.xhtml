@@ -1,0 +1,53 @@
+<?xml version="1.0"?>
+<?xml-stylesheet href="chrome://global/skin/" type="text/css"?>
+<?xml-stylesheet href="chrome://vela/content/main.css" type="text/css"?>
+<window id="root" xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
+   xmlns:h="http://www.w3.org/1999/xhtml" title="Browser" hidechrome="true" chromemargin="0,0,0,0" windowtype="vela:main"
+   width="1024" height="768" sizemode="maximized" orient="vertical">
+  <h:header id="bar">
+    <h:button id="back" aria-label="Back"/>
+    <h:button id="forward" aria-label="Forward"/>
+    <h:button id="home" aria-label="Start page"/>
+    <h:form id="address">
+      <h:button type="button" id="trust" aria-label="Connection information"/>
+      <h:input type="text" id="url" aria-label="Search or enter a web address" placeholder="Search or enter a web address" autocomplete="off" inputmode="url" spellcheck="false" autocapitalize="off" />
+      <h:button type="button" id="reload" aria-label="Reload"/>
+    </h:form>
+    <h:button id="plus" aria-label="New tab"/>
+    <h:button id="tabs" aria-label="Show tabs"><h:span id="count">1</h:span></h:button>
+    <h:button id="more" aria-label="More actions"/>
+    <h:div id="line"/>
+  </h:header>
+  <h:div id="finding" hidden="hidden">
+    <h:input type="search" id="query" placeholder="Find on this page" aria-label="Find on this page" autocomplete="off"/>
+    <h:span id="matches" role="status"/>
+    <h:button id="earlier" aria-label="Previous match"/>
+    <h:button id="later" aria-label="Next match"/>
+    <h:button id="endFind" aria-label="Close find"/>
+  </h:div>
+  <h:main id="start">
+    <h:div class="wrap">
+      <h:div id="welcome"><h:h1>Favorites</h:h1><h:button id="edit">Edit</h:button></h:div>
+      <h:div id="tiles"/>
+      <h:section id="recent" hidden="hidden">
+        <h:div class="heading"><h:h2>Recently visited</h:h2><h:button id="clear">Clear</h:button></h:div>
+        <h:div id="visits"/>
+      </h:section>
+      <h:section id="resume" hidden="hidden">
+        <h:div class="heading"><h:h2>Open tabs</h:h2></h:div>
+        <h:div id="others"/>
+      </h:section>
+      <h:div id="foot">Browser <h:span>·</h:span> LibreWolf Gecko</h:div>
+    </h:div>
+  </h:main>
+  <vbox id="stage" flex="1" hidden="true"/>
+  <h:section id="problems" hidden="hidden">
+    <h:div id="warning"/>
+    <h:h1 id="failure">Couldn’t open this page</h:h1>
+    <h:p id="reason"/>
+    <h:button id="retry">Try again</h:button>
+  </h:section>
+  <h:div id="veil" hidden="hidden"><h:section id="sheet" role="dialog" aria-label="Browser controls"/></h:div>
+  <h:div id="notice" role="status" hidden="hidden"/>
+  <script src="chrome://vela/content/main.js"/>
+</window>

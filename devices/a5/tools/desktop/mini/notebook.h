@@ -187,7 +187,7 @@ static void writer(void) {
   txt(W / 2, 39, 19, 660, INK, C, W - 317, title);
   button(CANCEL, 22, 15, 106, 46, BG, INK, "Cancel");
   button(SAVE, W - 125, 15, 101, 46, page == NOTES ? 0xffcc38 : BLUE,
-         page == NOTES ? 0x271d00 : WHITE, "Done");
+         page == NOTES ? 0x271d00 : WHITE, "Save");
   int h = H - keyboard_height() - 187;
   if (!*input)
     txt(58, 123, 18, 480, MUTED, L, W - 120,
@@ -233,8 +233,7 @@ static void notes_view(void) {
     select_note(order[0]);
   box(0, 0, W, H, 0, WHITE, 1);
   box(12, 11, side - 13, H - 26, 30, dark ? 0x252527 : 0xf4f4f6, 1);
-  txt(33, 57, 31, 710, INK, L, side - 112, "Notes");
-  button(HOME, side - 99, 33, 83, 44, WHITE, GOLD, "Done");
+  txt(33, 57, 31, 710, INK, L, side - 60, "Notes");
   box(26, 99, side - 42, 44, 22, dark ? 0x39393d : 0xe8e8ec, 1);
   ring(49, 119, 7, 2, 1, lettering(MUTED), 1);
   line(54, 124, 60, 130, 2, lettering(MUTED), 1);

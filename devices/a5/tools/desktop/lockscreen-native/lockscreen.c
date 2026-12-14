@@ -54,7 +54,8 @@ struct screen {
     struct wl_surface *surface;
     struct wl_callback *ready_sync;
     struct frame buffers[2];
-    cairo_surface_t *plate;
+    cairo_surface_t *plate, *letters;
+    int64_t glint_at;
     int width, height, capacity, touch_id, visible_ms;
     unsigned int seat_id;
     bool resident, preview, powered, live, dragging, tracking, touch_active;
@@ -293,7 +294,37 @@ static double track_top(const struct screen *s)
     return s->height - round(s->height * .045) - 64;
 }
 
-static void slider(cairo_t *cr, const struct screen *s)
+// Shape the legend once. A soft band sweeps the alpha mask without
+// invalidating the clock, wallpaper, or fingerprint of the idle frame.
+static void slider_legend(cairo_t *cr, struct screen *s, double cx, double cy, int64_t now)
+{
+    if (s->travel >= 150)
+        return;
+    if (!s->letters) {
+        s->letters = cairo_image_surface_create(CAIRO_FORMAT_A8, 204, 36);
+        cairo_t *mask = cairo_create(s->letters);
+        label(mask, 102, 18, 21, "slide to unlock", 1, 1, 1, PANGO_WEIGHT_MEDIUM);
+        cairo_destroy(mask);
+    }
+    double alpha = clamp(1. - s->travel / 150., 0, 1);
+    double phase = fmod(fmax(0., now - s->active_at), 2560.) / 1850.;
+    double lead = cx - 152 + 304 * clamp(phase,0,1);
+    cairo_pattern_t *glow = cairo_pattern_create_linear(lead - 55, cy + 7, lead + 55, cy - 7);
+    double base = s->reduce ? .9 : .64;
+    cairo_pattern_add_color_stop_rgba(glow, 0, .84, .89, 1, base * alpha);
+    cairo_pattern_add_color_stop_rgba(glow, .38, .96, .99, 1, .95 * alpha);
+    cairo_pattern_add_color_stop_rgba(glow, .5, 1, 1, 1, alpha);
+    cairo_pattern_add_color_stop_rgba(glow, .62, .96, .99, 1, .95 * alpha);
+    cairo_pattern_add_color_stop_rgba(glow, 1, .84, .89, 1, base * alpha);
+    if (s->reduce || !s->powered)
+        cairo_set_source_rgba(cr,.94,.96,1,.90*alpha);
+    else
+        cairo_set_source(cr,glow);
+    cairo_mask_surface(cr, s->letters, cx-102, cy-18);
+    cairo_pattern_destroy(glow);
+}
+
+static void slider(cairo_t *cr, struct screen *s)
 {
     double width = track_width(s), left = (s->width - width) / 2.0, top = track_top(s);
     rounded(cr, left + .5, top + .5, width - 1, 63, s->glass ? 31.5 : 15.5);
@@ -312,10 +343,7 @@ static void slider(cairo_t *cr, const struct screen *s)
         cairo_fill(cr);
         cairo_pattern_destroy(trail);
     }
-    if (s->travel < 20)
-        label(cr, left + (width + 80) / 2, top + 32, 20, "slide to unlock",
-          .83, .86, .88, PANGO_WEIGHT_NORMAL);
-
+    slider_legend(cr, s, left + (width + 80) / 2, top + 32, milliseconds());
     double thumb = left + 5 + s->travel;
     rounded(cr, thumb + .5, top + 5.5, 79, 53, s->glass ? 26 : 10.5);
     cairo_pattern_t *shade = cairo_pattern_create_linear(0, top + 5, 0, top + 59);
@@ -481,8 +509,11 @@ static void render(struct screen *s, int64_t now)
     cairo_paint(cr);
     if (current)
         draw_current(cr, s, now);
-    if (draw_slider)
+    if (draw_slider) {
         slider(cr, s);
+        int phase = (int)(fmax(0,now - s->active_at)) % 2560;
+        s->glint_at = now + (phase >= 1850 ? 2560-phase : 33);
+    }
     cairo_destroy(cr);
     cairo_surface_flush(frame->image);
     wl_surface_attach(s->surface, frame->buffer, 0, 0);
@@ -523,6 +554,7 @@ static void hide(struct screen *s)
     for (size_t i = 0; i < 2; ++i)
         free_frame(&s->buffers[i]);
     release_plate(s);
+    // Retain the 7 KiB legend between locks. Large plates are released.
     s->width = s->height = 0;
     s->painted = s->tracking = s->dragging = s->touch_active = false;
     s->reported = false;
@@ -783,31 +815,33 @@ static void sync_state(struct screen *s, bool prepare_wake)
     char raw[12];
     read_text(BACKLIGHT, raw, sizeof(raw));
     bool powered = s->preview || !raw[0] || !strcmp(raw, "0");
-    if (!powered && s->resident && !prepare_wake) {
-        hide(s);
-        s->powered = false;
-        return;
-    }
-    if (!s->surface)
+    // Keep the opaque lock surface mapped while the panel is dark. Wake
+    // can reveal the exact last committed frame even if the flash is busy.
+    if (!s->surface) {
+        refresh(s,milliseconds());
         show(s);
-    if (prepare_wake) {
-        clear_ready(s);
-        refresh(s, milliseconds());
+    }
+    if (prepare_wake && s->painted && !s->ready_sync && access(READY,F_OK)) {
+        s->ready_sync=wl_display_sync(s->display);
+        wl_callback_add_listener(s->ready_sync,&ready_listener,s);
     }
     if (powered && (!s->powered || !s->painted)) {
         int64_t now = milliseconds();
         s->visible_ms = read_visible_ms();
-        s->active_at = s->next_frame = now;
+        s->active_at = s->next_frame = s->glint_at = now;
         s->deadline = now + s->visible_ms;
         s->reported = false;
-        refresh(s, now);
+        s->next_refresh = now + 100;
         s->dirty = true;
     }
     if (!powered) {
+        bool reset = s->travel > 0 || s->dragging;
         s->tracking = s->dragging = s->touch_active = false;
         s->travel = 0;
         s->return_at = 0;
         s->slider_dirty = true;
+        s->powered=false;
+        if (reset && s->painted && s->width) render(s,milliseconds());
     }
     s->powered = powered;
 }
@@ -847,11 +881,15 @@ static int schedule(struct screen *s)
             s->return_at = 0;
         s->dirty = s->slider_dirty = true;
     }
+    bool shine = s->powered && !s->reduce && !s->dragging && !s->return_at && s->letters;
+    if (shine && now >= s->glint_at)
+        s->dirty = s->slider_dirty = true;
     if (!s->painted || (s->powered && (s->dirty || (!s->reduce && !s->glass && s->charging && now >= s->next_frame))))
         render(s, now);
     if (!s->powered)
         return s->resident ? -1 : REFRESH_MS;
     int64_t next = s->next_refresh;
+    if (shine && s->glint_at<next) next=s->glint_at;
     if (s->return_at && now + 16 < next)
         next = now + 16;
     if (!s->preview && s->painted && !s->reported && s->deadline < next)
@@ -883,10 +921,12 @@ int main(int argc, char **argv)
         cairo_t *cr=cairo_create(s.plate);
         if (s.charging && !s.glass && !s.reduce)
             draw_current(cr, &s, 1400);
+        s.powered=true; s.active_at=milliseconds()-885;
         slider(cr, &s);
         cairo_destroy(cr);
         int ret=cairo_surface_write_to_png(s.plate,"lock-preview.png");
         release_plate(&s);
+        if(s.letters)cairo_surface_destroy(s.letters);
         return ret;
     }
     int lock = open("/run/cascadia-lockscreen.lock", O_CREAT | O_RDONLY | O_CLOEXEC, 0600);
@@ -936,6 +976,7 @@ int main(int argc, char **argv)
                 break;
     }
     hide(&s);
+    if(s.letters)cairo_surface_destroy(s.letters);
     if (!s.preview)
         unlink(READY);
     wl_display_disconnect(s.display);

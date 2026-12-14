@@ -1,6 +1,6 @@
 # Touch SDK
 
-Vela includes a local Lua 5.4 runner for personal apps. Each app is a UTF-8 source file with an icon, a drawing function, a tap handler and tests. The runner links GTK 3 and Cairo, so the iPad needs neither a compiler nor a browser to create this kind of app. It redraws after an input or resize and exits when you tap Done. The Store uses the separate [reviewed native module SDK](../README.md).
+Vela includes a local Lua 5.4 runner for personal apps. Each app is a UTF-8 source file with an icon, a drawing function, a tap handler and tests. The runner links GTK 3 and Cairo, so the iPad needs neither a compiler nor a browser to create this kind of app. It redraws after an input or resize and uses the entire work area. Press Home to leave, or swipe its card up in the App Switcher to close it. The Store uses the separate [reviewed native module SDK](../README.md).
 
 ## First app
 

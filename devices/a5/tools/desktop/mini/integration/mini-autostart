@@ -1,0 +1,11 @@
+#!/bin/sh
+# Transform labwc's own startup file, preserving the boot and power services
+# and local customizations. The Vela session owns the status area and backdrop.
+set -eu
+sed -e 's@^if \[ -f /usr/share/backgrounds/cascadia/stars\.png \]; then$@if [ -x /usr/local/bin/cascadia-mini ]; then@' \
+    -e 's@^if \[ -x /usr/local/bin/cascadia-osd-feed \] .*; then$@if [ -x /usr/local/sbin/cascadia-osd-keys ]; then@' \
+    -e 's@^[[:space:]]*swaybg .*@: # Vela paints the wallpaper@' \
+    -e 's@^[[:space:]]*\(NO_AT_BRIDGE=1[[:space:]]\+\)\?waybar .*@: # Vela owns this panel@' \
+    -e 's@^[[:space:]]*wvkbd-mobintl --hidden -H 300 -L 220.*@: # System keyboard is on demand@' \
+    -e 's@^/usr/local/bin/kbd-toggle --hidden .*@: # System keyboard is on demand@' \
+    -e 's|] \&\& autorotate |] \&\& LABWC_PID=${LABWC_PID:-$(pidof labwc \| cut -d" " -f1)} /usr/local/bin/autorotate |'

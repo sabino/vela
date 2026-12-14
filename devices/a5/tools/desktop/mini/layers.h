@@ -1,4 +1,4 @@
-// One transparent edge above Waybar. The compositor retains the original
+// Vela owns the system bar. The compositor retains the original
 // touch focus when a contact crosses its boundary. Popup children have empty
 // input regions, so every gesture stays in the parent's coordinate space.
 // A drag moves already-rendered surfaces without rasterizing or reading back
@@ -51,7 +51,7 @@ static void close_panel(void) {
   if (!panel)
     return;
   if (panel == SEARCH) {
-    settings_search = notes_search = false;
+    store_search = settings_search = notes_search = false;
     if (edit == QUERY)
       cancel_edit();
     if (index_items) {
@@ -125,12 +125,80 @@ static struct zwlr_layer_surface_v1 *create_layer(struct wl_surface *s,
   wl_surface_commit(s);
   return l;
 }
+// External toplevels receive all ordinary contacts. Two narrow invisible
+// strips retain touch focus across the boundary without a full-screen buffer.
+static struct zwlr_layer_surface_v1 *side_layer, *floor_layer;
+static void strip_drop(struct wl_surface **surface,
+                       struct zwlr_layer_surface_v1 **owner) {
+  if (*surface == pointed)
+    pointed = NULL;
+  if (*owner)
+    zwlr_layer_surface_v1_destroy(*owner);
+  if (*surface)
+    wl_surface_destroy(*surface);
+  *surface = NULL;
+  *owner = NULL;
+}
+static void strip_configure(void *arg, struct zwlr_layer_surface_v1 *l,
+                            uint32_t serial, uint32_t w, uint32_t h) {
+  zwlr_layer_surface_v1_ack_configure(l, serial);
+  if (!w || !h || w > 4096 || h > 4096)
+    return;
+  struct wl_surface *s = *(struct wl_surface **)arg;
+  struct frame f = {0};
+  if (!s || !buffer_create(&f, w, h, true))
+    return;
+  attach_frame(s, &f, w, h);
+}
+static void strip_closed(void *arg, struct zwlr_layer_surface_v1 *l) {
+  if (l == side_layer)
+    strip_drop(&side_strip, &side_layer);
+  if (l == floor_layer)
+    strip_drop(&floor_strip, &floor_layer);
+}
+static const struct zwlr_layer_surface_v1_listener strip_listener = {
+    strip_configure, strip_closed};
+static void gesture_strip(bool show, bool side) {
+  struct wl_surface **s = side ? &side_strip : &floor_strip;
+  struct zwlr_layer_surface_v1 **l = side ? &side_layer : &floor_layer;
+  if (!show) {
+    if (*s)
+      strip_drop(s, l);
+    return;
+  }
+  if (*s)
+    return;
+  *s = wl_compositor_create_surface(compositor);
+  *l = zwlr_layer_shell_v1_get_layer_surface(
+      shell, *s, NULL, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
+      side ? "vela-previous" : "vela-switcher");
+  zwlr_layer_surface_v1_add_listener(*l, &strip_listener, s);
+  zwlr_layer_surface_v1_set_anchor(*l, side ? 7 : 14);
+  zwlr_layer_surface_v1_set_size(*l, side ? SIDE_BAND : 0,
+                                 side ? 0 : FLOOR_BAND);
+  zwlr_layer_surface_v1_set_exclusive_zone(*l, -1);
+  if (side)
+    zwlr_layer_surface_v1_set_margin(*l, STATUS_HEIGHT, 0, FLOOR_BAND, 0);
+  wl_surface_commit(*s);
+}
+static bool edge_full;
 static void manage_edge(bool on) {
   if (offline || !sub || !shell)
     return;
+  gesture_strip(on && covered && !panel, true);
+  gesture_strip(on && covered && !panel, false);
+  bool full = fullscreen_media();
   if (on && !edge) {
+    edge_full = full;
     edge = wl_compositor_create_surface(compositor);
-    edge_layer = create_layer(edge, "vela-edge", 13, STATUS_HEIGHT, -1, false);
+    edge_layer = create_layer(edge, "vela-edge", 13, STATUS_HEIGHT,
+                              full ? -1 : STATUS_HEIGHT, false);
+  } else if (on && edge_full != full) {
+    edge_full = full;
+    zwlr_layer_surface_v1_set_exclusive_zone(edge_layer,
+                                             full ? -1 : STATUS_HEIGHT);
+    bar_serial = 0;
+    wl_surface_commit(edge);
   } else if (!on && edge) {
     if (pointed == edge)
       pointed = NULL;
@@ -140,6 +208,28 @@ static void manage_edge(bool on) {
     edge_layer = NULL;
     bar_width = bar_height = 0;
   }
+}
+// Keep the reserved workspace stable while the opaque lock is mapped.
+// The parked strip is transparent and input-empty. Wake changes its pixels
+// without changing the work area or forcing the launcher to resize twice.
+static void park_status(void) {
+  if (offline || !edge || !edge_layer)
+    return;
+  gesture_strip(false, true);
+  gesture_strip(false, false);
+  meter.until = 0;
+  bar_serial = 0;
+  struct frame f = {0};
+  if (!bar_width || !buffer_create(&f, bar_width, STATUS_HEIGHT, true)) {
+    manage_edge(false);
+    return;
+  }
+  struct wl_region *none = wl_compositor_create_region(compositor);
+  wl_surface_set_input_region(edge, none);
+  wl_region_destroy(none);
+  edge_full = false;
+  zwlr_layer_surface_v1_set_exclusive_zone(edge_layer, STATUS_HEIGHT);
+  attach_frame(edge, &f, bar_width, STATUS_HEIGHT);
 }
 static void edge_begin(double x, double y) {
   stop_tour();

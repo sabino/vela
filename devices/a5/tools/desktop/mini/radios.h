@@ -427,8 +427,8 @@ static void network_rows(int x, int w) {
   int n = r->count;
   if (chosen >= 0 && chosen < n) {
     struct peer *p = &r->list[chosen];
-    button(RF_BACK, x, 151, 96, 43, WHITE, BLUE, "‹  Back");
-    txt(x + 110, 173, 19, 650, INK, L, w - 112, p->name);
+    button(RF_BACK, x, 151, 106, 45, WHITE, BLUE, bt ? "Devices" : "Networks");
+    txt(x + 120, 173, 19, 650, INK, L, w - 122, p->name);
     row(x, 208, w, "Status",
         p->connected ? "Connected"
         : p->known   ? (bt ? "Paired" : "Saved")

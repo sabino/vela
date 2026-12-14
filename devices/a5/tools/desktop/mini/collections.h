@@ -79,7 +79,7 @@ static void games_view(void) {
   refresh_catalog();
   int ids[MAX_EXTERNAL + 6], n = 0;
   for (int j = 0; j < catalog_count; j++)
-    if (catalog[j].game && !catalog[j].alternate)
+    if (catalog[j].game && !catalog[j].alternate && available(EXTERNAL+j))
       ids[n++] = EXTERNAL + j;
   for (int j = PAIRS; j <= TRIO; j++)
     if (installed[j - CONVERT])

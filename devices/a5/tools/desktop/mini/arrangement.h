@@ -42,7 +42,7 @@ static const int defaults[] = {
     NOTES,   CALC,      STORE,     WEB,      CONTROL, WIFI,      BT,
     CONVERT, SKETCH,    FOCUS,     PAIRS,    GLOW,    TRIO,      CAMERA,
     PHOTOS,  MAGNIFIER, REMINDERS, CONTACTS, JOURNAL, MUSIC,     MEMOS,
-    BOOKS,   WEATHER,   FREEFORM,  GAMES,    TIPS,    SHORTCUTS, MAPS};
+    BOOKS,   WEATHER,   FREEFORM,  GAMES,    TIPS,    SHORTCUTS, MAPS, TASKS};
 struct slot {
   int id, x, y, size, sheet, cell, w, h;
   bool small;
@@ -91,7 +91,8 @@ static int free_cell(int start, bool wide) {
   return -1;
 }
 static bool available(int id) {
-  return id > 0 && (id < CONVERT || id > TRIO || installed[id - CONVERT]);
+  if (is_widget(id))return registered(widget_dest[id-WIDGET]);
+  return id>0 && registered(id) && (id < CONVERT || id > TRIO || installed[id-CONVERT]);
 }
 static const char *identity(int id) {
   if (is_widget(id))
@@ -173,7 +174,7 @@ static void arrange_apps(void) {
           (small != 0 && small != 1))
         continue;
       int id = item_id(line + n);
-      if (id <= 0 || (is_widget(id) && (cell < 0 || (!small && cell % 4))))
+      if (id <= 0 || !available(id) || (is_widget(id) && (cell < 0 || (!small && cell % 4))))
         continue;
       tmp[count++] = (struct slot){
           .id = id, .cell = cell, .small = is_widget(id) && small};
@@ -237,7 +238,7 @@ static void arrange_apps(void) {
       if (!dup)
         order[n++] = id;
     }
-    for (int i = 0; i < DOCK; i++)
+    for (int i = 0; i < MIN(DOCK,n); i++)
       append_app(order[i], 0);
     for (int i = DOCK; i < n; i++) {
       int cell = i < DOCK + FIRST_PAGE
@@ -248,7 +249,8 @@ static void arrange_apps(void) {
       slots[slot_count++] = (struct slot){.id = order[i], .cell = cell};
     }
     for (int i = 0; i < 3; i++)
-      slots[slot_count++] = (struct slot){.id = WIDGET + i, .cell = i * 4};
+      if(available(WIDGET+i))
+        slots[slot_count++] = (struct slot){.id = WIDGET + i, .cell = i * 4};
   }
   g_free(saved);
   for (int i = 0; i < COUNT(defaults); i++)
@@ -301,7 +303,7 @@ static void modify_widget(int id, int op) {
   if (op == WIDGET_REMOVE && i >= DOCK) {
     memmove(slots + i, slots + i + 1, (slot_count - i - 1) * sizeof *slots);
     slot_count--;
-  } else if (op == WIDGET_ADD && i < 0 && slot_count < MAX_SLOTS) {
+  } else if (op == WIDGET_ADD && available(id) && i < 0 && slot_count < MAX_SLOTS) {
     int c = free_cell(desk.sheet * PER_PAGE, true);
     if (c < 0)
       c = free_cell(0, true);
@@ -518,7 +520,7 @@ static void home_advance(int64_t now) {
     if (t >= 1)
       desk.settle = 0;
   }
-  if (desk.entrance && now - desk.entrance >= 360)
+  if (desk.entrance && now - desk.entrance >= 420)
     desk.entrance = 0;
   if (desk.pulse && now - desk.pulse >= 220)
     desk.pulse = 0;

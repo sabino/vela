@@ -12,7 +12,37 @@ static int request_blank(const char *command) {
 #include "../lockscreen-native/lockscreen.c"
 #undef main
 #undef system
+static uint32_t legend_signature(struct screen *s, int64_t t) {
+  cairo_surface_t *image =
+      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 244, 50);
+  cairo_t *cr = cairo_create(image);
+  slider_legend(cr, s, 122, 25, t);
+  cairo_destroy(cr);
+  cairo_surface_flush(image);
+  uint32_t hash = 0;
+  unsigned char *data = cairo_image_surface_get_data(image);
+  for (int k = 0; k < cairo_image_surface_get_stride(image) * 50; k++)
+    hash = hash * 33u + data[k];
+  cairo_surface_destroy(image);
+  return hash;
+}
+static void sweep_test(void) {
+  struct screen s = {.powered = true, .active_at = 200};
+  uint32_t start = legend_signature(&s, 200);
+  assert(start && start != legend_signature(&s, 1125));
+  assert(start == legend_signature(&s, 2760));
+  s.reduce = true;
+  assert(legend_signature(&s, 200) == legend_signature(&s, 1125));
+  s.reduce = false;
+  s.powered = false;
+  assert(legend_signature(&s, 200) == legend_signature(&s, 1125));
+  s.travel = 155;
+  assert(!legend_signature(&s, 1125));
+  cairo_surface_destroy(s.letters);
+}
 int main(void) {
+  inter();
+  sweep_test();
   assert(DEFAULT_VISIBLE_MS == 10000);
   for (int portrait = 0; portrait < 2; portrait++) {
     struct screen s = {.preview = true,

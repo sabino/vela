@@ -1,9 +1,11 @@
 #include <grp.h>
 #include <pwd.h>
+#include <sys/stat.h>
 // The app server is an ordinary user. Only a new request on this connection
 // can propose an operation, and only Vela's local UI can approve a root shell.
 static void action(int id);
 static int lookup(const char *);
+static bool registered(int id);
 static bool game_request(GString *status, const char *id);
 static void launch(const char *, const char *);
 static bool session_lock(void);
@@ -33,6 +35,44 @@ static bool mic_driver(void) {
       strstr(cards, "iPadMiniMic");
   g_free(cards);
   return present;
+}
+// Prime file-backed setup probes before the Wayland loop. Do not reread
+// /etc/passwd or the preferences on every realtime device status request.
+static struct {
+  uid_t uid;
+  gid_t gid;
+  int skills, projects;
+  bool ready, builder, recorder, player;
+} codex_device = {.projects = -1};
+static void codex_device_init(void) {
+  if (codex_device.ready)
+    return;
+  codex_device.ready = true;
+  struct passwd *user = getpwnam("codexmini");
+  if (user && user->pw_uid && user->pw_gid && user->pw_dir &&
+      !strcmp(user->pw_dir, "/home/mini")) {
+    codex_device.uid = user->pw_uid;
+    codex_device.gid = user->pw_gid;
+  }
+  codex_device.skills = skill_count();
+  codex_device.builder = !access("/usr/local/bin/vela-app", X_OK);
+  codex_device.recorder = !access("/usr/bin/arecord", X_OK);
+  codex_device.player = !access("/usr/bin/aplay", X_OK);
+  codex_device.projects = open(VELA_PROJECTS, O_PATH | O_DIRECTORY | O_CLOEXEC);
+}
+// Child only. Linux clears the parent-death signal on a UID or GID
+// change. Re-arm it after dropping all credentials, then check for a
+// concurrent parent exit before touching any user-controlled path.
+static void enter_codex_user(pid_t owner) {
+  uid_t uid = codex_device.uid;
+  gid_t gid = codex_device.gid;
+  if (!uid || !gid || setgroups(0, NULL) || setgid(gid) || setuid(uid) ||
+      getuid() != uid || geteuid() != uid || getgid() != gid ||
+      getegid() != gid || getgroups(0, NULL) != 0 ||
+      prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != owner ||
+      chdir(VELA_PROJECTS))
+    _exit(126);
+  umask(077);
 }
 static J *device_tools(void) {
   return json_tokener_parse(
@@ -76,12 +116,7 @@ static void device_result(J *key, bool ok, const char *text) {
   emit_json(o);
 }
 static void device_clear(void) {
-  if (device.pid > 0) {
-    // Child owns a separate process group. Never signal the desktop.
-    kill(-device.pid, SIGKILL);
-    kill(device.pid, SIGKILL);
-    waitpid(device.pid, NULL, 0);
-  }
+  retire_helper(device.pid, false);
   if (device.fd >= 0)
     close(device.fd);
   if (device.key)
@@ -114,11 +149,12 @@ static void build_app(J *key, const char *op, const char *id,
     device_result(key, false, "Check the action, ID and source.");
     return;
   }
-  struct passwd *user = getpwnam("codexmini");
+  codex_device_init();
   int fd = memfd_create("vela-source", MFD_CLOEXEC), pipefd[2];
-  if (!user || !user->pw_uid || !user->pw_gid || fd < 0 ||
+  if (!helper_room() || !codex_device.uid || !codex_device.gid ||
+      !helper_lift_fd(&fd) ||
       write(fd, source, strlen(source)) != (ssize_t)strlen(source) ||
-      lseek(fd, 0, SEEK_SET) < 0 || pipe2(pipefd, O_CLOEXEC)) {
+      lseek(fd, 0, SEEK_SET) < 0 || !helper_output_pipe(pipefd)) {
     if (fd >= 0)
       close(fd);
     device_result(key, false, "App builder unavailable.");
@@ -126,15 +162,14 @@ static void build_app(J *key, const char *op, const char *id,
   }
   char *env[] = {"HOME=/home/mini", "USER=codexmini", "LANG=C.UTF-8",
                  "PATH=/usr/local/bin:/usr/bin:/bin", NULL};
+  pid_t owner = getpid();
   pid_t child = fork();
   if (!child) {
     if (setsid() < 0 || dup2(fd, 0) < 0 || dup2(pipefd[1], 1) < 0 ||
-        dup2(pipefd[1], 2) < 0 || setgroups(0, NULL) || setgid(user->pw_gid) ||
-        setuid(user->pw_uid) || chdir(VELA_PROJECTS))
+        dup2(pipefd[1], 2) < 0)
       _exit(126);
-#ifdef SYS_close_range
-    syscall(SYS_close_range, 3u, ~0u, 0u);
-#endif
+    helper_close_extra();
+    enter_codex_user(owner);
     signal(SIGPIPE, SIG_DFL);
     execle("/usr/local/bin/vela-app", "vela-app", op, id, (char *)NULL, env);
     _exit(127);
@@ -151,7 +186,6 @@ static void build_app(J *key, const char *op, const char *id,
   device.fd = pipefd[0];
   device.project = true;
   device.expires = ms() + 30000;
-  fcntl(device.fd, F_SETFL, O_NONBLOCK);
   status_line(input ? "Checking the icon, layouts and tests…"
                     : "Reading the app library…");
 }
@@ -175,28 +209,28 @@ static void device_call(J *key, J *p) {
     return;
   }
   if (!strcmp(op, "status")) {
+    codex_device_init();
     tick();
-    prefs();
     GString *s = g_string_new(NULL);
-    g_string_append_printf(s,
-                           "Alpine ARMv7, %dx%d. Battery %s, charging %s, "
-                           "Wi-Fi link %s, brightness %d%%, auto-lock %ds, "
-                           "locked sleep %ds, double tap %s. Skills %d/4, "
-                           "microphone card %s, workspace test %s. Open IDs:",
-                           W, H, pct(), charging ? "yes" : "no",
-                           connected ? "up" : "down", bright * 100 / blmax,
-                           auto_sec, sleep_sec, dtw ? "on" : "off",
-                           skill_count(), mic_driver() ? "detected" : "absent",
-                           shell_check > 0   ? "passed"
-                           : shell_check < 0 ? "failed"
-                                             : "not run");
+    g_string_append_printf(
+        s,
+        "Alpine ARMv7, %dx%d. Battery %s, charging %s, "
+        "Wi-Fi link %s, brightness %d%%, auto-lock %ds, "
+        "locked sleep %ds, double tap %s. Skills %d/4, "
+        "microphone card %s, workspace test %s. Open IDs:",
+        W, H, pct(), charging ? "yes" : "no", connected ? "up" : "down",
+        bright * 100 / MAX(1, blmax), auto_sec, sleep_sec, dtw ? "on" : "off",
+        codex_device.skills, mic_driver() ? "detected" : "absent",
+        shell_check > 0   ? "passed"
+        : shell_check < 0 ? "failed"
+                          : "not run");
     struct statvfs fs;
-    if (!statvfs(VELA_PROJECTS, &fs))
+    if (codex_device.projects >= 0 && !fstatvfs(codex_device.projects, &fs))
       g_string_append_printf(s, " (Projects volume has %llu MiB available)",
                              (unsigned long long)fs.f_bavail * fs.f_frsize /
                                  (1024 * 1024));
     for (int i = 0; i < COUNT(ids); i++)
-      if (i != CAMERA && i != MAGNIFIER &&
+      if (registered(i) && i != CAMERA && i != MAGNIFIER &&
           (i < CONVERT || i > TRIO || installed[i - CONVERT]))
         g_string_append_printf(s, " %s", ids[i]);
     game_request(s, NULL);
@@ -220,7 +254,7 @@ static void device_call(J *key, J *p) {
                     "Submitted launch to Vela. Check the window before "
                     "claiming visual success.");
       launch("vela-open", value + 3);
-    } else if (id >= 0 && id < COUNT(ids) &&
+    } else if (id >= 0 && id < COUNT(ids) && registered(id) &&
                (id < CONVERT || id > TRIO || installed[id - CONVERT])) {
       device_result(key, true, fmt("Opening %s.", names[id]));
       action(id);
@@ -255,7 +289,7 @@ static void device_allow(void) {
     return;
   }
   int pipefd[2];
-  if (pipe2(pipefd, O_CLOEXEC)) {
+  if (!helper_room() || !helper_output_pipe(pipefd)) {
     device_cancel();
     return;
   }
@@ -268,17 +302,17 @@ static void device_allow(void) {
       "XDG_RUNTIME_DIR=/tmp/xdg-0",
       "WAYLAND_DISPLAY=wayland-0",
       NULL};
+  pid_t owner = getpid();
   pid_t child = fork();
   if (!child) {
-    if (setsid() < 0 || chdir("/") || dup2(pipefd[1], 1) < 0 ||
+    if (setsid() < 0 || prctl(PR_SET_PDEATHSIG, SIGKILL) ||
+        getppid() != owner || chdir("/") || dup2(pipefd[1], 1) < 0 ||
         dup2(pipefd[1], 2) < 0)
       _exit(126);
     int null = open("/dev/null", O_RDONLY);
     if (null < 0 || dup2(null, 0) < 0)
       _exit(126);
-#ifdef SYS_close_range
-    syscall(SYS_close_range, 3u, ~0u, 0u);
-#endif
+    helper_close_extra();
     signal(SIGPIPE, SIG_DFL);
     execle("/bin/sh", "sh", "-c", device.command, (char *)NULL, env);
     _exit(127);
@@ -291,7 +325,6 @@ static void device_allow(void) {
   }
   device.fd = pipefd[0];
   device.pid = child;
-  fcntl(device.fd, F_SETFL, O_NONBLOCK);
   device.expires = ms() + 30000;
   status_line("Running the approved command…");
 }

@@ -23,6 +23,18 @@ static void icon_vector(int id, double x, double y, double size) {
     entry_icon(id, night);
   else
     switch (id) {
+    case TASKS: {
+      grad(-40, -40, 80, 80, 19, night ? 0x213337 : 0x305762, 0x06161f);
+      for (int j = -2; j <= 2; ++j) {
+        line(j * 11, -25, j * 11, 25, 1, 0x9bdddc, .19);
+        line(-26, j * 11, 26, j * 11, 1, 0x9bdddc, .19);
+      }
+      double plot[] = {-31, 5, -21, 5,  -13, -5, -7, 15, 3,
+                       -22, 9, 0,   18, -3,  24, 5,  31, 5};
+      for (int i = 2; i < COUNT(plot); i += 2)
+        line(plot[i - 2], plot[i - 1], plot[i], plot[i + 1], 4, 0x42f5bb, 1);
+      break;
+    }
     case FREEFORM:
       if (!night)
         grad(-40, -40, 80, 80, 19, 0xfafcff, 0xe2e6ea);
@@ -437,7 +449,7 @@ static void icon_vector(int id, double x, double y, double size) {
   cairo_restore(g);
   fixed_art = previous_art;
 }
-static void icon(int id, double x, double y, double size) {
+static void draw_icon(int id, double x, double y, double size) {
   if (icon_mode < 3) {
     icon_vector(id, x, y, size);
     return;
@@ -478,6 +490,66 @@ static void icon(int id, double x, double y, double size) {
   cairo_paint(g);
   cairo_restore(g);
   cairo_surface_destroy(img);
+}
+// Decode each installed icon once per catalog and appearance. A typical
+// P105 catalog fits in this bounded cache, even during a Store gesture.
+struct installed_icon {
+  int id, style, generation;
+  unsigned used;
+  cairo_surface_t *image;
+};
+static struct installed_icon app_art[32];
+static void clear_app_art(void) {
+  for (int i = 0; i < COUNT(app_art); ++i) {
+    if (app_art[i].image)
+      cairo_surface_destroy(app_art[i].image);
+    app_art[i] = (struct installed_icon){0};
+  }
+}
+static void icon(int id, double x, double y, double size) {
+  if (id < EXTERNAL || id >= EXTERNAL + catalog_count) {
+    draw_icon(id, x, y, size);
+    return;
+  }
+  static unsigned order;
+  int style = icon_mode * 256 + tint_index * 4 + dark * 2 + opaque_glass;
+  struct installed_icon *item = app_art;
+  bool found = false;
+  for (int i = 0; i < COUNT(app_art); ++i) {
+    struct installed_icon *a = app_art + i;
+    if (a->id == id && a->style == style &&
+        a->generation == catalog_generation && a->image) {
+      item = a;
+      found = true;
+      break;
+    }
+    if (a->used < item->used)
+      item = a;
+  }
+  if (!found) {
+    if (item->image)
+      cairo_surface_destroy(item->image);
+    *item = (struct installed_icon){
+        .id = id,
+        .style = style,
+        .generation = catalog_generation,
+        .image = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 88, 88)};
+    cairo_t *parent = g;
+    g = cairo_create(item->image);
+    cairo_set_line_cap(g, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(g, CAIRO_LINE_JOIN_ROUND);
+    draw_icon(id, 44, 44, 80);
+    cairo_destroy(g);
+    g = parent;
+  }
+  item->used = ++order;
+  cairo_save(g);
+  cairo_translate(g, x, y);
+  cairo_scale(g, size / 80., size / 80.);
+  cairo_set_source_surface(g, item->image, -44, -44);
+  cairo_pattern_set_filter(cairo_get_source(g), CAIRO_FILTER_BILINEAR);
+  cairo_paint(g);
+  cairo_restore(g);
 }
 static void tile(int id, double x, double y, double a) {
   icon(id, x, y, a);

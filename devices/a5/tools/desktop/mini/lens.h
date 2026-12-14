@@ -53,7 +53,7 @@ static void camera_begin(void) {
   camera_end();
   if (offline || locked || covered || panel)
     return;
-  if (num(pref("camera-disabled"), 0)) {
+  if (camera_prefs.disabled) {
     message("Allow Camera in Privacy & Security.");
     return;
   }

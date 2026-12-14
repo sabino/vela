@@ -38,7 +38,9 @@ static const struct section_entry topics[] = {
     {CAMERA_SETTINGS, "Camera", CAMERA, "mirror video grid", 0},
     {CALENDAR_SETTINGS, "Calendar", CALENDAR, "week start monday sunday", 0},
     {APPLICATIONS, "Apps", APPS, "installed applications", 0},
-    {DEVELOPER, "Developer", TERMINAL, "sdk build test workspace", 12},
+    {SERVICES, "Services", TASKS,
+     "startup processes background task manager daemons", 12},
+    {DEVELOPER, "Developer", TERMINAL, "sdk build test workspace", 0},
     {APPS, "Desktop", FILES, "labwc catacomb boot session", 0},
     {STORAGE, "iPad Storage", FILES, "space capacity", 0},
     {INFO, "About", INFO, "iPad mini model system version power shut down", 0}};
@@ -190,7 +192,6 @@ static void prepare_rail(void) {
 }
 static void menu_targets(void) {
   int side = side_width(), limit = H - RAIL_FOOT;
-  hit(HOME, side - 65, 25, 51, 51);
   hit(SET_SEARCH, 26, 90, side - 42, 44);
   for (int i = 0; i < COUNT(topics); i++) {
     int y = RAIL_TOP + row_pos(i) - settings_offset;
@@ -231,7 +232,9 @@ static void software_menu(void) {
   cairo_clip(g);
   cairo_set_source_surface(g, rail.image, RAIL_LEFT,
                            RAIL_TOP - settings_offset);
-  cairo_paint(g);
+  cairo_rectangle(g, RAIL_LEFT, RAIL_TOP, rail.w,
+                  MIN(height, rail_height() - settings_offset));
+  cairo_fill(g);
   if (y + 52 > RAIL_TOP && y < H - RAIL_FOOT) {
     cairo_set_source_surface(g, rail.image, RAIL_LEFT, y - rail_height() - 2);
     cairo_rectangle(g, RAIL_LEFT, y + 2, rail.w, 48);
@@ -244,9 +247,7 @@ static void software_menu(void) {
 static void settings_sidebar(void) {
   int side = side_width();
   box(12, 11, side - 14, H - 27, 29, rail_color(), 1);
-  txt(32, 52, 30, 730, INK, L, side - 93, "Settings");
-  box(side - 58, 30, 41, 41, 21, dark ? 0x303034 : 0xeeeef1, 1);
-  chevron(side - 39, 50, -1, lettering(INK));
+  txt(32, 52, 30, 730, INK, L, side - 56, "Settings");
   box(26, 90, side - 42, 44, 22, dark ? 0x333335 : 0xeeeef2, 1);
   ring(48, 110, 7.3, 1.9, 1, lettering(MUTED), 1);
   line(53, 116, 59, 122, 2, lettering(MUTED), 1);

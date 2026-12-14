@@ -4,7 +4,7 @@ static struct {
   int mic, speaker, serial, level;
   GPid rec, play;
   bool active, muted;
-  int64_t speaking_until;
+  int64_t speaking_until, mic_due, output_due;
   GString *sound, *pcm;
   char transcript[512];
 } voice = {.mic = -1, .speaker = -1};
@@ -19,13 +19,26 @@ static void close_audio_pipe(int *fd, GPid *pid) {
   *fd = -1;
   *pid = 0;
 }
+// The video recorder/player use close_audio_pipe on their own worker.
+// Live Voice must return to the Wayland caller without joining a child.
+static void stop_voice_pipe(int *fd, GPid *pid) {
+  if (*fd >= 0)
+    close(*fd);
+  *fd = -1;
+  retire_helper(*pid, false);
+  *pid = 0;
+}
 static void end_voice(void) {
-  close_audio_pipe(&voice.mic, &voice.rec);
-  close_audio_pipe(&voice.speaker, &voice.play);
-  if (voice.sound)
+  stop_voice_pipe(&voice.mic, &voice.rec);
+  stop_voice_pipe(&voice.speaker, &voice.play);
+  if (voice.sound) {
+    explicit_bzero(voice.sound->str, voice.sound->len);
     g_string_free(voice.sound, TRUE);
-  if (voice.pcm)
+  }
+  if (voice.pcm) {
+    explicit_bzero(voice.pcm->str, voice.pcm->len);
     g_string_free(voice.pcm, TRUE);
+  }
   memset(&voice, 0, sizeof voice);
   voice.mic = voice.speaker = -1;
 }
@@ -50,6 +63,9 @@ static bool pcm_pipe(bool capture, GPid *child, int *fd, bool video) {
                                    : "--buffer-time=120000",
                   video ? "--period-time=20000" : NULL,
                   NULL};
+  if (!video)
+    return launch_helper(args, capture ? NULL : fd, capture ? fd : NULL, child,
+                         false, capture);
   if (!g_spawn_async_with_pipes(NULL, args, NULL,
                                 G_SPAWN_STDERR_TO_DEV_NULL |
                                     G_SPAWN_CLOEXEC_PIPES |
@@ -63,6 +79,10 @@ static bool pcm_pipe(bool capture, GPid *child, int *fd, bool video) {
   return false;
 }
 static bool open_audio_pipe(bool capture) {
+  if (!foreground_chat() || panel || mic_disabled || chat.task != LIVE_VOICE)
+    return false;
+  if (capture)
+    voice.mic_due = ms() + 6500;
   return pcm_pipe(capture, capture ? &voice.rec : &voice.play,
                   capture ? &voice.mic : &voice.speaker, false);
 }
@@ -70,16 +90,23 @@ static void realtime_start(void) {
   J *p = obj(), *transport = obj();
   put_s(p, "threadId", chat.thread);
   put_s(p, "outputModality", "audio");
+  // Starting a fresh voice conversation should not enumerate recent threads
+  // or walk the home directory. A resumed conversation keeps its context.
+  if (chat.temporary_voice)
+    json_object_object_add(p, "includeStartupContext",
+                           json_object_new_boolean(false));
   put_s(transport, "type", "websocket");
   json_object_object_add(p, "transport", transport);
   request(6, "thread/realtime/start", p);
+  chat.deadline = MIN(chat.deadline, ms() + 25000);
   status_line("Connecting voice…");
 }
 static void mic_toggle(void) {
   if (!voice.active || !foreground_chat())
     return;
   if (!voice.muted) {
-    close_audio_pipe(&voice.mic, &voice.rec);
+    stop_voice_pipe(&voice.mic, &voice.rec);
+    explicit_bzero(voice.pcm->str, voice.pcm->len);
     g_string_truncate(voice.pcm, 0);
     voice.muted = true;
     status_line("Microphone off.");
@@ -92,7 +119,7 @@ static void mic_toggle(void) {
 static void live_io(short in, short out) {
   if (!voice.active)
     return;
-  if (!foreground_chat()) {
+  if (!foreground_chat() || panel || mic_disabled) {
     disconnect_chat("Voice ended.");
     return;
   }
@@ -108,6 +135,7 @@ static void live_io(short in, short out) {
     ssize_t n = write(voice.speaker, voice.sound->str, voice.sound->len);
     if (n > 0) {
       g_string_erase(voice.sound, 0, n);
+      voice.output_due = voice.sound->len ? ms() + 5000 : 0;
       voice.speaking_until = MAX(ms(), voice.speaking_until) + (n + 47) / 48;
     } else if (n < 0 && errno != EAGAIN && errno != EINTR) {
       disconnect_chat("Playback failed.");
@@ -124,6 +152,7 @@ static void live_io(short in, short out) {
     disconnect_chat("Microphone disconnected.");
     return;
   }
+  voice.mic_due = ms() + 5000;
   if (voice.sound->len || ms() < voice.speaking_until + 180 || device.key)
     memset(chunk, 0, n); // Maintain the remote clock without acoustic feedback.
   g_string_append_len(voice.pcm, (char *)chunk, n);
@@ -137,7 +166,10 @@ static void live_io(short in, short out) {
   int peak = 0;
   for (int i = 0; i < 2400; i++)
     peak = MAX(peak, abs(chunk[i]));
-  voice.level = MIN(28, peak / 270);
+  int level = MIN(28, peak / 270);
+  bool changed = abs(voice.level - level) > 1 || (!level && voice.level);
+  if (changed)
+    voice.level = level;
   J *p = obj(), *audio = obj();
   char *data = g_base64_encode((guchar *)chunk, sizeof chunk);
   put_s(audio, "data", data);
@@ -149,15 +181,23 @@ static void live_io(short in, short out) {
   put_s(p, "threadId", chat.thread);
   json_object_object_add(p, "audio", audio);
   request(100 + (voice.serial++), "thread/realtime/appendAudio", p);
-  dirty = true;
+  if (changed && !reduce)
+    stream_paint(false);
 }
 static void realtime_event(const char *method, J *params) {
   if (!strcmp(method, "thread/realtime/started") && !voice.active) {
-    if (!foreground_chat() || !open_audio_pipe(false) ||
-        !open_audio_pipe(true)) {
+    long available = available_memory_kib();
+    if (available >= 0 && available < 32 * 1024) {
+      disconnect_chat("Not enough free memory for audio. Try again later.");
+      return;
+    }
+    if (!foreground_chat() || panel || mic_disabled ||
+        chat.view != RECORD_INFO || ms() >= chat.deadline ||
+        !open_audio_pipe(false) || !open_audio_pipe(true)) {
       disconnect_chat("Audio unavailable. Check ALSA.");
       return;
     }
+    chat.deadline = ms() + 120000;
     voice.active = true;
     voice.sound = g_string_new(NULL);
     voice.pcm = g_string_new(NULL);
@@ -178,11 +218,19 @@ static void realtime_event(const char *method, J *params) {
       disconnect_chat("Playback could not keep up.");
       return;
     }
-    if (n)
+    if (n) {
+      if (!voice.sound->len) {
+        voice.output_due = ms() + 5000;
+        if (ms() >= voice.speaking_until)
+          dirty = true;
+      }
       g_string_append_len(voice.sound, (char *)data, n);
+    }
     g_free(data);
   } else if (!strcmp(method, "thread/realtime/transcript/done")) {
     safe_text(voice.transcript, sizeof voice.transcript, str(params, "text"));
+    if (chat.temporary_voice && *voice.transcript)
+      safe_text(chat.voice_note, sizeof chat.voice_note, voice.transcript);
     dirty = true;
   } else if (!strcmp(method, "thread/realtime/error")) {
     disconnect_chat(

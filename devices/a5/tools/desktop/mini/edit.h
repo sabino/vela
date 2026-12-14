@@ -59,7 +59,9 @@ static void editor(void) {
                             : "Enter 3 to 300 seconds.");
   keypad();
 }
+static unsigned editor_revision;
 static void start_edit(void) {
+  ++editor_revision;
   edit = page == NOTES ? NOTES : NAME;
   reset_keys();
   g_strlcpy(input, edit == NAME ? owner : notes[book], sizeof input);
@@ -69,6 +71,7 @@ static void join_password(void);
 static void finish_query(void);
 static void voice_keyboard(void);
 static void cancel_edit(void) {
+  ++editor_revision;
   explicit_bzero(input, sizeof input);
   reset_keys();
   edit = 0;
@@ -163,30 +166,16 @@ static void add(const char *s) {
     shift = false;
 }
 static void remember_key(void) {
+  ++editor_revision;
   if (edit == PASSWORD)
     return;
   g_strlcpy(undo_text, input, sizeof undo_text);
   can_undo = true;
   can_redo = false;
 }
-static void paste_key(void) {
-  if (offline)
-    return;
-  char data[4097] = {0};
-  FILE *p = popen("/usr/bin/timeout 1 /usr/bin/wl-paste --no-newline --type "
-                  "text 2>/dev/null",
-                  "r");
-  if (!p)
-    return;
-  size_t n = fread(data, 1, sizeof data - 1, p);
-  if (pclose(p) == 0 && n && g_utf8_validate(data, n, NULL)) {
-    remember_key();
-    add(data);
-  } else
-    message("No text on the clipboard.");
-  explicit_bzero(data, sizeof data);
-}
+static void paste_key(void);
 static void edit_key(int i) {
+  ++editor_revision;
   if (i == K_CAPS - EDIT) {
     shift = false;
     caps_lock = !caps_lock;

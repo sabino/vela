@@ -1,6 +1,7 @@
 // Vela Web. A single ephemeral web view. The launcher connects to the current
 // Wayland seat and drops privileges before loading any WebKit code.
 #define _GNU_SOURCE
+#include "style.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -9,7 +10,6 @@
 #include <pwd.h>
 #include <signal.h>
 #include <stdbool.h>
-#include "style.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -102,45 +102,7 @@ static void control(GtkWidget *bar, const char *name, int key) {
   g_signal_connect(b, "clicked", G_CALLBACK(navigate), GINT_TO_POINTER(key));
   gtk_box_pack_start(GTK_BOX(bar), b, FALSE, FALSE, 0);
 }
-#include "seat.h"
-static void user_seat(void) {
-  if (geteuid())
-    return;
-  struct passwd *user = getpwnam("velaweb");
-  if (!user)
-    exit(2);
-  uid_t uid = user->pw_uid;
-  gid_t gid = user->pw_gid;
-  int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-  const char *dir = getenv("XDG_RUNTIME_DIR") ?: "/tmp/xdg-0";
-  const char *name = getenv("WAYLAND_DISPLAY") ?: "wayland-0";
-  struct sockaddr_un path = {.sun_family = AF_UNIX};
-  if (*name == '/' ||
-      snprintf(path.sun_path, sizeof path.sun_path, "%s/%s", dir, name) >=
-          (int)sizeof path.sun_path ||
-      fd < 0 || connect(fd, (void *)&path, sizeof path))
-    exit(2);
-  int spare[SPARES];
-  for (int i = 0; i < SPARES; i++) {
-    spare[i] = socket(AF_UNIX, SOCK_CLOEXEC | SOCK_STREAM, 0);
-    if (spare[i] < 0 || connect(spare[i], (void *)&path, sizeof path))
-      exit(2);
-  }
-  if (!uid || !gid || setgroups(0, NULL) || setgid(gid) || setuid(uid))
-    exit(2);
-  umask(077);
-  clearenv();
-  char buf[24];
-  snprintf(buf, sizeof buf, "%d", fd);
-  setenv("WAYLAND_SOCKET", buf, 1);
-  setenv("GDK_BACKEND", "wayland", 1);
-  setenv("LANG", "C.UTF-8", 1);
-  setenv("PATH", "/usr/bin:/bin", 1);
-  setenv("HOME", "/home/velaweb", 1);
-  web_seat(fd, spare);
-  if (chdir("/home/velaweb") || (mkdir(".run", 0700) < 0 && errno != EEXIST))
-    exit(2);
-}
+#include "browser-seat.h"
 int main(int argc, char **argv) {
   int preview = argc > 1 && !strcmp(argv[1], "preview");
   int maps = argc > 1 && !strcmp(argv[1], "maps");

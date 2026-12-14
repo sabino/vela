@@ -244,8 +244,7 @@ static void files_view(void) {
   int side = MIN(300, W * .34), x = side + 28, w = W - x - 26;
   box(0, 0, W, H, 0, WHITE, 1);
   box(12, 10, side - 13, H - 24, 27, BG, 1);
-  txt(35, 54, 31, 705, INK, L, side - 122, reading ? "Books" : "Files");
-  button(HOME, side - 101, 30, 83, 45, WHITE, BLUE, "Done");
+  txt(35, 54, 31, 705, INK, L, side - 60, reading ? "Books" : "Files");
   txt(36, 126, 17, 610, MUTED, L, side - 47, "On My iPad");
   int count = reading ? 3 : COUNT(shelves);
   for (int j = 0; j < count; j++) {
@@ -263,7 +262,7 @@ static void files_view(void) {
       files.depth ? files.names[files.depth - 1] : shelves[files.place]);
   button(DOC_REFRESH, W - 128, 31, 98, 46, BG, BLUE, "Refresh");
   if (files.depth)
-    button(DOC_PARENT, x, 98, 103, 46, BG, BLUE, "‹  Back");
+    button(DOC_PARENT, x, 98, 113, 46, BG, BLUE, "↑  Folder");
   txt(x + w - 8, 121, 16, 520, MUTED, R, w - 133, fmt("%d items", files.count));
   if (!files.count) {
     icon(page, x + w / 2, H * .42, 84);

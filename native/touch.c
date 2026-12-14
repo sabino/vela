@@ -287,24 +287,15 @@ static void show(void) {
   GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_title(GTK_WINDOW(win), tile.title);
   gtk_window_maximize(GTK_WINDOW(win));
-  GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0),
-            *canvas = gtk_drawing_area_new();
-  GtkWidget *bar = gtk_header_bar_new(),
-            *done = gtk_button_new_with_label("Done");
-  gtk_widget_set_size_request(done, 96, 46);
-  gtk_style_context_add_class(gtk_widget_get_style_context(done),
-                              "suggested-action");
-  gtk_header_bar_set_title(GTK_HEADER_BAR(bar), tile.title);
-  gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), done);
-  gtk_container_add(GTK_CONTAINER(win), box);
-  gtk_window_set_titlebar(GTK_WINDOW(win), bar);
-  gtk_box_pack_start(GTK_BOX(box), canvas, TRUE, TRUE, 0);
+  // The system bar, Home button and edge gestures own navigation.
+  // Leave the entire work area to the app, including its own title.
+  gtk_window_set_decorated(GTK_WINDOW(win), FALSE);
+  GtkWidget *canvas = gtk_drawing_area_new();
+  gtk_container_add(GTK_CONTAINER(win), canvas);
   gtk_widget_add_events(canvas,
                         GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
   g_signal_connect(canvas, "draw", G_CALLBACK(draw), NULL);
   g_signal_connect(canvas, "button-release-event", G_CALLBACK(tap), NULL);
-  g_signal_connect_swapped(done, "clicked", G_CALLBACK(gtk_widget_destroy),
-                           win);
   g_signal_connect(win, "destroy", G_CALLBACK(gtk_main_quit), NULL);
   app_canvas = canvas;
   g_object_add_weak_pointer(G_OBJECT(canvas), (gpointer *)&app_canvas);

@@ -7,15 +7,25 @@ static struct {
   int stamp;
   int64_t at, deadline, snap, flash;
   cairo_surface_t *last;
+  char latest[230];
+  time_t latest_at;
+  bool latest_video;
 } cam = {.dev = {.fd = -1}};
 struct media_file {
   char name[230];
   time_t time;
   bool movie, fav;
+  int seconds;
+  uint64_t bytes;
 };
 static struct {
   int count, offset, index, album, turn, frame;
-  bool zoom, info, playing;
+  bool zoom, info, playing, immersive, opening, loading, from_camera,
+      open_latest;
+  int duration, pixels_w, pixels_h;
+  uint64_t size;
+  unsigned epoch;
+  bool tried[20];
   int64_t next;
   struct media_file *files;
   cairo_surface_t *image, *thumb[20];
@@ -116,23 +126,30 @@ static cairo_surface_t *camera_pixels(cairo_surface_t *src, int r, bool flip,
   cairo_surface_mark_dirty(out);
   return out;
 }
+static int capture_fd(const char *name);
 #include "playback.h"
 #include "recorder.h"
 
 #include "lens.h"
+static void warm_library(void);
+static bool camera_returning;
 static void media_enter(int id) {
   if (id == CAMERA || id == MAGNIFIER) {
     *notice = 0;
-    cam.grid = num(pref("camera-grid"), 0);
-    cam.mirror = num(pref("camera-mirror"), 0);
-    cam.boost = !num(pref("camera-raw-audio"), 0);
-    cam.auto_rate = num(pref("camera-auto-rate"), 0);
-    cam.fast = !low_power && num(pref("camera-fps"), CLIP_FPS) == CLIP_HIGH_FPS;
-    cam.turn = 0;
-    cam.video = false;
-    cam.lens = 0;
-    cam.zoom = id == MAGNIFIER ? 1 : 0;
+    cam.grid = camera_prefs.grid;
+    cam.mirror = camera_prefs.mirror;
+    cam.boost = camera_prefs.boost;
+    cam.auto_rate = camera_prefs.auto_rate;
+    cam.fast = !low_power && camera_prefs.fast;
+    if (!camera_returning) {
+      cam.turn = 0;
+      cam.video = false;
+      cam.lens = 0;
+      cam.zoom = id == MAGNIFIER ? 1 : 0;
+    }
     camera_begin();
+    if (id == CAMERA && !offline)
+      warm_library();
   }
 }
 static void camera_shutter(void) {
@@ -148,12 +165,6 @@ static void camera_shutter(void) {
   }
   if (save_photo(cam.dev.buf)) {
     cam.flash = ms() + 145;
-    discard(&cam.last);
-    cam.last = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 64, 64);
-    cairo_t *cr = cairo_create(cam.last);
-    paint_crop(cr, cam.dev.buf, 0, 0, 64, 64, lens_rotation(),
-               cam.lens && cam.mirror, 1 << cam.zoom, true);
-    cairo_destroy(cr);
     dirty = true;
   }
 }
@@ -195,10 +206,7 @@ static void camera_pump(int64_t now) {
 struct view_box {
   int x, y, w, h;
 };
-static struct view_box lens_area(void) {
-  return H > W ? (struct view_box){0, 79, W, H - 253}
-               : (struct view_box){14, 13, W - 160, H - 26};
-}
+static struct view_box lens_area(void) { return (struct view_box){0, 0, W, H}; }
 static void clear_view_box(void) {
   cairo_set_operator(g, CAIRO_OPERATOR_CLEAR);
   cairo_paint(g);
@@ -218,125 +226,7 @@ static void camera_counter(int cx, int cy) {
   txt(cx + 16, cy, 19, 660, WHITE, C, 84,
       fmt("%02d:%02d", seconds / 60, seconds % 60));
 }
-static void camera_view(void) {
-  bool prev = fixed_art;
-  fixed_art = true;
-  bool ready = cam.dev.frames > 0, recording = recording_clip();
-  bool tall = H > W;
-  struct view_box area = lens_area();
-  int x = area.x, y = area.y, w = area.w, h = area.h;
-  int cx = tall ? W / 2 : W - 75, cy = tall ? H - 76 : H / 2;
-  box(0, 0, W, H, 0, 0x000000, 1);
-  box(x, y, w, h, 18, 0x151517, 1);
-  cairo_save(g);
-  path(x, y, w, h, 18);
-  cairo_clip(g);
-  if (ready && media_layer)
-    clear_view_box();
-  else if (ready)
-    paint_crop(g, cam.dev.buf, x, y, w, h, lens_rotation(), cam.lens,
-               1 << cam.zoom, false);
-  if (cam.grid && ready)
-    for (int i = 1; i <= 2; i++) {
-      line(x + w * i / 3, y, x + w * i / 3, y + h, 1, WHITE, .39);
-      line(x, y + h * i / 3, x + w, y + h * i / 3, 1, WHITE, .39);
-    }
-  if (cam.flash > ms())
-    box(x, y, w, h, 0, WHITE, .75);
-  cairo_restore(g);
-  if (!ready) {
-    txt(x + w / 2, y + h / 2 - 35, 27, 620, WHITE, C, w - 64,
-        offline      ? "Camera preview"
-        : cam.active ? "Starting camera…"
-                     : "Camera paused");
-    if (!cam.active)
-      button(CAM_START, x + w / 2 - 83, y + h / 2 + 8, 166, 50, 0x343438, WHITE,
-             offline ? "Use on iPad" : "Resume");
-  }
-  if (!recording) {
-    int t = tall ? 15 : 28;
-    button(HOME, 27, t, 93, 45, 0x2c2c2f, WHITE, "Done");
-    int left = tall ? W - 365 : W - 517;
-    if (cam.video && left >= 240)
-      button(VIDEO_RATE, left - 110, t, 100, 45, 0x2c2c2f,
-             cam.fast ? 0xffd419 : WHITE, fmt("%d FPS", movie_rate(cam.fast)));
-    button(GRID_LINES, left, t, 90, 45, 0x2c2c2f, cam.grid ? 0xffd419 : WHITE,
-           "Grid");
-    button(ROTATE_LENS, left + 99, t, 105, 45, 0x2c2c2f, WHITE, "Rotate");
-    button(TIMER_MODE, left + 214, t, 119, 45, 0x2c2c2f,
-           cam.timer ? 0xffd419 : WHITE,
-           cam.timer ? fmt("Timer  %ds", cam.timer) : "Timer off");
-  }
-  if (cam.snap)
-    txt(x + w / 2, y + h / 2, 106, 600, WHITE, C, w - 30,
-        fmt("%d", (int)MAX(1, (cam.snap - ms() + 999) / 1000)));
-  if (recording && !media_layer)
-    camera_counter(x + w / 2, y + 39);
-  int top = y + h - 68;
-  dot(x + w / 2, top, 23, 0x121214, .72);
-  txt(x + w / 2, top, 17, 690, 0xffd417, C, 46, fmt("%d×", 1 << cam.zoom));
-  hit(ZOOM, x + w / 2 - 26, top - 26, 52, 52);
-  if (!recording && page == CAMERA) {
-    int mx = tall ? W / 2 : cx, my = tall ? H - 148 : cy - 98;
-    if (tall) {
-      txt(mx - 54, my, 15, 640, cam.video ? WHITE : 0xffd423, C, 96, "PHOTO");
-      hit(PHOTO_MODE, mx - 105, my - 23, 102, 46);
-      txt(mx + 54, my, 15, 640, cam.video ? 0xffd423 : WHITE, C, 96, "VIDEO");
-      hit(VIDEO_MODE, mx + 3, my - 23, 102, 46);
-    } else {
-      txt(mx, my, 15, 640, cam.video ? WHITE : 0xffd423, C, 119, "PHOTO");
-      hit(PHOTO_MODE, mx - 57, my - 22, 114, 44);
-      txt(mx, my - 52, 15, 640, cam.video ? 0xffd423 : WHITE, C, 119, "VIDEO");
-      hit(VIDEO_MODE, mx - 57, my - 74, 114, 44);
-    }
-  }
-  if (cam.video) {
-    int bw = recording ? 164 : 286;
-    box(x + w / 2 - bw / 2, y + h - 37, bw, 30, 15, 0x101014, .7);
-    txt(x + w / 2, y + h - 22, 14, 520, WHITE, C, bw - 18,
-        movie && !recording ? "Saving video…"
-        : mic_disabled      ? "Allow Microphone in Settings"
-        : recording         ? "Recording audio"
-        : cam.fast          ? "Audio on   ·   30 fps   ·   28 MiB limit"
-                            : "Audio on   ·   Up to 60 seconds");
-  }
-  if (recording)
-    box(cx - 16, cy - 16, 32, 32, 7, 0xff3b30, 1);
-  else
-    dot(cx, cy, 34, cam.video ? 0xff3b30 : WHITE, ready ? 1 : .35);
-  ring(cx, cy, 40, 4, 1, WHITE, .96);
-  if (ready)
-    hit(SHUTTER, cx - 47, cy - 47, 94, 94);
-  if (!recording) {
-    int bx = tall ? W - 70 : cx, by = tall ? cy : H - 69;
-    dot(bx, by, 30, 0x2c2c2e, 1);
-    for (int j = 0; j < 2; j++) {
-      int sign = j ? -1 : 1;
-      cairo_new_sub_path(g);
-      cairo_arc(g, bx, by, 13, j * M_PI + .23, j * M_PI + 2.75);
-      src(WHITE, 1);
-      cairo_set_line_width(g, 2.5);
-      cairo_stroke(g);
-      line(bx - 12 * sign, by + 5 * sign, bx - 4 * sign, by + 7 * sign, 2.3,
-           WHITE, 1);
-      line(bx - 12 * sign, by + 5 * sign, bx - 15 * sign, by + 12 * sign, 2.3,
-           WHITE, 1);
-    }
-    hit(LENS, bx - 34, by - 34, 68, 68);
-    int ax = tall ? 66 : cx, ay = tall ? cy : 77;
-    if (cam.last) {
-      cairo_save(g);
-      path(ax - 28, ay - 28, 56, 56, 11);
-      cairo_clip(g);
-      paint_crop(g, cam.last, ax - 28, ay - 28, 56, 56, 0, false, 1, true);
-      cairo_restore(g);
-    } else
-      icon(PHOTOS, ax, ay, 53);
-    hit(VIEW_PHOTOS, ax - 33, ay - 33, 66, 66);
-  }
-  fixed_art = prev;
-}
-
+#include "camera-ui.h"
 static int by_recent(const void *aa, const void *bb) {
   const struct media_file *a = aa, *b = bb;
   return a->time < b->time   ? 1
@@ -350,38 +240,38 @@ static void release_photos(void) {
   pause_movie();
   media_frame = false;
   photos.cache_from = -1;
+  memset(photos.tried, 0, sizeof photos.tried);
 }
 static void leave_media(void) {
   camera_end();
-  discard(&cam.last);
   release_photos();
+  photos.epoch++;
+  photos.index = -1;
+  photos.immersive = photos.loading = photos.opening = false;
   g_clear_pointer(&photos.files, g_free);
   photos.count = 0;
 }
-static char *mark_path(const char *name) {
+static char *library_mark(const char *root, const char *name) {
   char *hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, name, -1);
-  char *p = g_strconcat(picture_dir(), "/.favorite-", hash, NULL);
+  char *p = g_strconcat(root, "/.favorite-", hash, NULL);
   g_free(hash);
   return p;
 }
-static void scan_photos(void) {
-  release_photos();
-  g_clear_pointer(&photos.files, g_free);
-  photos.count = 0;
-  photos.index = -1;
-  const char *root = picture_dir();
+static struct media_file *read_library(const char *root, int album,
+                                       int *count) {
+  *count = 0;
   if (!root)
-    return;
-  char *dir = g_build_filename(
-      root, photos.album == 2 ? ".Recently Deleted" : "", NULL);
+    return NULL;
+  char *dir =
+      g_build_filename(root, album == 2 ? ".Recently Deleted" : "", NULL);
   int fd = open(dir, O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
   g_free(dir);
   if (fd < 0)
-    return;
+    return NULL;
   DIR *d = fdopendir(fd);
   if (!d) {
     close(fd);
-    return;
+    return NULL;
   }
   GArray *a = g_array_new(FALSE, FALSE, sizeof(struct media_file));
   struct dirent *de;
@@ -400,18 +290,18 @@ static void scan_photos(void) {
         st.st_size <= 0 || st.st_size > (f.movie ? 105 : 32) * 1024 * 1024)
       continue;
     f.time = st.st_mtime;
+    f.bytes = st.st_size;
     g_strlcpy(f.name, s, sizeof f.name);
-    char *path = mark_path(s);
+    char *path = library_mark(root, s);
     f.fav = !access(path, F_OK);
     g_free(path);
-    if (photos.album != 1 || f.fav)
+    if (album != 1 || f.fav)
       g_array_append_val(a, f);
   }
   closedir(d);
   g_array_sort(a, by_recent);
-  photos.count = a->len;
-  photos.files = (struct media_file *)g_array_free(a, FALSE);
-  photos.offset = CLAMP(photos.offset, 0, MAX(0, (photos.count - 1) / 20 * 20));
+  *count = a->len;
+  return (struct media_file *)g_array_free(a, FALSE);
 }
 #ifndef FAST_PHOTOS
 static cairo_surface_t *read_pixbuf(const char *path, int edge) {
@@ -442,18 +332,17 @@ static cairo_surface_t *read_pixbuf(const char *path, int edge) {
   return s;
 }
 #endif
-static cairo_surface_t *read_photo(int index, int edge, int frame) {
-  if (index < 0 || index >= photos.count)
-    return NULL;
-  struct media_file *file = &photos.files[index];
-  char *path = picture_path(file->name, photos.album == 2);
-  if (!path)
-    return NULL;
+static cairo_surface_t *decode_picture(const char *path,
+                                       struct media_file *file, int edge,
+                                       int frame, int memory) {
   cairo_surface_t *s = NULL;
-  int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+  int fd = memory >= 0
+               ? memory
+               : open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
   struct stat st;
   if (fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size >= 32 &&
       st.st_size <= 105 * 1024 * 1024) {
+    file->bytes = st.st_size;
     uint8_t head[224];
     ssize_t n = pread(fd, head, sizeof head, 0);
     if (n >= 24 && !memcmp(head, "\x89PNG", 4) && head[16] == 0 &&
@@ -481,6 +370,8 @@ static cairo_surface_t *read_photo(int index, int edge, int frame) {
     else if (file->movie) {
       struct avi_reader clip = {.fd = -1};
       if (avi_open(&clip, fd, st.st_size)) {
+        file->seconds =
+            MAX(1, (int)(((int64_t)clip.frames * clip.us + 500000) / 1000000));
         s = avi_image(&clip, frame, edge);
         avi_close(&clip);
       }
@@ -500,116 +391,10 @@ static cairo_surface_t *read_photo(int index, int edge, int frame) {
   }
   if (fd >= 0)
     close(fd);
-  g_free(path);
   return s;
 }
-static void open_picture(int index) {
-  if (index < 0 || index >= photos.count)
-    return;
-  release_photos();
-  photos.index = index;
-  photos.zoom = photos.info = false;
-  photos.turn = photos.frame = 0;
-  photos.image = read_photo(index, 1200, 0);
-  if (!photos.image)
-    message("This file format isn’t supported.");
-}
-static void album_view(void) {
-  if (photos.index >= 0 && photos.index < photos.count) {
-    struct media_file *f = photos.files + photos.index;
-    box(0, 0, W, H, 0, 0x000000, 1);
-    if (photos.image && media_layer) {
-      cairo_save(g);
-      cairo_rectangle(g, 0, 66, W, H - 159);
-      cairo_clip(g);
-      clear_view_box();
-      cairo_restore(g);
-    } else if (photos.image)
-      paint_crop(g, photos.image, 0, 66, W, H - 159, photos.turn, false,
-                 photos.zoom ? 2 : 1, false);
-    button(PICTURE_BACK, 22, 13, 107, 46, 0x232327, WHITE, "‹  Photos");
-    char t[80];
-    struct tm dt;
-    localtime_r(&f->time, &dt);
-    strftime(t, sizeof t, "%b %e, %Y   ·   %H:%M", &dt);
-    txt(W / 2, 37, 17, 600, WHITE, C, W - 347, photos.info ? f->name : t);
-    button(PICTURE_INFO, W - 116, 13, 94, 46, 0x242428, WHITE, "Info");
-    int y = H - 73;
-    if (photos.index)
-      button(PICTURE_PREV, 23, y, 60, 48, 0x2c2c2e, WHITE, "‹");
-    if (photos.index + 1 < photos.count)
-      button(PICTURE_NEXT, W - 83, y, 60, 48, 0x2c2c2e, WHITE, "›");
-    int left = W / 2 - 265;
-    if (photos.album != 2)
-      button(PICTURE_FAV, left, y, 135, 48, 0x242427, f->fav ? 0xff5670 : WHITE,
-             f->fav ? "♥  Favorite" : "♡  Favorite");
-    button(PICTURE_ROTATE, left + 144, y, 107, 48, 0x242427, WHITE, "Rotate");
-    button(f->movie ? PICTURE_PLAY : PICTURE_ZOOM, left + 260, y, 116, 48,
-           0x242427, WHITE,
-           f->movie      ? (photos.playing ? "Pause" : "Play")
-           : photos.zoom ? "Fit"
-                         : "Zoom");
-    button(photos.album == 2 ? PICTURE_RESTORE : PICTURE_TRASH, left + 386, y,
-           145, 48, 0x242427, photos.album == 2 ? WHITE : 0xff737b,
-           photos.album == 2 ? "Restore" : "Move to Bin");
-    return;
-  }
-  header("", WHITE, INK);
-  txt(36, 110, 35, 730, INK, L, W - 370, "Photos");
-  button(CAMERA, W - 150, 15, 126, 48, chat_fill(), BLUE, "Camera");
-  const char *tabs[] = {"Library", "Favorites", "Bin"};
-  for (int j = 0; j < 3; j++)
-    segment(LIBRARY_ALL + j, W - 352 + j * 107, 89, 107, tabs[j],
-            photos.album == j);
-  if (!photos.count) {
-    icon(PHOTOS, W / 2, H * .43, 91);
-    txt(W / 2, H * .43 + 89, 25, 660, INK, C, W - 60,
-        photos.album == 0   ? "No photos or videos"
-        : photos.album == 1 ? "No favorites yet"
-                            : "The bin is empty");
-    if (photos.album == 0)
-      button(CAMERA, W / 2 - 103, H * .43 + 135, 206, 54, BLUE, WHITE,
-             "Open Camera");
-    else
-      txt(W / 2, H * .43 + 136, 17, 480, MUTED, C, W - 80,
-          photos.album == 1
-              ? "Mark a photo as a favorite to see it here."
-              : "Photos you remove from this iPad can be restored here.");
-    return;
-  }
-  if (photos.cache_from != photos.offset) {
-    release_photos();
-    photos.cache_from = photos.offset;
-  }
-  int cols = H > W ? 4 : 5, rows = 20 / cols;
-  double dx = (W - 40.) / cols, dy = (H - 255.) / rows;
-  for (int i = 0; i < 20 && photos.offset + i < photos.count; i++) {
-    int index = photos.offset + i;
-    if (!photos.thumb[i])
-      photos.thumb[i] = read_photo(index, 206, 0);
-    double x = 21 + i % cols * dx, y = 161 + i / cols * dy;
-    box(x, y, dx - 3, dy - 3, 5, chat_fill(), 1);
-    if (photos.thumb[i]) {
-      cairo_save(g);
-      path(x, y, dx - 3, dy - 3, 5);
-      cairo_clip(g);
-      paint_crop(g, photos.thumb[i], x, y, dx - 3, dy - 3, 0, false, 1, true);
-      cairo_restore(g);
-    } else
-      txt(x + dx / 2, y + dy / 2, 14, 510, MUTED, C, dx - 15, "Unsupported");
-    if (photos.files[index].fav)
-      txt(x + 20, y + dy - 24, 21, 660, WHITE, C, 35, "♥");
-    if (photos.files[index].movie)
-      txt(x + dx - 21, y + dy - 24, 21, 660, WHITE, C, 35, "▶");
-    hit(PICTURE_ITEM + i, x, y, dx - 3, dy - 3);
-  }
-  if (photos.offset)
-    button(PICTURE_PREV, 29, H - 79, 121, 48, chat_fill(), BLUE, "Previous");
-  if (photos.offset + 20 < photos.count)
-    button(PICTURE_NEXT, W - 150, H - 79, 121, 48, chat_fill(), BLUE, "Next");
-  txt(W / 2, H - 55, 16, 540, MUTED, C, W - 340,
-      fmt("%d %s", photos.count, photos.count == 1 ? "item" : "items"));
-}
+#include "photo-loader.h"
+#include "photos-ui.h"
 static void media_action(int id) {
   if (id >= PICTURE_ITEM && id < PICTURE_ITEM + 20 && page == PHOTOS) {
     open_picture(photos.offset + id - PICTURE_ITEM);
@@ -619,6 +404,16 @@ static void media_action(int id) {
     photos.album = id - LIBRARY_ALL;
     photos.offset = 0;
     scan_photos();
+    return;
+  }
+  if (id == CAMERA_RETURN && page == PHOTOS && photos.from_camera) {
+    camera_returning = true;
+    action(CAMERA);
+    camera_returning = false;
+    return;
+  }
+  if (id == PICTURE_DISMISS) {
+    photos.info = false;
     return;
   }
   if (id == PICTURE_BACK) {
@@ -637,42 +432,31 @@ static void media_action(int id) {
   }
   if (photos.index >= 0 && photos.index < photos.count && page == PHOTOS) {
     struct media_file *f = photos.files + photos.index;
-    if (id == PICTURE_FAV) {
-      char *p = mark_path(f->name);
-      if (f->fav ? !unlink(p) : g_file_set_contents(p, "", 0, NULL))
-        f->fav = !f->fav;
-      else
-        message("Could not change favorite.");
-      g_free(p);
-    }
+    if (id == PICTURE_FAV)
+      photo_change(id, f);
+    if (id == PICTURE_RETRY)
+      retry_save(find_capture(f->name));
+    if (id == PICTURE_FULL)
+      photos.immersive = !photos.immersive;
     if (id == PICTURE_INFO)
       photos.info = !photos.info;
     if (id == PICTURE_ROTATE)
       photos.turn = (photos.turn + 1) % 4;
     if (id == PICTURE_ZOOM)
       photos.zoom = !photos.zoom;
+    if (id == PICTURE_PLAY && f->movie && find_capture(f->name) &&
+        !g_atomic_int_get(&find_capture(f->name)->ready)) {
+      message("Finishing the clip…");
+      return;
+    }
     if (id == PICTURE_PLAY && f->movie) {
       if (photos.playing)
         pause_movie();
       else
         start_movie();
     }
-    if (id == PICTURE_TRASH || id == PICTURE_RESTORE) {
-      bool restore = id == PICTURE_RESTORE;
-      char *src = picture_path(f->name, restore),
-           *dst = picture_path(f->name, !restore);
-      char *dir = g_path_get_dirname(dst);
-      if (g_mkdir_with_parents(dir, 0700) ||
-          renameat2(AT_FDCWD, src, AT_FDCWD, dst, RENAME_NOREPLACE))
-        message("Could not move this photo.");
-      else {
-        message(restore ? "Restored to Library." : "Moved to Bin.");
-        scan_photos();
-      }
-      g_free(src);
-      g_free(dst);
-      g_free(dir);
-    }
+    if (id == PICTURE_TRASH || id == PICTURE_RESTORE)
+      photo_change(id, f);
     return;
   }
   if (id == VIDEO_RATE && !recording_clip()) {
@@ -681,7 +465,7 @@ static void media_action(int id) {
       return;
     }
     if (store("camera-fps", cam.fast ? "15" : "30"))
-      cam.fast = !cam.fast;
+      camera_prefs.fast = cam.fast = !cam.fast;
     return;
   }
   if (id == CAMERA_PERMISSION) {
@@ -699,8 +483,8 @@ static void media_action(int id) {
     return;
   }
   if (id == GRID_LINES) {
-    cam.grid = !num(pref("camera-grid"), 0);
-    store("camera-grid", cam.grid ? "1" : "0");
+    if (store("camera-grid", camera_prefs.grid ? "0" : "1"))
+      cam.grid = camera_prefs.grid = !camera_prefs.grid;
     return;
   }
   if (id == CAM_START)
@@ -721,8 +505,19 @@ static void media_action(int id) {
     cam.video = id == VIDEO_MODE;
     cam.snap = 0;
   }
-  if (id == VIEW_PHOTOS)
+  if (id >= ZOOM_1 && id <= ZOOM_4)
+    cam.zoom = id - ZOOM_1;
+  if (id == VIEW_PHOTOS) {
+    bool from_camera = page == CAMERA;
     action(PHOTOS);
+    if (page == PHOTOS) {
+      photos.from_camera = from_camera;
+      if (photos.count > 0)
+        open_picture(0);
+      else
+        photos.open_latest = photos.loading;
+    }
+  }
   if (id == SHUTTER) {
     if (cam.snap)
       cam.snap = 0;

@@ -70,7 +70,7 @@ api.listen(0,'127.0.0.1',async()=>{
     fs.mkdirSync(path.join(dir,'.codex'))
     const exe=fs.realpathSync(process.argv[2])
     fs.symlinkSync(exe,path.join(dir,'codex'))
-    write('server','#!/bin/sh\nexec '+(process.argv.includes('--arm')?'qemu-arm-static -cpu cortex-a9 ':'')+'./codex app-server\n')
+    write('server','#!/bin/sh\nexec '+(process.argv.includes('--arm')?'qemu-arm-static -cpu cortex-a9 ':'')+'./codex -c features.plugins=false app-server\n')
     write('input.pcm',pcm)
     write('source','#!/bin/sh\ncat input.pcm\nexec sleep 80\n')
     write('speaker','#!/bin/sh\nexec cat >result.pcm\n')

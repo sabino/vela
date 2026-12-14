@@ -1,0 +1,3 @@
+# The local include fragments share one translation unit in dependency order.
+BasedOnStyle: LLVM
+SortIncludes: Never

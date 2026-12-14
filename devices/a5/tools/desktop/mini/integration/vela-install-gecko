@@ -1,0 +1,61 @@
+#!/bin/sh
+# Optional, local assembly of the unmodified Alpine armv7 browser. No apk
+# database changes, shared-library replacement or desktop privilege for pages.
+set -eu
+set -o pipefail
+umask 077
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+test "$(id -u)" = 0
+case "$(uname -m)" in armv7*) ;; *) exit 2;; esac
+dst=/usr/local/share/vela/librewolf-armv7.sqfs
+manifest=/usr/local/share/vela/browser/packages
+status=/run/vela-browser-status
+exec 9>/run/vela-browser-install.lock
+flock -n 9 || exit 1
+if [ -f "$dst" ] && [ ! -L "$dst" ]; then exit 0; fi
+test ! -L "$dst"
+test "$(stat -c %u:%g:%a "$manifest")" = 0:0:644
+test "$(df -k /usr/local/share/vela | awk 'END{print $4}')" -gt 280000
+test "$(df -k /dev/shm | awk 'END{print $4}')" -gt 151000
+test "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -gt 224000
+work=$(mktemp -d /dev/shm/vela-install-browser.XXXXXX)
+temp=$(mktemp -d /usr/local/share/vela/.install.XXXXXX) || { rmdir "$work";exit 1; }
+trap 'rm -rf "$work" "$temp";rm -f "$status"' EXIT
+trap 'exit 1' INT TERM HUP
+cd "$work"
+printf 'Downloading…\n' >"$status"
+total=$(wc -l <"$manifest"); done=0
+mkdir tool
+while read -r kind sha bytes repo name;do
+    case "$name" in */*|.*|'')exit 3;; esac
+    test "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -gt $((bytes/1024+62000))
+    printf 'Downloading %d of %d…\n' "$((done+1))" "$total" >"$status"
+    (ulimit -f $(((bytes+511)/512)); wget -q -T 90 -O "$name" "https://dl-cdn.alpinelinux.org/alpine/$repo/armv7/$name")
+    test "$(stat -c %s "$name")" = "$bytes"
+    echo "$sha  $name" | sha256sum -cs
+    if [ "$kind" = build ];then tar -xzf "$name" -C tool usr;fi
+    done=$((done+1))
+done <"$manifest"
+test "$done" -eq 20
+printf 'Building and saving…\n' >"$status"
+export LD_LIBRARY_PATH="$work/tool/usr/lib:/usr/lib:/lib"
+# Only verified archives reach sqfstar. Keep its cache and worker count small.
+# Drop consumed archives as soon as the pipe has read them.
+(
+    while read -r kind sha bytes repo name;do
+        [ "$kind" = engine ] || continue
+        gzip -dc "$name" || exit 1
+        rm "$name"
+    done <"$manifest"
+) | tool/usr/bin/sqfstar -quiet -no-progress -processors 1 -mem 32M -no-xattrs -ignore-zeros \
+      -comp gzip -b 64K -all-root -root-mode 0755 -repro-time 0 "$temp/image" \
+      '.*' etc usr/bin usr/share usr/lib/pipewire-0.3 usr/lib/spa-0.2
+printf 'Verifying…\n' >"$status"
+# Verify decompression on ARM before publishing the root-owned image.
+test "$(tool/usr/bin/unsquashfs -cat -processors 1 "$temp/image" usr/lib/librewolf/libxul.so | sha256sum | cut -d' ' -f1)" = 376f0469143e8d7b81f5b9893738f063c7239c2e789ea1c29daa6470f448b4aa
+test "$(tool/usr/bin/unsquashfs -cat -processors 1 "$temp/image" usr/lib/librewolf/librewolf | sha256sum | cut -d' ' -f1)" = e5abdb33a4e05ca7700053c754225bdf68c6955c728fb6b0d829ffb6a174c4fb
+unset LD_LIBRARY_PATH
+test ! -e "$dst"
+chmod 600 "$temp/image"
+mv "$temp/image" "$dst"

@@ -5,7 +5,7 @@ root=$(realpath ../../../../..)
 B=$(realpath ../../../build/mini)
 D=$(mktemp -d "$B/package.XXXXXX")
 dst=$D/files/usr/local
-mkdir -p "$dst/bin" "$dst/libexec/cascadia-osd" "$dst/share/cascadia-mini" "$dst/share/applications" "$D/files/etc/xdg/waybar-cascadia"
+mkdir -p "$dst/bin" "$dst/libexec/cascadia-osd" "$dst/share/cascadia-mini" "$dst/share/applications"
 cp integration/install integration/restore integration/AGENTS-template "$D"
 mkdir -p "$D/files/etc/codex/skills" "$dst/share/vela"
 cp -R "$root"/skills/vela-* "$D/files/etc/codex/skills/"
@@ -14,7 +14,7 @@ cp "$B/arm/vela-app" integration/vela-open integration/vela-control "$dst/bin/"
 cp integration/mini-check integration/mini-start integration/mini-hide-keyboard integration/mini-codex integration/cascadia-desktop-settings "$dst/bin/"
 cp ../rotation-lock.sh "$dst/bin/rotation-lock"
 cp "$root/LICENSE" "$dst/share/cascadia-mini/COPYING"
-cp integration/mini-session "$B/arm/vela-browser" "$B/arm/vela-dictate" "$dst/libexec/"
+cp integration/mini-session integration/mini-autostart integration/vela-install-gecko "$B/arm/vela-gecko" "$B/arm/vela-browser" "$B/arm/vela-dictate" "$dst/libexec/"
 cp integration/vela-web integration/vela-install-web "$B/arm/autorotate" "$root/platform/bin/"* "$dst/bin/"
 for phase in post-bound post-renew; do
     mkdir -p "$D/files/etc/udhcpc/$phase"
@@ -43,18 +43,17 @@ if [ -f "$B/arm/codex" ]; then
     cp -r "$B/licenses" "$dst/share/cascadia-mini/"
     cp port/armv7.patch port/PORT-NOTICE "$dst/share/cascadia-mini/licenses/"
 fi
-cp integration/waybar.jsonc "$D/files/etc/xdg/waybar-cascadia/config.jsonc"
-cp integration/waybar.css "$D/files/etc/xdg/waybar-cascadia/style.css"
+cp -R integration/browser "$dst/share/vela/"
 for s in 'home|Home|user-home' 'controls|Control Center|preferences-system' 'notes|Notes|accessories-text-editor' 'calculator|Calculator|accessories-calculator' 'clock|Clock|preferences-system-time' 'calendar|Calendar|x-office-calendar' 'store|App Store|system-software-install' 'codex|Codex|utilities-terminal' 'library|App Library|view-grid' \
     'camera|Camera|camera-photo' 'photos|Photos|folder-pictures' 'magnifier|Magnifier|zoom-in' \
     'contacts|Contacts|address-book-new' 'reminders|Reminders|view-list' 'journal|Journal|accessories-text-editor' \
     'music|Music|folder-music' 'memos|Voice Memos|audio-input-microphone' 'books|Books|accessories-dictionary' \
     'weather|Weather|weather-clear' 'freeform|Freeform|applications-graphics' 'games|Games|applications-games' \
-    'shortcuts|Shortcuts|preferences-system' 'tips|Tips|help-browser' 'maps|Maps|mark-location'; do
+    'shortcuts|Shortcuts|preferences-system' 'tips|Tips|help-browser' 'maps|Maps|mark-location' 'tasks|Task Manager|utilities-system-monitor'; do
     id=${s%%|*}; line=${s#*|}; name=${line%|*}
     printf '[Desktop Entry]\nType=Application\nName=%s\nExec=/usr/local/bin/cascadia-mini %s\nIcon=%s\nTerminal=false\nCategories=Utility;\n' "$name" "$id" "${line##*|}" >"$dst/share/applications/mini-$id.desktop"
 done
 chmod 755 "$D/install" "$D/restore"
-chmod 755 "$dst/bin/"* "$dst/libexec/mini-session" "$dst/libexec/vela-"* "$dst/libexec/cascadia-osd/p105-keys"
+chmod 755 "$dst/bin/"* "$dst/libexec/mini-session" "$dst/libexec/mini-autostart" "$dst/libexec/vela-"* "$dst/libexec/cascadia-osd/p105-keys"
 (cd "$D"; find files -type f | sort | xargs sha256sum >SHA256SUMS; sha256sum install restore AGENTS-template >>SHA256SUMS)
 echo "$D"

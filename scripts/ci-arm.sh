@@ -25,6 +25,7 @@ cp "$b/host/"*.pkg "$b/assets/"
 cp "$b/arm/"*.pkg "$b/arm/share/"
 "$m/arm-test.sh"
 tests/apps.sh
+node tests/browser-ui.cjs
 tests/local-media.sh
 tests/film.sh
 tests/camera-stream.sh

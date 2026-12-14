@@ -15,7 +15,7 @@
  *                      in 32 steps (the PMU's current DAC is exponential
  *                      already, so equal steps look equal).  Held: keeps going
  *   hold               blank immediately and lock, or wake to the lock screen
- *   home short press  show Mini and minimize open windows
+ *   home press        return home, double press opens the app switcher
  *   home while dark    wake to the lock screen
  *   two taps while dark  wake when double tap is enabled in Settings
  *                      The volume still works with the screen off
@@ -81,6 +81,19 @@ static void wr_int(const char *f, int v)
 	close(fd);
 }
 
+/* The mini session owns the status strip and the two hardware-button
+ * indicators. Keep the original FIFO as a fallback on other desktops. */
+static bool mini_request(int request)
+{
+  struct sockaddr_un addr = { .sun_family = AF_UNIX,
+      .sun_path = "/tmp/xdg-0/cascadia-mini.sock" };
+  int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  if (fd < 0) return false;
+  bool sent = sendto(fd,&request,sizeof request,0,(void *)&addr,sizeof addr)==sizeof request;
+  close(fd);
+  return sent;
+}
+
 /* The optional desktop OSD reads this FIFO. Never wait for a reader: the
  * physical buttons must still work when the desktop is absent or restarting. */
 static void osd_send(const char *line)
@@ -102,7 +115,8 @@ static void osd_notify(const char *kind, int percent)
 	char line[40];
 
 	percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
-	snprintf(line, sizeof(line), "%s %d\n", kind, percent);
+	if(mini_request((!strcmp(kind,"brightness")?-14300:-14100)-percent))return;
+  snprintf(line, sizeof(line), "%s %d\n", kind, percent);
 	osd_send(line);
 }
 
@@ -470,8 +484,9 @@ static void wake_when_ready(int off, long *wake_at)
 {
 	if (off && !*wake_at) {
 		*wake_at = now_ms();
-		unlink(SCREEN_READY);
-		notify_locker('W');
+		/* The resident overlay keeps the last complete lock frame. */
+		if (!lock_ready())
+			notify_locker('W');
 	}
 }
 
@@ -681,18 +696,10 @@ static void vol_step(int up)
 
 /* A short release is independent of the hold and triple-tap actions.
  * Never queue a request while the lock surface owns input. */
-static void mini_home(void)
+static void mini_home(bool switcher)
 {
-	struct sockaddr_un addr = { .sun_family = AF_UNIX,
-		.sun_path = "/tmp/xdg-0/cascadia-mini.sock" };
-	int request = 0;
-	if (access(SCREEN_LOCK, F_OK) == 0)
-		return;
-	int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-	if (fd < 0)
-		return;
-	sendto(fd, &request, sizeof(request), 0, (void *)&addr, sizeof(addr));
-	close(fd);
+  if(access(SCREEN_LOCK,F_OK) != 0)
+    mini_request(switcher ? -14001 : 0);
 }
 int main(void)
 {
@@ -703,6 +710,7 @@ int main(void)
 	int previous_off = -1;
 	bool double_tap = false;
 	struct tap_gesture tap = { .fd = -1 };
+	long last_release = 0;
 	long home = 0;		/* when Home went down, while it is held and has not acted */
 	long last_tap = 0;	/* when Home last went down */
 	long locker_wait = 0;	/* do not strand touch if the overlay cannot start */
@@ -863,18 +871,23 @@ int main(void)
 			backlight_mode = mode;
 			fprintf(stderr, "side switch %d: the buttons set the %s\n", ev.value,
 				backlight_mode ? "backlight" : "volume");
-			if (!off)
+			if (!off && !mini_request(backlight_mode ? -14501 : -14500))
 				osd_send(backlight_mode ? "mode brightness\n" : "mode volume\n");
 		} else if (ev.type == EV_KEY && ev.code == KEY_HOMEPAGE && ev.value != 2) {
 			long t = now_ms();
 
-			if (!ev.value && home && !off && t - home < HOME_HOLD_MS)
-				mini_home();
+			if (!ev.value && home && !off && t - home < HOME_HOLD_MS &&
+			    access(SCREEN_LOCK, F_OK)) {
+				bool twice = last_release && t - last_release > 35 && t - last_release <= 450;
+				mini_home(twice);
+				last_release = twice ? 0 : t;
+			}
 			home = 0;
 			if (!ev.value)
 				continue;
 			if (off) {
 				taps = 0;
+				last_release = 0;
 				wake_when_ready(off, &wake_at);
 				continue;
 			}

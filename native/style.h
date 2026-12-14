@@ -1,5 +1,7 @@
 // Common chrome for the two transient GTK clients. Only the selected scheme
 // crosses the privilege boundary, never environment strings from the project.
+#include <stdbool.h>
+#include <gtk/gtk.h>
 static void style_window(bool night) {
   GtkSettings *settings = gtk_settings_get_default();
   g_object_set(settings, "gtk-application-prefer-dark-theme", night, NULL);

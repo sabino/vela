@@ -1,10 +1,22 @@
 #!/bin/sh
-# Recover once from a transient failure. Keep the original desktop usable if
-# the compositor or this client is unavailable.
+# Keep a tiny sleeping supervisor. No second bar, wallpaper or app shell.
+# Back off repeated faults and try software drawing after a short-lived crash.
 exec 9>/run/cascadia-mini-start.lock
 flock -n 9 || exit 0
-[ -x /usr/local/bin/cascadia-mini ] || exit 0
-/usr/local/bin/cascadia-mini 9>&-
-[ -S "$XDG_RUNTIME_DIR/${WAYLAND_DISPLAY:-wayland-0}" ] || exit 0
-sleep 1
-exec /usr/local/bin/cascadia-mini
+sock=${WAYLAND_DISPLAY:-wayland-0}
+case "$sock" in /*) ;; *) sock="${XDG_RUNTIME_DIR:?}/$sock" ;; esac
+count=0
+while [ -x /usr/local/bin/cascadia-mini ] && [ -S "$sock" ]; do
+    read -r up _ </proc/uptime
+    started=${up%%.*}
+    if [ "$count" -ge 2 ]; then
+        VELA_SOFTWARE=1 /usr/local/bin/cascadia-mini 9>&-
+    else
+        /usr/local/bin/cascadia-mini 9>&-
+    fi
+    [ -S "$sock" ] || exit 0
+    read -r up _ </proc/uptime
+    if [ $((${up%%.*}-started)) -ge 25 ]; then count=0; fi
+    count=$((count+1))
+    case $count in 1) sleep 0.35;; 2) sleep 1;; 3) sleep 3;; *) sleep 15;; esac
+done

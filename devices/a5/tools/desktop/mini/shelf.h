@@ -15,7 +15,10 @@ static int app_dir(void) {
   close(dir);
   return fd;
 }
+static bool project_registered(const char *id);
 static bool local_installed(const char *id) {
+  if (!project_registered(id))
+    return false;
   int fd = app_dir();
   if (fd < 0)
     return false;
@@ -41,7 +44,8 @@ static void shelf(void) {
       if (n < 6 || n > 37 || !g_str_has_suffix(e->d_name, ".vela"))
         continue;
       g_strlcpy(apps[count], e->d_name, n - 4);
-      if (vela_read(fd, apps[count], tile, NULL) > 0)
+      if (project_registered(apps[count]) &&
+          vela_read(fd, apps[count], tile, NULL) > 0)
         count++;
     }
   }

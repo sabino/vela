@@ -3,6 +3,7 @@
 #include <json-c/json.h>
 #include <sys/syscall.h>
 typedef struct json_object J;
+#include "codex-children.h"
 enum {
   NEW_CHAT = 1100,
   PREVIEW,
@@ -47,8 +48,11 @@ enum {
 static int shell_check;
 static bool confirm_direct;
 static struct {
-  int view, task, in, out, offset, pidfd;
-  int64_t since, deadline, redraw, last_paint;
+  int view, task, in, out, offset;
+  pid_t pid;
+  bool temporary_voice;
+  char voice_note[512];
+  int64_t since, deadline, redraw, last_paint, memory_check;
   bool quit, initialized, follow, repair_history, direct;
   int max_offset, history_page;
   char history_cursor[16][512];
@@ -57,7 +61,7 @@ static struct {
   char names[5][181], ids[5][120];
   int count;
   GString *rx, *tx, *wav;
-} chat = {.in = -1, .out = -1, .pidfd = -1};
+} chat = {.in = -1, .out = -1};
 static J *field(J *o, const char *key) {
   return o ? json_object_object_get(o, key) : NULL;
 }
@@ -92,7 +96,7 @@ static void stream_paint(bool final) {
 }
 static void clear_sound(void) {
   if (chat.wav) {
-    memset(chat.wav->str, 0, chat.wav->len);
+    explicit_bzero(chat.wav->str, chat.wav->len);
     g_string_free(chat.wav, TRUE);
     chat.wav = NULL;
   }
@@ -103,20 +107,28 @@ static void end_voice(void);
 static void disconnect_chat(const char *s) {
   device_clear();
   end_voice();
-  if (chat.pidfd >= 0) {
-#if defined(SYS_pidfd_send_signal)
-    if (chat.task == CAPTURE || chat.task == TRANSCRIBE ||
-        chat.task == LIVE_VOICE || chat.quit || ms() >= chat.deadline)
-      syscall(SYS_pidfd_send_signal, chat.pidfd, SIGTERM, NULL, 0);
-#endif
-    close(chat.pidfd);
-    chat.pidfd = -1;
+  if (chat.temporary_voice) {
+    // A server-ephemeral id cannot be resumed by a subsequent text turn.
+    *chat.thread = 0;
+    // The current handoff reply belongs to this temporary session too.
+    explicit_bzero(chat.reply, sizeof chat.reply);
+    chat.temporary_voice = false;
   }
   if (chat.in >= 0)
     close(chat.in);
   if (chat.out >= 0)
     close(chat.out);
   chat.in = chat.out = -1;
+  // A normal text response may still be finishing durable history. Give
+  // the server EOF and a bounded grace period. Voice is strictly foreground.
+  bool drain = !chat.quit && chat.task != CAPTURE && chat.task != TRANSCRIBE &&
+               chat.task != LIVE_VOICE && ms() < chat.deadline;
+  retire_helper(chat.pid, drain);
+  chat.pid = 0;
+  if (chat.tx && chat.task == TRANSCRIBE)
+    explicit_bzero(chat.tx->str, chat.tx->len);
+  if (chat.rx && chat.task == CAPTURE)
+    explicit_bzero(chat.rx->str, chat.rx->len);
   if (chat.tx)
     g_string_free(chat.tx, TRUE);
   if (chat.rx)
@@ -135,6 +147,7 @@ static void disconnect_chat(const char *s) {
 }
 static void interrupt_audio(void) {
   device_cancel();
+  explicit_bzero(chat.voice_note, sizeof chat.voice_note);
   if (chat.task == LIVE_VOICE)
     disconnect_chat("Live voice ended.");
   if (chat.task == CAPTURE || chat.task == TRANSCRIBE)
@@ -161,9 +174,12 @@ static void request(int id, const char *method, J *params) {
   json_object_object_add(o, "params", params);
   emit_json(o);
 }
-#include "models.h"
 #include "device.h"
+#include "models.h"
 #include "realtime.h"
+
+#include "clipboard-read.h"
+#include "clipboard-write.h"
 static void server_hello(void) {
   J *p = obj(), *client = obj();
   put_s(client, "name", "vela");
@@ -225,6 +241,8 @@ static void start_request(void) {
         json_object_object_add(p, "initialTurnsPage", first);
       }
     } else {
+      if (chat.temporary_voice)
+        json_object_object_add(p, "ephemeral", json_object_new_boolean(true));
       json_object_object_add(p, "dynamicTools", device_tools());
       put_s(p, "developerInstructions",
             "This is Vela on iPad mini. Use vela-device for device operations, "
@@ -512,8 +530,12 @@ static void handle_json(J *o) {
   if (!chat.quit && *chat.thread &&
       (chat.task == ASK || chat.task == LIVE_VOICE) &&
       (g_str_has_prefix(method, "turn/") || g_str_has_prefix(method, "item/") ||
-       g_str_has_prefix(method, "thread/realtime/")))
-    chat.deadline = ms() + 600000;
+       g_str_has_prefix(method, "thread/realtime/"))) {
+    if (chat.task == ASK)
+      chat.deadline = ms() + 600000;
+    else if (voice.active)
+      chat.deadline = ms() + 120000;
+  }
   if (chat.task == LIVE_VOICE && g_str_has_prefix(method, "thread/realtime/")) {
     realtime_event(method, params);
     return;
@@ -558,6 +580,21 @@ static void consume_line(const char *line) {
   }
 }
 static void chat_io(short read_flags, short write_flags) {
+  // POLLERR can be returned without POLLOUT after the last reader exits.
+  // Consume a final response if available, but never spin on a dead pipe.
+  bool lost_input = chat.in >= 0 && chat.tx && chat.tx->len &&
+                    (write_flags & (POLLHUP | POLLERR | POLLNVAL));
+  if ((read_flags & POLLNVAL) ||
+      (lost_input && !(read_flags & (POLLIN | POLLHUP | POLLERR)))) {
+    disconnect_chat(chat.task == TRANSCRIBE
+                        ? "Transcription failed. Check login and network."
+                        : "Service stopped.");
+    return;
+  }
+  if (lost_input) {
+    close(chat.in);
+    chat.in = -1;
+  }
   if (chat.in >= 0 && (write_flags & POLLOUT) && chat.tx->len) {
     ssize_t n = write(chat.in, chat.tx->str, chat.tx->len);
     if (n > 0)
@@ -645,10 +682,11 @@ static void chat_io(short read_flags, short write_flags) {
     if (chat.rx && consumed)
       g_string_erase(chat.rx, 0, consumed);
   }
+  if (lost_input && chat.task)
+    disconnect_chat(chat.task == TRANSCRIBE
+                        ? "Transcription failed. Check login and network."
+                        : "Service stopped.");
 }
-#ifndef VELA_SU
-#define VELA_SU "/bin/su"
-#endif
 static void begin_chat(int task) {
   if ((task == CAPTURE || task == LIVE_VOICE) && mic_disabled) {
     message("Enable voice input in Privacy & Security.");
@@ -660,55 +698,62 @@ static void begin_chat(int task) {
     message("Interactive requests require a running session.");
     return;
   }
-  chat.direct = direct_access;
-  char *server[] = {
-      VELA_SU,
-      "-s",
-      "/bin/sh",
-      "-c",
-      task == SELF_CHECK   ? (chat.direct ? "/usr/local/bin/mini-check --direct"
-                                          : "/usr/local/bin/mini-check")
-      : task == TRANSCRIBE ? "/usr/local/libexec/mini-session dictate"
-                           : "/usr/local/libexec/mini-session serve",
-      "codexmini",
-      NULL};
-  char *record[] = {"/usr/bin/arecord",
-                    "-q",
-                    "-D",
-                    "plughw:iPadMiniMic,0",
-                    "-f",
-                    "S16_LE",
-                    "-r",
-                    "16000",
-                    "-c",
-                    "1",
-                    "-d",
-                    "8",
-                    "-t",
-                    "wav",
-                    NULL};
-  GPid pid;
-  if (!g_spawn_async_with_pipes(
-          NULL, task == CAPTURE ? record : server, NULL,
-          G_SPAWN_STDERR_TO_DEV_NULL | G_SPAWN_CLOEXEC_PIPES, NULL, NULL, &pid,
-          &chat.in, &chat.out, NULL, NULL)) {
-    status_line("Cannot start the local service.");
+  if ((task == LIVE_VOICE || task == CAPTURE) &&
+      (locked || covered || page != CODEX || panel || session_lock())) {
+    status_line("Open Codex on the unlocked iPad to use the microphone.");
     return;
   }
-#ifdef SYS_pidfd_open
-  chat.pidfd = syscall(SYS_pidfd_open, pid, 0);
+  if (task != CAPTURE && task != TRANSCRIBE) {
+    bool saving = codex_media_busy();
+    if (!service_fits(available_memory_kib(), saving)) {
+      status_line(
+          saving ? "Media is still saving. Try Codex again after it finishes."
+                 : "Low memory. Close an unused app and try again.");
+      return;
+    }
+  }
+  chat.direct = direct_access;
+#ifdef VELA_SU
+  char *server[] = {VELA_SU, NULL};
+#else
+  if (task != CAPTURE) {
+    codex_device_init();
+    if (!codex_device.uid || !codex_device.gid) {
+      status_line("Codex user unavailable. Check the installation.");
+      return;
+    }
+  }
+  char *server[] = {task == SELF_CHECK ? "/usr/local/bin/mini-check"
+                                       : "/usr/local/libexec/mini-session",
+                    task == SELF_CHECK   ? (chat.direct ? "--direct" : NULL)
+                    : task == TRANSCRIBE ? "dictate"
+                    : task == LIVE_VOICE && !*chat.thread ? "voice"
+                                                          : "serve",
+                    NULL};
 #endif
-  g_spawn_close_pid(pid);
-  fcntl(chat.in, F_SETFL, O_NONBLOCK);
-  fcntl(chat.out, F_SETFL, O_NONBLOCK);
+  char *record[] = {VELA_MIC, "-q",     "-D", "plughw:iPadMiniMic,0",
+                    "-f",     "S16_LE", "-r", "16000",
+                    "-c",     "1",      "-d", "8",
+                    "-t",     "wav",    NULL};
+  bool capture = task == CAPTURE;
+  if (!launch_helper(capture ? record : server, capture ? NULL : &chat.in,
+                     &chat.out, &chat.pid, !capture, capture)) {
+    status_line("Cannot start the local service. Try again shortly.");
+    return;
+  }
+  chat.temporary_voice = task == LIVE_VOICE && !*chat.thread;
+  if (task == LIVE_VOICE || task == CAPTURE)
+    explicit_bzero(chat.voice_note, sizeof chat.voice_note);
   chat.rx = g_string_new(NULL);
   chat.tx = g_string_new(NULL);
   chat.redraw = chat.last_paint = 0;
   chat.task = task;
   chat.since = ms();
-  chat.deadline = ms() + (task == CAPTURE                       ? 12000
-                          : (task == ASK || task == LIVE_VOICE) ? 600000
-                                                                : 60000);
+  chat.memory_check = chat.since + 250;
+  chat.deadline = chat.since + (task == CAPTURE      ? 15000
+                                : task == ASK        ? 600000
+                                : task == LIVE_VOICE ? 45000
+                                                     : 60000);
   if (task == HISTORY && !chat.history_page)
     chat.repair_history = false;
   if (task == SELF_CHECK) {
@@ -729,4 +774,81 @@ static void begin_chat(int task) {
   }
   status_line("Opening Codex…");
   server_hello();
+}
+
+// Called by the existing Wayland poll loop. No extra idle worker or
+// SIGCHLD handler is needed. Check statuses before dispatching more audio.
+static void codex_maintenance(int64_t now) {
+  reap_helpers(now);
+  clipboard_step(now);
+  paste_step(now);
+  if (chat.task && chat.pid > 1 && now >= chat.memory_check) {
+    chat.memory_check = now + (now - chat.since < 30000 ? 240 : 650);
+    long kib = available_memory_kib();
+    if (kib >= 0 && kib < 52 * 1024L) {
+      chat.quit = true;
+      if (chat.task == ASK && !*draft && !*chat.reply)
+        safe_text(draft, sizeof draft, chat.question);
+      disconnect_chat("Low memory. Close unused apps and try again.");
+      return;
+    }
+  }
+  if (chat.task != LIVE_VOICE && chat.task != CAPTURE)
+    return;
+  if (locked || covered || panel || page != CODEX || mic_disabled ||
+      session_lock()) {
+    interrupt_audio();
+    return;
+  }
+  if (chat.task != LIVE_VOICE)
+    return;
+  if (now >= chat.deadline) {
+    disconnect_chat(
+        voice.active ? "Voice timed out. Tap Start live voice to reconnect."
+                     : "Voice could not connect. Try again or use dictation.");
+    return;
+  }
+  if (voice.active && voice.speaking_until &&
+      now >= voice.speaking_until + 180 && !voice.sound->len) {
+    voice.speaking_until = 0;
+    dirty = true;
+  }
+  if (voice.active && !voice.muted && now >= voice.mic_due) {
+    disconnect_chat("No microphone data. Check the microphone and try again.");
+    return;
+  }
+  if (voice.active && voice.output_due && now >= voice.output_due)
+    disconnect_chat("Speaker stopped responding. Try again.");
+}
+static int codex_poll_timeout(int timeout, int64_t now) {
+  if (closing_count)
+    timeout = timeout < 0 ? 120 : MIN(timeout, 120);
+  if (paste_job.pid || copy_job.fd >= 0)
+    timeout = timeout < 0 ? 32 : MIN(timeout, 32);
+  if (!chat.task)
+    return timeout;
+  int64_t due = chat.deadline;
+  if (chat.pid > 1 && chat.memory_check)
+    due = MIN(due, chat.memory_check);
+  if (voice.active && voice.speaking_until && !voice.sound->len)
+    due = MIN(due, voice.speaking_until + 180);
+  if (voice.active && !voice.muted)
+    due = MIN(due, voice.mic_due);
+  if (voice.active && voice.output_due)
+    due = MIN(due, voice.output_due);
+  int wait = (int)CLAMP(due - now, 1, 1000);
+  return timeout < 0 ? wait : MIN(timeout, wait);
+}
+static void codex_shutdown(void) {
+  clipboard_stop(false);
+  paste_stop();
+  interrupt_audio();
+  if (chat.task) {
+    chat.quit = true;
+    disconnect_chat(NULL);
+  }
+  reap_helpers(INT64_MAX);
+  if (codex_device.projects >= 0)
+    close(codex_device.projects);
+  codex_device.projects = -1;
 }

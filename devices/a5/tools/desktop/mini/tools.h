@@ -68,53 +68,7 @@ static const char *desc[] = {"Length, temperature and weight",
                              "Turn out the lights",
                              "Three in a row, solo or together"};
 static int pending_remove = -1;
-static void appstore(void) {
-  header("App Store", WHITE, INK);
-  int w = MIN(W - 80, 800), x = (W - w) / 2;
-  txt(x, 109, 31, 720, INK, L, w - 280, "Vela Store");
-  segment(APPTAB, x + w - 247, 85, 120, "Apps", !game_tab);
-  segment(GAMETAB, x + w - 121, 85, 121, "Games", game_tab);
-  grad(x, 151, w, 156, 25, game_tab ? 0x0a263b : 0x2430b3,
-       game_tab ? 0x00625e : 0x5e42e9);
-  cairo_save(g);
-  path(x, 151, w, 156, 25);
-  cairo_clip(g);
-  for (int j = 0; j < 6; j++)
-    ring(x + w - 111, 218, 42 + j * 25, 13, 1, 0xc3dfff, .14);
-  cairo_restore(g);
-  icon(game_tab ? GLOW : STORE, x + w - 110, 230, 101);
-  txt(x + 29, 199, 29, 700, WHITE, L, w - 220,
-      game_tab ? "Pocket arcade" : "Small essentials");
-  txt(x + 30, 246, 17, 480, 0xe3eaff, L, w - 210,
-      game_tab ? "Three touch games. No accounts or ads."
-               : "Install from the built-in collection.");
-  txt(x + 30, 271, 17, 480, 0xe3eaff, L, w - 210,
-      game_tab ? "Verified download with an offline copy."
-               : "No account or download needed.");
-  int step = MIN((H - 380) / 3, 124);
-  for (int j = 0; j < 3; j++) {
-    int i = j + (game_tab ? 3 : 0);
-    int cy = 329 + step * j + step / 2;
-    if (j)
-      line(x + 90, cy - step * .5, x + w, cy - step * .5, 1, INK, .12);
-    icon(CONVERT + i, x + 37, cy, 69);
-    txt(x + 91, cy - 13, 20, 630, INK, L, w - 303, names[CONVERT + i]);
-    txt(x + 91, cy + 15, 15, 480, MUTED, L, w - 298, desc[i]);
-    if (installed[i]) {
-      bool confirm = pending_remove == i;
-      button(REMOVE + i, x + w - 198, cy - 24, 98, 48, 0xffeef2, 0xcd2d40,
-             confirm ? "Confirm" : "Remove");
-    }
-    button(PRICE + i, x + w - 92, cy - 24, 92, 48, 0xeaf2ff, BLUE,
-           transfer == i  ? "Getting…"
-           : installed[i] ? "Open"
-                          : "Get");
-  }
-  txt(W / 2, H - 51, 14, 490, MUTED, C, w,
-      pending_remove >= 0
-          ? "Tap Confirm to remove the app. Tap outside to cancel."
-          : "New apps appear on Home and in the App Library.");
-}
+#include "storefront.h"
 static void codex_view(void) {
   header("Codex", BG, INK);
   int w = MIN(W - 80, 685), x = (W - w) / 2;

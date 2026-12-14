@@ -2,7 +2,6 @@ static void weather_view(void) {
   bool night = dark || weather.night;
   grad(0, 0, W, H, 0, night ? 0x0a1530 : 0x1756af, night ? 0x284e71 : 0x539ee0);
   int w = MIN(W - 94, 754), x = (W - w) / 2;
-  button(HOME, 23, 17, 97, 47, 0x264e82, WHITE, "Done");
   if (!weather_job) {
     button(LOCATION, W - 180, 17, 153, 47, 0x264e82, WHITE, "Change city");
     button(CHANGE_UNITS, W - 258, 17, 69, 47, 0x264e82, WHITE,

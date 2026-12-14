@@ -1,5 +1,7 @@
 #include "chat-ui.h"
+#include "voice-ui.h"
 static void setup_view(void) {
+  codex_device_init();
   header("Codex setup", BG, INK);
   int w = MIN(W - 80, 688), x = (W - w) / 2, y = MAX(85, (H - 548) / 2);
   bool running = chat.task == SELF_CHECK;
@@ -7,17 +9,17 @@ static void setup_view(void) {
     button(SHOW_ACCOUNT, W - 149, 15, 124, 48, WHITE, BLUE, "Account");
   txt(x, y + 21, 20, 650, INK, L, w, "On this iPad");
   row(x, y + 52, w, "Codex CLI", codex_ok ? "Installed" : "Missing", 0);
-  row(x, y + 119, w, "Vela skills", fmt("%d of 4 present", skill_count()), 0);
+  row(x, y + 119, w, "Vela skills", fmt("%d of 4 present", codex_device.skills),
+      0);
   row(x, y + 186, w, "App builder",
-      !access("/usr/local/bin/vela-app", X_OK) ? "Installed" : "Missing", 0);
+      codex_device.builder ? "Installed" : "Missing", 0);
   row(x, y + 253, w, "Microphone card",
-      !mic_driver()                      ? "Driver unavailable"
-      : access("/usr/bin/arecord", X_OK) ? "Install ALSA utilities"
-                                         : "Detected",
+      !mic_driver()            ? "Driver unavailable"
+      : !codex_device.recorder ? "Install ALSA utilities"
+                               : "Detected",
       0);
   row(x, y + 320, w, "Speaker software",
-      !access("/usr/bin/aplay", X_OK) ? "Installed" : "Install ALSA utilities",
-      0);
+      codex_device.player ? "Installed" : "Install ALSA utilities", 0);
   txt(x, y + 421, 20, 650, INK, L, w,
       direct_access ? "Direct project access" : "Workspace sandbox");
   txt(x, y + 453, 16, 490, MUTED, L, w,
@@ -52,7 +54,7 @@ static void chat_view(void) {
     return;
   }
   bool composing = edit == CODEX;
-  if ((device.key && !device.project) || chat.view == RECORD_INFO)
+  if (device.key && !device.project)
     header("Codex", WHITE, INK);
   if (device.key && !device.project) {
     int x = MAX(35, (W - 724) / 2), w = W - 2 * x, y = MAX(88, (H - 460) / 2);
@@ -95,57 +97,7 @@ static void chat_view(void) {
   }
   int w = MIN(W - 80, 760), x = (W - w) / 2;
   if (chat.view == RECORD_INFO) {
-    button(SHOW_CHAT, x, 94, 110, 47, BG, BLUE, "‹  Chat");
-    int y = H / 2 - 78;
-    bool recording = chat.task == CAPTURE, working = chat.task == TRANSCRIBE;
-    bool live = chat.task == LIVE_VOICE;
-    bool speaking =
-        voice.active && (voice.sound->len || ms() < voice.speaking_until);
-    bool hearing = voice.active && !voice.muted && !speaking;
-    for (int i = -10; i <= 10; i++) {
-      double h =
-          7 + fabs((hearing ? 9 + voice.level : 32) * sin(i * .77 + .2)) *
-                  cos(i * .108);
-      line(W / 2 + i * 12, y - h - 52, W / 2 + i * 12, y + h - 52, 6,
-           recording || hearing ? 0xf24372 : 0x396af1, 1);
-    }
-    txt(W / 2, y + 38, 35, 670, INK, C, w,
-        live        ? (!voice.active ? "Connecting…"
-                       : speaking    ? "Codex is speaking"
-                       : voice.muted ? "Microphone off"
-                                     : "Listening…")
-        : recording ? "Listening…"
-        : chat.wav  ? "Recording ready"
-        : working   ? "Transcribing…"
-                    : "Talk with Codex");
-    txt(W / 2, y + 99, 18, 510, MUTED, C, w,
-        live ? (*voice.transcript
-                    ? voice.transcript
-                    : "Speak naturally. Ask Codex to work on this iPad.")
-        : chat.wav || working || recording
-            ? "Transcribe sends this clip to OpenAI for review."
-            : "Live voice sends audio to OpenAI and plays spoken replies.");
-    txt(W / 2, y + 130, 17, 470, MUTED, C, w,
-        live ? "Voice ends when you leave Codex or lock the screen."
-        : chat.wav || working || recording
-            ? "Review the text before sending your message."
-            : "Or dictate an eight-second message and review it first.");
-    if (live) {
-      if (voice.active)
-        button(MIC_TOGGLE, W / 2 - 217, y + 174, 204, 60, BG, BLUE,
-               voice.muted ? "Unmute" : "Mute");
-      button(STOP_CHAT, W / 2 + 13, y + 174, 204, 60, 0xc53050, WHITE,
-             "End voice");
-    } else if (!chat.task && !chat.wav) {
-      button(LIVE_START, W / 2 - 227, y + 174, 214, 60, BLUE, WHITE,
-             "Start live voice");
-      button(RECORD, W / 2 + 13, y + 174, 214, 60, BG, BLUE, "Dictate");
-    } else if (!chat.task)
-      button(chat.wav ? UPLOAD : RECORD, W / 2 - 150, y + 174, 300, 60, BLUE,
-             WHITE, chat.wav ? "Transcribe" : "Record");
-    if (!live && (chat.task || chat.wav))
-      button(DISCARD, W / 2 - 105, y + 250, 210, 47, BG, 0xc63050, "Discard");
-    txt(W / 2, H - 62, 16, 530, MUTED, C, w, chat.state);
+    voice_screen(w);
     return;
   }
   if (chat.view == SHOW_RECENT) {
@@ -153,21 +105,6 @@ static void chat_view(void) {
     return;
   }
   conversation(composing);
-}
-static void copy_text(const char *text) {
-  if (offline || !*text)
-    return;
-  GError *err = NULL;
-  GSubprocess *p = g_subprocess_new(
-      G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, &err,
-      "/usr/bin/wl-copy", "--type", "text/plain;charset=utf-8", NULL);
-  bool ok = p &&
-            g_subprocess_communicate_utf8(p, text, NULL, NULL, NULL, &err) &&
-            g_subprocess_get_successful(p);
-  if (p)
-    g_object_unref(p);
-  g_clear_error(&err);
-  message(ok ? "Copied" : "Clipboard unavailable.");
 }
 static void chat_action(int id) {
   if (id == CHAT_BOTTOM) {
@@ -251,8 +188,6 @@ static void chat_action(int id) {
     return;
   }
   if (id == SHOW_SETUP || id == SHOW_ACCOUNT) {
-    if (!offline)
-      refresh_account();
     chat.view = id;
     return;
   }
@@ -292,12 +227,11 @@ static void chat_action(int id) {
   }
   if (id == RECORD_INFO) {
     chat.view = id;
+    explicit_bzero(chat.voice_note, sizeof chat.voice_note);
     *chat.state = 0;
     return;
   }
   if (id == LIVE_START && chat.view == RECORD_INFO && !chat.wav) {
-    if (!offline)
-      refresh_account();
     if (!logged_in && !offline) {
       chat.view = SHOW_ACCOUNT;
       message("Sign in to use live voice.");
@@ -333,8 +267,6 @@ static void chat_action(int id) {
       message("Enter a message first.");
       return;
     }
-    if (!offline)
-      refresh_account();
     if (!logged_in && !offline) {
       chat.view = SHOW_ACCOUNT;
       message("Your draft is saved. Sign in to send.");
@@ -344,13 +276,16 @@ static void chat_action(int id) {
       message("The preview cannot send messages.");
       return;
     }
+    // Launch only queues the handshake. Commit the draft once a service
+    // exists, so memory pressure cannot archive an unsent message.
+    begin_chat(ASK);
+    if (chat.task != ASK)
+      return;
     archive_exchange();
     chat.follow = true;
     safe_text(chat.question, sizeof chat.question, draft);
     chat.offset = 0;
     *chat.reply = 0;
-    begin_chat(ASK);
-    if (chat.task)
-      *draft = 0;
+    *draft = 0;
   }
 }

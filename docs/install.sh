@@ -4,12 +4,12 @@ set -eu
 umask 077
 check=
 name=vela-armv7.tar.gz
-sha=8028c0f0e2f0ee6295f6678599784af52191844df0f4842e415f0102cd964cd7
+sha=f3180577138a3e26acc059f0e2ea7a4c40c3ffa703ce147b0299dcde8db92eb2
 stage=/root
 for arg in "$@"; do
     case "$arg" in
         --check) check=--check ;;
-        --upgrade) name=vela-upgrade-armv7.tar.gz; sha=2071ab1115b3aa4889f385307b04e5b2af01ae3c5bfb2ba4cba313bd80c7edc1; stage=/tmp ;;
+        --upgrade) name=vela-upgrade-armv7.tar.gz; sha=56f337e25a016845c1d0d6a17d0e00d05f86e81d69715b944b79c9368309214a; stage=/tmp ;;
         *) echo 'Usage: sh install.sh [--upgrade] [--check]' >&2; exit 2 ;;
     esac
 done
@@ -20,7 +20,7 @@ tr '\000' '\n' < /proc/device-tree/compatible | grep -qx 'apple,p105ap' ||
 work=$(mktemp -d "$stage/vela-stage.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 cd "$work"
-url=https://github.com/sabino/vela/releases/download/v1.3.1-r1/$name
+url=https://github.com/sabino/vela/releases/download/v1.4.0/$name
 python3 - "$url" <<'PYTHON'
 import shutil, sys, urllib.request
 with urllib.request.urlopen(sys.argv[1], timeout=60) as response, open('bundle','wb') as out:

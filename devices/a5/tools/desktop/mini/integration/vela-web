@@ -2,9 +2,31 @@
 set -eu
 # One renderer tree at a time on the 512 MiB target.
 exec 9>/run/vela-web-launch.lock
-if ! flock -n 9; then
-    printf 'OK\n' | fuzzel --dmenu --lines 1 --prompt 'Close Vela Web before opening another page.  ' >/dev/null || :
-    exit 0
+flock -n 9 || exit 0
+mode=${1:-home}
+case "$mode" in home|maps|login|preview|desktop) ;; *)exit 2;; esac
+image=/usr/local/share/vela/librewolf-armv7.sqfs
+target=/run/vela-wolf
+if [ "$mode" != preview ] && [ -f "$image" ];then
+    test "$(id -u)" = 0
+    test ! -L "$image"
+    test "$(stat -c %u:%g:%a "$image")" = 0:0:600
+    test "$(stat -c %u:%g:%a /usr/local/share/vela)" = 0:0:755
+    test "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -gt 164000
+    # Keep just the read-only mount warm. Once closed, the browser and
+    # content processes exit. The kernel can reclaim all cached pages.
+    if ! grep -q " $target squashfs ro," /proc/mounts;then
+        test ! -L "$target"
+        mkdir -p "$target"
+        chmod 755 "$target"
+        loop=$(losetup -f)
+        losetup -r "$loop" "$image"
+        if ! mount -t squashfs -o ro,nosuid,nodev "$loop" "$target";then
+            losetup -d "$loop";exit 1
+        fi
+    fi
+    /usr/local/libexec/vela-gecko "$mode" 9>&- </dev/null >/dev/null 2>&1
+    exit $?
 fi
 if [ ! -r /usr/lib/libwebkit2gtk-4.1.so.0 ]; then
     choice=$(printf '%s\n' 'Cancel' 'Install WebKit and dependencies' |

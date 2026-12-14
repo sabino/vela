@@ -2,6 +2,49 @@
 #include "../devices/a5/tools/desktop/mini/mini.c"
 #undef main
 #include <assert.h>
+// Exercise production credential handling in the disposable ARM test
+// image, before the app server fixture starts. No account files are read.
+static void check_service_identity(void) {
+  codex_device_init();
+  assert(codex_device.uid && codex_device.gid);
+  int nullfd = open("/dev/null", O_RDONLY);
+  assert(nullfd >= 0);
+  int inherited = fcntl(nullfd, F_DUPFD, 55);
+  assert(inherited >= 55);
+  close(nullfd);
+  assert(!setenv("VELA_INHERIT_TEST", "parent-only", 1));
+  char command[800];
+  int len = snprintf(
+      command, sizeof command,
+      "test \"$(id -un)\" = codexmini && test \"$(id -u)\" = %u && "
+      "test \"$(id -g)\" = %u && "
+      "grep -q '^Groups:[[:space:]]*$' /proc/self/status && "
+      "test \"$(pwd)\" = /home/mini/Projects && "
+      "test \"$HOME\" = /home/mini && test \"$USER\" = codexmini && "
+      "test \"$LOGNAME\" = codexmini && test \"$SHELL\" = /bin/sh && "
+      "test \"$PATH\" = /usr/local/bin:/usr/bin:/bin && "
+      "test -z \"$VELA_INHERIT_TEST\" && test ! -e /proc/self/fd/%d && "
+      "printf checked",
+      (unsigned)codex_device.uid, (unsigned)codex_device.gid, inherited);
+  assert(len > 0 && (size_t)len < sizeof command);
+  char *args[] = {"/bin/sh", "-ec", command, NULL};
+  int output;
+  pid_t pid;
+  assert(launch_helper(args, NULL, &output, &pid, true, false));
+  close(inherited);
+  unsetenv("VELA_INHERIT_TEST");
+  struct pollfd p = {output, POLLIN, 0};
+  assert(poll(&p, 1, 10000) > 0);
+  char marker[7];
+  assert(read(output, marker, sizeof marker) == 7 &&
+         !memcmp(marker, "checked", 7));
+  close(output);
+  int status;
+  assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+         !WEXITSTATUS(status));
+  puts("PASS codexmini identity, zero supplementary groups, clean environment, "
+       "workspace and private descriptors");
+}
 static void complete_test(int task) {
   begin_chat(task);
   assert(chat.task == task);
@@ -22,6 +65,7 @@ int main(void) {
   W = 1024;
   H = 728;
   config = "/etc/cascadia";
+  check_service_identity();
 #ifdef CHECK_SETUP
   action(SHOW_ACCOUNT);
   action(SHOW_SETUP);

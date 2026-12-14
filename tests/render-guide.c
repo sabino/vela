@@ -6,7 +6,7 @@
 #include <assert.h>
 static void save(const char *name) {
   char *file = g_strdup_printf("%s/%s.png", getenv("GUIDE_OUT"), name);
-  bool overlay = panel != 0;
+  bool overlay = panel != 0 || fullscreen_media();
   int old_height = H;
   if (overlay)
     H += 40;
@@ -122,6 +122,11 @@ int main(void) {
   shot(CALC, "calculator");
   shot(GAMES, "collection");
   shot(SHORTCUTS, "shortcuts");
+  struct win browser = {.minimized = true, .serial = 31, .used = ++tasks.order};
+  strcpy(browser.key, "browser");
+  wins = &browser;
+  shot(SWITCHER, "switcher");
+  wins = NULL;
   go(REMINDERS);
   records.which = 0;
   strcpy(records.text[0], "Pack a picnic\nFor the train");
@@ -246,6 +251,10 @@ int main(void) {
   wallpaper_paint(cr, 640, 480, 2, 0, 0);
   cairo_destroy(cr);
   cam.grid = true;
+  cam.last = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 128, 96);
+  cr = cairo_create(cam.last);
+  wallpaper_paint(cr, 128, 96, 1, 0, 0);
+  cairo_destroy(cr);
   save("camera");
   cam.active = cam.video = cam.fast = true;
   save("video-rate");
@@ -254,7 +263,34 @@ int main(void) {
   save("recording");
   movie = NULL;
   cam.active = false;
+  go(PHOTOS);
+  photos.count = 6;
+  photos.loading = false;
+  photos.files = g_new0(struct media_file, photos.count);
+  photos.cache_from = 0;
+  for (int i = 0; i < photos.count; ++i) {
+    struct media_file *f = photos.files + i;
+    snprintf(f->name, sizeof f->name, "View-%d.jpg", i + 1);
+    f->time = mktime(&tm) - i * 86400;
+    f->fav = i == 1 || i == 4;
+    f->bytes = 228000;
+    f->movie = i == 2;
+    f->seconds = f->movie ? 9 : 0;
+    photos.thumb[i] = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 300, 240);
+    cr = cairo_create(photos.thumb[i]);
+    wallpaper_paint(cr, 300, 240, i % 3 + 1, i > 2, 0);
+    cairo_destroy(cr);
+  }
+  save("photos");
+  photos.from_camera = true;
+  photos.index = 0;
+  photos.image = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 640, 480);
+  cr = cairo_create(photos.image);
+  wallpaper_paint(cr, 640, 480, 1, 0, 0);
+  cairo_destroy(cr);
+  save("camera-roll");
   go(HOME);
+  discard(&cam.last);
   puts("PASS guide captures with sample data");
   return 0;
 }

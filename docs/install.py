@@ -12,9 +12,9 @@ import tarfile
 import tempfile
 import urllib.request
 
-SHA = "8028c0f0e2f0ee6295f6678599784af52191844df0f4842e415f0102cd964cd7"
-UPGRADE = "2071ab1115b3aa4889f385307b04e5b2af01ae3c5bfb2ba4cba313bd80c7edc1"
-URL = "https://github.com/sabino/vela/releases/download/v1.3.1-r1/vela-armv7.tar.gz"
+SHA = "f3180577138a3e26acc059f0e2ea7a4c40c3ffa703ce147b0299dcde8db92eb2"
+UPGRADE = "56f337e25a016845c1d0d6a17d0e00d05f86e81d69715b944b79c9368309214a"
+URL = "https://github.com/sabino/vela/releases/download/v1.4.0/vela-armv7.tar.gz"
 CHECK = r"""
 set -eu
 test "$(id -u)" = 0 && test -f /etc/alpine-release &&
@@ -51,7 +51,7 @@ def verify(path, expected=SHA):
                     member_hash.update(chunk)
             if member_hash.hexdigest() != sha:
                 sys.exit("Invalid bundle member " + name)
-    print("Verified Vela 1.3.1 and its file manifest.", flush=True)
+    print("Verified Vela 1.4.0 and its file manifest.", flush=True)
 
 
 def main():

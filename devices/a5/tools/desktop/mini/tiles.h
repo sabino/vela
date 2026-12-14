@@ -124,8 +124,6 @@ static void init_home(void) {
     cairo_t *parent = g;
     g = cairo_create(cache.plate);
     paint_home_wall();
-    double dw = MIN(W - 64, 5 * 94 + 16);
-    glass((W - dw) * .5, dock_y(), dw, 96, 34, dark ? .27 : .56);
     cairo_destroy(g);
     // Average small groups once per wallpaper/clock update. The GPU path
     // releases the large plate after uploading, keeping only this thumbnail.
@@ -200,7 +198,7 @@ static void sprite(int i, double x, double y, double angle, double scale,
     cairo_destroy(g);
     g = parent;
   }
-  if (label && !big_icons) {
+  if (label && !big_icons && (!desk.entrance || scale > .50)) {
     if (!a->label) {
       a->label =
           cairo_image_surface_create(CAIRO_FORMAT_ARGB32, LABEL_W, LABEL_H);
@@ -213,7 +211,13 @@ static void sprite(int i, double x, double y, double angle, double scale,
                              round(y) + s.h / 2 + 1);
     cairo_rectangle(g, round(x) - LABEL_W / 2, round(y) + s.h / 2 + 1, LABEL_W,
                     LABEL_H);
-    cairo_fill(g);
+    if (desk.entrance) {
+      cairo_save(g);
+      cairo_clip(g);
+      cairo_paint_with_alpha(g, CLAMP((scale - .5) * 2, 0., 1.));
+      cairo_restore(g);
+    } else
+      cairo_fill(g);
   }
   cairo_save(g);
   cairo_translate(g, round(x), round(y));
@@ -290,6 +294,17 @@ static void register_slots(void) {
 static double wiggle_angle(int i, int64_t now) {
   return .041 * sin((now % 60000) * (.0209 + (i % 3) * .00105) + i * 2.42);
 }
+static void dock_glass(double y) {
+  double dw = MIN(W - 64, 5 * 94 + 16);
+  glass((W - dw) * .5, y, dw, 96, 34, dark ? .27 : .56);
+}
+static int64_t home_frame_time;
+static double dock_slide(int64_t now) {
+  if (!desk.entrance)
+    return 0;
+  double t = CLAMP((now - desk.entrance - 56) / 325., 0., 1.);
+  return (H - dock_y() + 72) * pow(1 - t, 3) * cos(t * 2.85);
+}
 static void wiggle_frame(cairo_surface_t *image, int64_t now) {
   g = cairo_create(image);
   for (int i = 0; i < slot_count; i++) {
@@ -300,6 +315,13 @@ static void wiggle_frame(cairo_surface_t *image, int64_t now) {
     cairo_set_source_surface(g, cache.plate, 0, 0);
     cairo_rectangle(g, s.x - r, s.y - r, 2 * r, 2 * r);
     cairo_fill(g);
+    if (i < DOCK) {
+      cairo_save(g);
+      cairo_rectangle(g, s.x - r, s.y - r, 2 * r, 2 * r);
+      cairo_clip(g);
+      dock_glass(dock_y());
+      cairo_restore(g);
+    }
     sprite(i, s.x, s.y, wiggle_angle(i, now), 1, false);
   }
   cairo_destroy(g);
@@ -318,12 +340,22 @@ static void tile_positions(int64_t now, PaintTile render_tile) {
       continue;
     double angle = 0, scale = 1;
     if (desk.entrance) {
-      double delay = dock ? 64 : MAX(0, (s.y - grid_top()) * .12);
-      double t = CLAMP((now - desk.entrance - delay) / 285., 0., 1.);
-      double lift = (1 - t) * (1 - t) * cos(t * 3.65);
-      x += (x - W * .5) * lift * (dock ? .08 : .29);
-      y += lift * (dock ? 94 : 67);
-      scale = 1 - .12 * lift;
+      if (!dock && s.sheet != desk.sheet)
+        continue;
+      double delay = dock ? 56
+                          : 10 + 56 * fabs(s.y - H * .41) / H +
+                                36 * fabs(s.x - W * .5) / W;
+      double t = CLAMP((now - desk.entrance - delay) / 325., 0., 1.);
+      if (t <= .012)
+        continue;
+      if (dock)
+        y += dock_slide(now);
+      else {
+        double f = pow(1 - t, 3) * cos(2.84 * t);
+        x += (x - W * .5) * .41 * f;
+        y += (y - H * .43) * .39 * f;
+        scale = MAX(.025, 1 - f);
+      }
     } else if (desk.arranging && !reduce) {
       angle = wiggle_angle(i, now) * (wide_slot(&s) ? .27 : .84);
     } else if (desk.held == i && !reduce) {
@@ -372,9 +404,15 @@ static void home_screen(void) {
   init_home();
   cairo_set_source_surface(g, cache.plate, 0, 0);
   cairo_paint(g);
+  int64_t now = home_frame_time ?: ms();
+  double drop = dock_slide(now);
+  dock_glass(dock_y() + drop);
   register_slots();
+  cairo_save(g);
+  cairo_translate(g, 0, drop);
   page_control(true);
-  tile_positions(ms(), draw_tile);
+  cairo_restore(g);
+  tile_positions(now, draw_tile);
   if (desk.gallery)
     gallery_view();
 }

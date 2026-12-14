@@ -198,7 +198,7 @@ static void full(struct texture t) {
 // The icon sheet rarely changes. Pack a whole three-page desktop when it
 // fits and slide a window over larger catalogs. Widgets and clock faces are
 // separate so changing the minute never repaints a single static icon.
-enum { ATLAS_W = 1024, BAR = 0, CHROME_Y = 104, FACE = 88, ATLAS_LABEL = 144 };
+enum { ATLAS_W = 1024, BAR = 0, CHROME_Y = 208, FACE = 88, ATLAS_LABEL = 144 };
 static int atlas_h, live_h;
 struct rect {
   int x, y, w, h, lx, ly;
@@ -276,6 +276,10 @@ static void create_atlas(void) {
     page_chrome(true, j, -1);
     cairo_restore(g);
   }
+  cairo_save(g);
+  cairo_translate(g, (ATLAS_W - W) * .5, 0);
+  dock_glass(106);
+  cairo_restore(g);
   remove_art(42, 52);
   dot(87, 52, 4.1, WHITE, 1);
   box(143, BAR + 4, 96, 96, 26, 0xf9f9fa, .46);
@@ -419,10 +423,13 @@ static void gpu_tile(int i, double x, double y, double angle, double scale,
   }
   switch_sheet(widget);
   float th = widget ? live_h : atlas_h;
-  if (i >= DOCK && !held && !big_icons)
-    quad(x, y + s.h / 2 + 16, ATLAS_LABEL, LABEL_H, 0, r.lx / (float)ATLAS_W,
-         r.ly / th, (r.lx + ATLAS_LABEL) / (float)ATLAS_W,
-         (r.ly + LABEL_H) / th);
+  if (i >= DOCK && !held && !big_icons) {
+    float title = desk.entrance ? CLAMP((scale - .48) * 1.92, 0., 1.) : 1;
+    if (title > 0)
+      quad(x, y + (s.h / 2 + 16) * scale, ATLAS_LABEL * title, LABEL_H * title,
+           0, r.lx / (float)ATLAS_W, r.ly / th,
+           (r.lx + ATLAS_LABEL) / (float)ATLAS_W, (r.ly + LABEL_H) / th);
+  }
   if (!widget)
     scale *= s.size / 80.;
   quad(x, y, r.w * scale, r.h * scale, angle, r.x / (float)ATLAS_W, r.y / th,
@@ -455,10 +462,12 @@ static void gpu_home(int64_t now) {
   int n = MIN(7, page_count), first = CLAMP(desk.sheet - 3, 0, page_count - n);
   double px = desk.arranging || hide_search ? W * .5 : W * .5 - 62;
   double step = MIN(29., (W - 400.) / n);
-  atlas_quad(W * .5, dock_y() - 31, ATLAS_W, CHROME_H, 0, 0,
+  double slide = dock_slide(now);
+  atlas_quad(W * .5, dock_y() + 50 + slide, 512, 104, 0, 256, 104, 512, 104);
+  atlas_quad(W * .5, dock_y() - 31 + slide, ATLAS_W, CHROME_H, 0, 0,
              CHROME_Y + desk.arranging * CHROME_H, ATLAS_W, CHROME_H);
-  atlas_quad(px + (desk.position - first - (n - 1) * .5) * step, dock_y() - 31,
-             14, 14, 0, 80, 45, 14, 14);
+  atlas_quad(px + (desk.position - first - (n - 1) * .5) * step,
+             dock_y() - 31 + slide, 14, 14, 0, 80, 45, 14, 14);
   tile_positions(now, gpu_tile);
   switch_sheet(false);
   if (page == HOME && pressed >= 0 && desk.held < 0)
@@ -522,8 +531,10 @@ static void gpu_menu(void) {
   float h = rail.h, w = rail.w;
   api.glEnable(GL_SCISSOR_TEST);
   api.glScissor(RAIL_LEFT, RAIL_FOOT, rail.w, height);
-  quad(RAIL_LEFT + w / 2, RAIL_TOP + height * .5, w, height, 0, 0,
-       settings_offset / h, 1, (settings_offset + height) / h);
+  int contents = MIN(height, base - settings_offset);
+  if (contents > 0)
+    quad(RAIL_LEFT + w / 2, RAIL_TOP + contents * .5, w, contents, 0, 0,
+         settings_offset / h, 1, (settings_offset + contents) / h);
   if (y + 52 > RAIL_TOP && y < H - RAIL_FOOT)
     quad(RAIL_LEFT + w / 2, y + 26, w, 52, 0, 0, (base + 2) / h, 1,
          (base + 54) / h);
@@ -583,16 +594,18 @@ static void video_timer(struct view_box area) {
 static void gpu_video(void) {
   bool lens = page != PHOTOS;
   cairo_surface_t *image = lens ? cam.dev.buf : photos.image;
-  struct view_box area =
-      lens ? lens_area() : (struct view_box){0, 66, W, H - 159};
+  struct view_box area = lens_area();
   int r = lens ? lens_rotation() : photos.turn;
   bool flip = lens && cam.lens;
   float sw = cairo_image_surface_get_width(image),
         sh = cairo_image_surface_get_height(image);
-  float zoom = (lens          ? 1 << cam.zoom
-                : photos.zoom ? 2
-                              : 1) *
-               MIN(area.w / (r % 2 ? sh : sw), area.h / (r % 2 ? sw : sh));
+  float zoom =
+      (lens          ? 1 << cam.zoom
+       : photos.zoom ? 2
+                     : 1) *
+      (lens || photos.zoom
+           ? MAX(area.w / (r % 2 ? sh : sw), area.h / (r % 2 ? sw : sh))
+           : MIN(area.w / (r % 2 ? sh : sw), area.h / (r % 2 ? sw : sh)));
   if (media_frame || !gpu.video.id)
     upload(&gpu.video, image);
   float u = flip && !(r % 2), v = flip && r % 2;

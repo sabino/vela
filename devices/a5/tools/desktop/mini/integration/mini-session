@@ -3,7 +3,7 @@ set -eu
 [ "$(id -un)" = codexmini ] || exit 1
 umask 077
 cd /home/mini/Projects
-mkdir -p /home/mini/.codex
+[ -d /home/mini/.codex ] || mkdir -p /home/mini/.codex
 run() {
     env -i HOME=/home/mini USER=codexmini LOGNAME=codexmini SHELL=/bin/sh \
         PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 TERM=xterm-256color COLORTERM=truecolor \
@@ -11,10 +11,23 @@ run() {
         /usr/local/bin/codex "$@"
 }
 case "$1" in
-  serve|dictate)
-    if [ "$1" = serve ]; then set -- /usr/local/bin/codex app-server; else set -- /usr/local/libexec/vela-dictate; fi
+  serve|voice|dictate)
+    if [ "$1" = dictate ]; then
+      set -- /usr/local/libexec/vela-dictate
+    else
+      # Keep sign-in and the conversation index in place. Isolate frequent
+      # diagnostic writes on tmpfs. On this ARM target, background plugin
+      # discovery can consume the entire memory budget in seconds. Disable it
+      # for this app-server invocation only. Vela's device tools remain live.
+      uid=$(id -u)
+      ram=/tmp/vela-codex-$uid
+      [ -d "$ram" ] || mkdir -m 700 "$ram"
+      [ ! -L "$ram" ] && [ "$(stat -c %u:%a "$ram")" = "$uid:700" ] || exit 1
+      set -- /usr/local/bin/codex -c features.plugins=false -c "log_dir=\"$ram/log\"" app-server
+    fi
     exec env -i HOME=/home/mini USER=codexmini LOGNAME=codexmini SHELL=/bin/sh \
-      PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 CODEX_HOME=/home/mini/.codex TOKIO_WORKER_THREADS=2 "$@" ;;
+      PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 CODEX_HOME=/home/mini/.codex \
+      TOKIO_WORKER_THREADS=2 RAYON_NUM_THREADS=1 RUST_LOG=warn "$@" ;;
   login) run login --device-auth || : ;;
   status) run login status || : ;;
   logout) run logout || : ;;

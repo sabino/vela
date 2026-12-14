@@ -190,7 +190,12 @@ static bool present(cairo_surface_t *image, int64_t now) {
     transition_frame(image, MAX(now, animation.start));
   else {
     home_advance(now);
+    home_frame_time = now;
     draw(image);
+    home_frame_time = 0;
+    // Texture creation on a cold start is not animation time.
+    if (desk.entrance && desk.entrance == now)
+      desk.entrance = MAX(now, ms());
   }
   if (page != HOME)
     forget_home();

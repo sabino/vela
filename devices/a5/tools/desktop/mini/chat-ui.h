@@ -54,7 +54,7 @@ static void chat_bar(bool composing) {
     chat_circle(NEW_CHAT, W - 41, 38, 23, bg, ink);
     chat_circle(SHOW_ACCOUNT, W - 100, 38, 23, bg, ink);
   } else
-    button(SAVE, W - 119, 15, 98, 46, chat_fill(), BLUE, "Done");
+    button(SAVE, W - 119, 15, 98, 46, chat_fill(), BLUE, "Hide");
   double cx = W * .5;
   bool chosen = *models.id;
   int y = chosen ? 26 : 37;

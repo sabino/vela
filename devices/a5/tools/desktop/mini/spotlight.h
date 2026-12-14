@@ -32,48 +32,67 @@ static void build_index(void) {
     g_free(index_items);
   index_count = 0;
   index_items = g_new0(struct match, INDEX_LIMIT);
-  const char *aliases[] = {"",
-                           "",
-                           "timer stopwatch",
-                           "write memo",
-                           "math",
-                           "install games",
-                           "preferences",
-                           "control center",
-                           "apps",
-                           "file manager",
-                           "shell",
-                           "chat ai assistant voice",
-                           "",
-                           "units",
-                           "draw",
-                           "timer",
-                           "",
-                           "",
-                           "",
-                           "web internet",
-                           "wifi network wireless",
-                           "devices headphones pair",
-                           "photo video selfie",
-                           "images library gallery",
-                           "zoom lens",
-                           "tasks checklist",
-                           "people address book",
-                           "diary",
-                           "songs mp3 audio wav player",
-                           "recording microphone audio recorder",
-                           "read library ebooks text markdown",
-                           "city forecast rain temperature climate",
-                           "draw board pencil sketch whiteboard",
-                           "play arcade SuperTux Neverball",
-                           "guide help gestures",
-                           "quick actions favorites",
-                           "directions map places openstreetmap",
-                           "charge",
-                           "brightness dark light theme keyboard appearance",
-                           "auto lock sleep password",
-                           "version",
-                           "desktop"};
+  if (store_search) {
+    refresh_catalog();
+    for (int i = 1; i < COUNT(ids); i++)
+      if (listed(i))
+        index_item(STORE_FOCUS + i, i, names[i],
+                   shop_open(i) ? "Open in App Store" : "Get in App Store",
+                   shop_caption(i));
+    for (int j = 0; j < catalog_count; j++)
+      if (listed(EXTERNAL + j))
+        index_item(STORE_FOCUS + EXTERNAL + j, EXTERNAL + j, catalog[j].title,
+                   shop_open(EXTERNAL + j) ? "On this iPad"
+                                           : "Get in App Store",
+                   catalog[j].key);
+    return;
+  }
+  const char *aliases[] = {
+      "",
+      "",
+      "timer stopwatch",
+      "write memo",
+      "math",
+      "install games",
+      "preferences",
+      "control center",
+      "apps",
+      "file manager",
+      "shell",
+      "chat ai assistant voice",
+      "",
+      "units",
+      "draw",
+      "timer",
+      "",
+      "",
+      "",
+      "web internet",
+      "wifi network wireless",
+      "devices headphones pair",
+      "photo video selfie",
+      "images library gallery",
+      "zoom lens",
+      "tasks checklist",
+      "people address book",
+      "diary",
+      "songs mp3 audio wav player",
+      "recording microphone audio recorder",
+      "read library ebooks text markdown",
+      "city forecast rain temperature climate",
+      "draw board pencil sketch whiteboard",
+      "play arcade SuperTux Neverball",
+      "guide help gestures",
+      "quick actions favorites",
+      "directions map places openstreetmap",
+      "processes services memory cpu performance task manager",
+      "charge",
+      "brightness dark light theme keyboard appearance",
+      "auto lock sleep password",
+      "version",
+      "desktop"};
+  _Static_assert(COUNT(aliases) == APPS + 1,
+                 "Search aliases must match the app registry");
   if (!notes_search) {
     if (settings_search) {
       for (int j = 0; j < COUNT(topics); j++)
@@ -82,7 +101,8 @@ static void build_index(void) {
       return;
     }
     for (int i = 1; i <= APPS; i++) {
-      if (i == SEARCH || (i >= CONVERT && i <= TRIO && !installed[i - CONVERT]))
+      if (!registered(i) || i == SEARCH ||
+          (i >= CONVERT && i <= TRIO && !installed[i - CONVERT]))
         continue;
       index_item(i, i,
                  i == APPS      ? "Desktop"
@@ -98,7 +118,8 @@ static void build_index(void) {
     index_item(MY_APPS, LIBRARY, "My apps", "App Library", "projects");
   }
   for (int i = 0; i < COUNT(notes); i++) {
-    if ((!notes_search && private_notes) || note_in_bin(i) || !*notes[i])
+    if (!registered(NOTES) || (!notes_search && private_notes) ||
+        note_in_bin(i) || !*notes[i])
       continue;
     char *line =
         g_utf8_substring(notes[i], 0, MIN(26, g_utf8_strlen(notes[i], -1)));
@@ -110,6 +131,8 @@ static void build_index(void) {
     return;
   refresh_catalog();
   for (int i = 0; i < catalog_count; i++) {
+    if (!available(EXTERNAL + i))
+      continue;
     const struct entry *e = catalog + i;
     index_item(e->project ? FIND_PROJECT : FIND_DESKTOP, EXTERNAL + i, e->title,
                e->project ? "My apps" : "Linux app", e->key);
@@ -173,7 +196,8 @@ static int find_matches(void) {
   g_strstrip(text);
   int found = 0, rows = result_rows();
   shown_results = 0;
-  if (*text && simple_sum(text, &displayed[0])) {
+  if (!store_search && registered(CALC) && *text &&
+      simple_sum(text, &displayed[0])) {
     found = shown_results = 1;
   }
   for (int i = 0; i < index_count; i++)
@@ -193,6 +217,14 @@ static void choose_result(int row) {
   struct match m = displayed[row];
   close_panel();
   int id = m.action;
+  if (id >= STORE_FOCUS && id < STORE_FOCUS + EXTERNAL + MAX_EXTERNAL) {
+    int item = id - STORE_FOCUS;
+    if (page != STORE)
+      go(STORE);
+    if (listed(item))
+      shop_jump(item);
+    return;
+  }
   if ((id >= OPTION && id <= OPTION + APPS) ||
       (id >= OPTION + GENERAL && id < OPTION + SETTINGS_END)) {
     open_target(SETTINGS);
@@ -227,7 +259,9 @@ static int search_bottom(void) {
 }
 static void spotlight(void) {
   int w = search_width(), x = (W - w) / 2, y = search_y();
-  bool cached = !notes_search && !settings_search && !*input && w == 644 &&
+  bool cached = !store_search &&
+                (!removed_apps || !g_hash_table_size(removed_apps)) &&
+                !notes_search && !settings_search && !*input && w == 644 &&
                 draw_plate("search", dark, x - 9, y - 9, w + 18, 341);
   if (!cached) {
     frosted(x, y, w, 70, 35);
@@ -237,6 +271,7 @@ static void spotlight(void) {
     const char *q = g_utf8_offset_to_pointer(input, MAX(0, len - limit));
     txt(x + 64, y + 35, 23, 490, *input ? INK : MUTED, L, w - 129,
         *input            ? q
+        : store_search    ? "Search App Store"
         : notes_search    ? "Search Notes"
         : settings_search ? "Search Settings"
                           : "Search");
@@ -251,6 +286,21 @@ static void spotlight(void) {
   }
   int total = find_matches();
   y += 85;
+  if (!*input && store_search) {
+    frosted(x, y, w, 233, 29);
+    txt(x + 23, y + 30, 17, 665, INK, L, w - 48, "App Store");
+    int featured[] = {WEB, TASKS, CAMERA};
+    for (int i = 0; i < 3; i++) {
+      int id = featured[i], ty = y + 53 + i * 56;
+      displayed[i].action = STORE_FOCUS + id;
+      icon(id, x + 39, ty + 25, 34);
+      txt(x + 72, ty + 25, 17, 550, INK, L, w - 120, names[id]);
+      chevron(x + w - 29, ty + 25, 1, lettering(MUTED));
+      hit(RESULT + i, x + 12, ty, w - 24, 52);
+    }
+    shown_results = 3;
+    return;
+  }
   if (!*input && notes_search) {
     frosted(x, y, w, 233, 29);
     txt(x + 23, y + 30, 17, 665, INK, L, w - 48, "Notes");
@@ -287,8 +337,13 @@ static void spotlight(void) {
       frosted(x, y, w, 233, 29);
       txt(x + 23, y + 30, 17, 670, INK, L, w - 56, "Suggestions");
     }
-    int tiles[] = {CODEX, WEB, NOTES, CALC, FILES, SETTINGS};
-    for (int i = 0; i < 6; i++) {
+    int choices[] = {CODEX, WEB,     NOTES,   CALC, FILES, SETTINGS,
+                     STORE, LIBRARY, CONTROL, WIFI, BT},
+        tiles[6], n = 0;
+    for (int i = 0; i < COUNT(choices) && n < 6; i++)
+      if (available(choices[i]))
+        tiles[n++] = choices[i];
+    for (int i = 0; i < n; i++) {
       double step = (w - 22.) / 6, cx = x + 11 + (i + .5) * step;
       int id = tiles[i];
       if (!cached) {

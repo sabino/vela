@@ -1,5 +1,5 @@
-// Labwc retains the top bar and every ordinary window. Mini occupies the
-// work area below them. Use the compositor's minimize action to return home.
+// Labwc supplies window composition and the Wayland seat. Vela owns the
+// status area, wallpaper, system gestures and native application stack.
 #include <sys/socket.h>
 #include <sys/un.h>
 struct frame {
@@ -9,18 +9,11 @@ struct frame {
   cairo_surface_t *image;
   bool busy;
 };
-struct win {
-  struct zwlr_foreign_toplevel_handle_v1 *top;
-  bool minimized, browser;
-  struct win *next;
-};
-static struct win *wins;
 static struct frame frames[2];
 static struct wl_display *display;
 static struct wl_compositor *compositor;
 static struct wl_surface *surface;
 static struct wl_shm *shm;
-static struct wl_seat *seat;
 static struct wl_touch *touch;
 static struct wl_pointer *pointer;
 static struct wl_keyboard *keyboard;
@@ -32,8 +25,38 @@ static int sock = -1;
 static bool session_lock(void) { return !access(LOCK, F_OK); }
 static struct wl_subcompositor *sub;
 static struct wl_surface *edge, *overlay, *pointed;
-static void manage_edge(bool on);
+static struct wl_surface *side_strip, *floor_strip;
 static void paint_status(bool force);
+static bool fullscreen_media(void) {
+  return !covered && (page == CAMERA || page == MAGNIFIER ||
+                      (page == PHOTOS && photos.index >= 0));
+}
+static struct {
+  bool brightness;
+  int percent;
+  int64_t until;
+} meter;
+static bool show_meter(int id) {
+  if (!((id <= -14100 && id >= -14200) || (id <= -14300 && id >= -14400) ||
+        id == -14500 || id == -14501))
+    return false;
+  meter.brightness = id == -14501 || (id <= -14300 && id >= -14400);
+  meter.percent = id <= -14500 ? -1 : (meter.brightness ? -14300 : -14100) - id;
+  meter.until = ms() + 1500;
+  if (meter.percent >= 0) {
+    if (meter.brightness)
+      bright = (blmax * meter.percent + 50) / 100;
+    else
+      volume = meter.percent;
+  }
+  if (panel == CONTROL ||
+      (page == SETTINGS && (section == SOUNDS || section == DISPLAY)))
+    dirty = true;
+  paint_status(true);
+  return true;
+}
+static void manage_edge(bool on);
+static void park_status(void);
 static void paint_panel(int64_t now);
 static void edge_begin(double x, double y);
 #include "virtual-keys.h"
@@ -47,7 +70,7 @@ static int endpoint(struct sockaddr_un *u) {
 }
 static int send_request(int i) {
   if ((i < 0 || i >= COUNT(ids)) && i != PREVIEW_MOTION && i != SYSTEM_KEYS &&
-      i != SHOW_KEYS && i != HIDE_KEYS)
+      i != SHOW_KEYS && i != HIDE_KEYS && i != SWITCH_REQUEST)
     return 2;
   struct sockaddr_un u;
   int fd = endpoint(&u);
@@ -70,7 +93,6 @@ static void visibility(void) {
     if (panel == SYSTEM_KEYS)
       close_panel();
     tick_time();
-    refresh_account();
     if (catalog_watch < 0)
       catalog_stale = true;
     dirty = true;
@@ -87,9 +109,15 @@ static void visibility(void) {
   covered = v;
 }
 static void wtitle(void *d, Top *t, const char *s) {
-  ((struct win *)d)->browser = s && !strcmp(s, "Vela Web");
+  struct win *w = d;
+  safe_text(w->title, sizeof w->title, s ?: "");
+  if (!strcmp(w->title, "Vela Web"))
+    w->browser = true;
 }
-static void wstr(void *d, Top *t, const char *s) {}
+static void wstr(void *d, Top *t, const char *s) {
+  struct win *w = d;
+  safe_text(w->app_id, sizeof w->app_id, s ?: "");
+}
 static bool show_browser(void) {
   if (!seat)
     return false;
@@ -105,19 +133,69 @@ static bool show_browser(void) {
 static void wout(void *d, Top *t, struct wl_output *o) {}
 static void wstate(void *d, Top *t, struct wl_array *st) {
   struct win *w = d;
-  w->minimized = false;
+  bool was_active = w->active;
+  w->active = w->minimized = false;
   uint32_t *i;
-  wl_array_for_each(i, st) if (*i ==
-                               ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MINIMIZED)
+  wl_array_for_each(i, st) {
+    if (*i == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MINIMIZED)
       w->minimized = true;
-  visibility();
+    if (*i == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_ACTIVATED)
+      w->active = true;
+  }
+  if (w->active && !was_active) {
+    w->used = ++tasks.order;
+    w->closing = false;
+  }
 }
-static void wdone(void *d, Top *t) {}
+static void wdone(void *d, Top *t) {
+  struct win *w = d;
+  identify_window(w);
+  if (w->browser) {
+    struct app_job *a = client_for("browser");
+    if (a)
+      a->has_window = true;
+    if (!strcmp(notice, "Opening Browser…"))
+      *notice = 0;
+  }
+  if (w->browser && !w->sized && !locked) {
+    w->sized = true;
+    zwlr_foreign_toplevel_handle_v1_set_maximized(w->top);
+  }
+  if (locked && !w->minimized)
+    zwlr_foreign_toplevel_handle_v1_set_minimized(w->top);
+  if (page == SWITCHER)
+    dirty = true;
+  visibility();
+  // Touch Browser announces focus for its own address and find controls.
+  // It cannot send a shell command or ask us to type arbitrary text.
+  if (!g_ascii_strcasecmp(w->app_id, "vela-browser")) {
+    bool typing = w->active && !locked && !w->minimized &&
+                  !strcmp(w->title, "Vela Browser · Address");
+    if (typing != w->wants_keys) {
+      w->wants_keys = typing;
+      if (typing && covered && !panel)
+        show_panel(SYSTEM_KEYS, false);
+      else if (!typing && panel == SYSTEM_KEYS)
+        close_panel();
+    }
+  }
+}
 static void wclose(void *d, Top *t) {
   struct win **p = &wins;
   while (*p && *p != d)
     p = &(*p)->next;
   if (*p) {
+    struct win *w = d;
+    if (*w->key && !w->closing) {
+      const char *name = running_title(w->key);
+      if (name) {
+        struct recent_view *r = recent_for(task_id(w->key), w->key, true);
+        r->used = w->used;
+        g_strlcpy(r->title, name, sizeof r->title);
+      }
+    }
+    if (page == SWITCHER)
+      dirty = true;
     *p = (*p)->next;
     free(d);
   }
@@ -130,6 +208,8 @@ static const struct zwlr_foreign_toplevel_handle_v1_listener wl_win = {
 static void newwin(void *d, Manager *m, Top *t) {
   struct win *p = g_new0(struct win, 1);
   p->top = t;
+  p->serial = ++tasks.sequence;
+  p->used = ++tasks.order;
   p->next = wins;
   wins = p;
   zwlr_foreign_toplevel_handle_v1_add_listener(t, &wl_win, p);
@@ -139,6 +219,8 @@ static const struct zwlr_foreign_toplevel_manager_v1_listener wl_mgr = {newwin,
                                                                         finish};
 static void handle_request(int id) {
   if (session_lock())
+    return;
+  if (show_meter(id))
     return;
   if (id == HIDE_KEYS) {
     if (panel == SYSTEM_KEYS)
@@ -163,12 +245,16 @@ static void handle_request(int id) {
     preview_motion();
     return;
   }
-  if (id < 0 || id >= COUNT(ids))
+  if (id == SWITCH_REQUEST)
+    id = SWITCHER;
+  if ((id < 0 || id >= COUNT(ids)) && id != SWITCHER)
     return;
   stop_tour();
   for (struct win *p = wins; p; p = p->next)
     if (!p->minimized)
       zwlr_foreign_toplevel_handle_v1_set_minimized(p->top);
+  if (id == HOME || id == SWITCHER)
+    park_editor();
   if (edit && !commit_edit()) {
     dirty = true;
     return;
@@ -233,6 +319,9 @@ static void frame_ready(void *data, struct wl_callback *cb, uint32_t time) {
 static const struct wl_callback_listener on_frame = {.done = frame_ready};
 static int finger = -1;
 static void reset_motion(void) {
+  clear_navigation();
+  monitor_cancel();
+  shop.drag = false;
   sync_bubble(true);
   stop_tour();
   finish_stroke(false);
@@ -255,8 +344,35 @@ static void reset_motion(void) {
   next_wiggle = 0;
   dirty = true;
 }
+// Replace the underlying Wayland buffer while the opaque lock is up.
+// Dropping an EGL window alone leaves its previous committed pixels visible.
+static bool lock_wall_ready;
+static void prime_wall(void) {
+  if (!locked || lock_wall_ready || offline || !surface || !W || !H || covered)
+    return;
+  for (int i = 0; i < 2; i++) {
+    struct frame *f = frames + i;
+    if (f->busy)
+      continue;
+    if (!f->wl && !buffer_create(f, W, H, false))
+      return;
+    cairo_t *saved = g;
+    g = cairo_create(f->image);
+    paint_home_wall();
+    cairo_destroy(g);
+    g = saved;
+    cairo_surface_flush(f->image);
+    wl_surface_attach(surface, f->wl, 0, 0);
+    wl_surface_damage(surface, 0, 0, W, H);
+    wl_surface_commit(surface);
+    f->busy = true;
+    lock_wall_ready = true;
+    return;
+  }
+}
 static void lock_changed(bool state) {
   locked = state;
+  lock_wall_ready = false;
   if (locked) {
     if (audio.recording)
       sound_stop();
@@ -264,14 +380,26 @@ static void lock_changed(bool state) {
     pause_movie();
     interrupt_audio();
     close_panel();
-    manage_edge(false);
-    if (edit == PASSWORD)
-      cancel_edit();
+    park_status();
+    park_editor();
+    for (struct win *w = wins; w; w = w->next)
+      if (!w->minimized)
+        zwlr_foreign_toplevel_handle_v1_set_minimized(w->top);
+    if (page != HOME)
+      go(HOME);
+    desk.position = desk.sheet = 0;
+    *notice = 0;
     edge_pending = false;
   }
   reset_motion();
+  if (locked)
+    prime_wall();
 }
 static void paint(void) {
+  if (locked) {
+    prime_wall();
+    return;
+  }
   if (!W || !H || locked)
     return;
   manage_edge(true);
@@ -379,13 +507,12 @@ static void resize(void *d, struct zwlr_layer_surface_v1 *l, uint32_t serial,
   if (W != (int)width || H != (int)height) {
     if (panel && W != (int)width)
       close_panel();
-    if (edge && W != (int)width)
-      manage_edge(false);
-    if (recording_clip())
+    if (W != (int)width && recording_clip())
       finish_clip();
     reset_motion();
     W = width;
     H = height;
+    lock_wall_ready = false;
     for (int i = 0; i < 2; i++)
       recycle(&frames[i]);
     struct wl_region *r = wl_compositor_create_region(compositor);
@@ -401,11 +528,17 @@ static double tx, ty, px, py;
 static void down(void *d, struct wl_touch *t, uint32_t s, uint32_t time,
                  struct wl_surface *a, int id, wl_fixed_t x, wl_fixed_t y) {
   if (finger != -1 || locked || !a ||
-      (panel ? a != overlay : (a != surface && a != edge)))
+      (panel ? a != overlay
+             : (a != surface && a != edge && a != side_strip &&
+                a != floor_strip)))
     return;
   finger = id;
   tx = wl_fixed_to_double(x);
   ty = wl_fixed_to_double(y);
+  if (a == side_strip || a == floor_strip) {
+    start_navigation(a == side_strip ? NAV_LEFT : NAV_BOTTOM, tx, ty, ms());
+    return;
+  }
   if (a == edge)
     edge_begin(tx, ty);
   else
@@ -446,7 +579,8 @@ static void enter(void *d, struct wl_pointer *p, uint32_t s,
 static void leave(void *d, struct wl_pointer *p, uint32_t s,
                   struct wl_surface *a) {
   if (finger < 0 && pointed == a &&
-      (pressed >= 0 || edge_pending || desk.tracking))
+      (pressed >= 0 || edge_pending || desk.tracking || navigation.edge ||
+       monitor_dragging() || shop.drag))
     end(px, py, true);
   pointed = NULL;
 }
@@ -455,7 +589,8 @@ static void move_pointer(void *d, struct wl_pointer *p, uint32_t tm,
   px = wl_fixed_to_double(x);
   py = wl_fixed_to_double(y);
   if (finger < 0 && (pressed >= 0 || desk.tracking || edge_pending ||
-                     chat_scrolling || settings_drag || note.dragging))
+                     navigation.edge || shop.drag || chat_scrolling ||
+                     settings_drag || note.dragging || monitor_dragging()))
     motion(px, py);
 }
 static void click(void *d, struct wl_pointer *p, uint32_t s, uint32_t time,
@@ -463,9 +598,15 @@ static void click(void *d, struct wl_pointer *p, uint32_t s, uint32_t time,
   if (finger >= 0 || locked || btn != 272)
     return;
   if (state) {
-    if (!pointed ||
-        (panel ? pointed != overlay : (pointed != surface && pointed != edge)))
+    if (!pointed || (panel ? pointed != overlay
+                           : (pointed != surface && pointed != edge &&
+                              pointed != side_strip && pointed != floor_strip)))
       return;
+    if (pointed == side_strip || pointed == floor_strip) {
+      start_navigation(pointed == side_strip ? NAV_LEFT : NAV_BOTTOM, px, py,
+                       ms());
+      return;
+    }
     if (pointed == edge)
       edge_begin(px, py);
     else
@@ -477,6 +618,14 @@ static void axis(void *d, struct wl_pointer *p, uint32_t time, uint32_t ax,
                  wl_fixed_t v) {
   if (locked || panel || pointed != surface || ax || !v)
     return;
+  if (monitor_wheel(px, py, wl_fixed_to_double(v) * 4))
+    return;
+  if (page == STORE && !shop.confirm_browser) {
+    shop.offset =
+        CLAMP(shop.offset + (int)(wl_fixed_to_double(v) * 4), 0, shop.limit);
+    dirty = true;
+    return;
+  }
   if (page == SETTINGS && !edit && px < side_width()) {
     rail.coasting = 0;
     scroll_settings(settings_offset + wl_fixed_to_double(v) * 4);
@@ -626,21 +775,28 @@ static int session(void) {
     close(infd);
     infd = -1;
   }
+  int account_watch = infd >= 0
+                          ? inotify_add_watch(infd, "/home/mini/.codex",
+                                              IN_CREATE | IN_MOVED_TO |
+                                                  IN_DELETE | IN_MOVED_FROM)
+                          : -1;
   catalog_watch = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
   watch_apps();
   locked = session_lock();
+  (void)photo_codec();
   int64_t next = 0;
-  struct pollfd f[] = {{wl_display_get_fd(display), POLLIN, 0},
-                       {sock, POLLIN, 0},
-                       {infd, POLLIN, 0},
-                       {-1, POLLIN, 0},
-                       {-1, POLLOUT, 0},
-                       {-1, POLLIN, 0},
-                       {-1, POLLOUT, 0},
-                       {-1, POLLIN, 0},
-                       {catalog_watch, POLLIN, 0},
-                       {-1, POLLIN, 0},
-                       {-1, POLLIN, 0}};
+  struct pollfd f[11 + COUNT(clients)] = {
+      {wl_display_get_fd(display), POLLIN, 0},
+      {sock, POLLIN, 0},
+      {infd, POLLIN, 0},
+      {-1, POLLIN, 0},
+      {-1, POLLOUT, 0},
+      {-1, POLLIN, 0},
+      {-1, POLLOUT, 0},
+      {-1, POLLIN, 0},
+      {catalog_watch, POLLIN, 0},
+      {-1, POLLIN, 0},
+      {-1, POLLIN, 0}};
   while (live) {
     if (wl_display_dispatch_pending(display) < 0)
       break;
@@ -681,6 +837,13 @@ static int session(void) {
       chat.redraw = 0;
       stream_paint(true);
     }
+    if (meter.until && now >= meter.until)
+      meter.until = 0;
+    navigation_step(now);
+    background_step(now);
+    store_poll(now);
+    monitor_tick(now);
+    codex_maintenance(now);
     if (chat.task && now >= chat.deadline)
       disconnect_chat("Request timed out. Open History to check.");
     device_poll();
@@ -691,6 +854,7 @@ static int session(void) {
     camera_pump(now);
     movie_pump(now);
     bool saving_media = poll_media_saves(false);
+    int photo_wait = library_tick();
     if (bubble.until && now >= bubble.until)
       sync_bubble(true);
     repeat_erase(now);
@@ -725,6 +889,8 @@ static int session(void) {
     else if (cam.active && !locked)
       timeout =
           MIN(timeout, MAX(1, (cam.waiting ? cam.deadline : cam.at) - ms()));
+    if (photo_wait)
+      timeout = timeout < 0 ? photo_wait : MIN(timeout, photo_wait);
     if (saving_media || (player && !photos.playing))
       timeout = timeout < 0 ? 200 : MIN(timeout, 120);
     f[10].fd = player ? player->wake_fd : -1;
@@ -737,12 +903,22 @@ static int session(void) {
     f[3].fd = chat.out;
     f[4].fd = chat.tx && chat.tx->len ? chat.in : -1;
     f[5].fd = voice.mic;
-    f[6].fd = voice.sound && voice.sound->len ? voice.speaker : -1;
+    f[6].fd = voice.speaker;
+    f[6].events = voice.sound && voice.sound->len ? POLLOUT : 0;
     f[7].fd = device.fd;
     if (bubble.until && !locked)
       timeout = MIN(timeout, MAX(1, bubble.until - ms()));
     timeout = drawing_timeout(
         clock_timeout(motion_timeout(timeout, ms()), ms()), ms());
+    if (meter.until && !locked)
+      timeout = MIN(timeout, MAX(1, meter.until - ms()));
+    if (shop.browser_job)
+      timeout = timeout < 0 ? 1150 : MIN(1150, timeout);
+    if (navigation.due)
+      timeout = MIN(timeout, MAX(1, navigation.due - ms()));
+    timeout = monitor_timeout(timeout, ms());
+    timeout = codex_poll_timeout(timeout, ms());
+    timeout = client_poll(f + 11, timeout, ms());
     if (poll(f, COUNT(f), timeout) < 0) {
       if (errno == EINTR)
         continue;
@@ -751,8 +927,26 @@ static int session(void) {
     if (f[8].revents & POLLIN)
       catalog_changed();
     if (f[2].revents & POLLIN) {
-      char e[4096];
-      while (read(infd, e, sizeof e) > 0) {
+      char e[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+      ssize_t bytes;
+      while ((bytes = read(infd, e, sizeof e)) > 0) {
+        for (char *it = e; it < e + bytes;) {
+          struct inotify_event *ev = (struct inotify_event *)it;
+          if (ev->wd == account_watch && ev->len &&
+              !strcmp(ev->name, "auth.json")) {
+            logged_in = !!(ev->mask & (IN_CREATE | IN_MOVED_TO));
+            if (page == CODEX || page == SETTINGS)
+              dirty = true;
+          }
+          it += sizeof(*ev) + ev->len;
+        }
+      }
+      bool new_rotation = !access("/run/rotation-lock", F_OK);
+      if (rot != new_rotation) {
+        rot = new_rotation;
+        paint_status(true);
+        if (page == CONTROL || page == SETTINGS)
+          dirty = true;
       }
       bool l = session_lock();
       if (locked != l) {
@@ -774,6 +968,10 @@ static int session(void) {
         handle_request(id);
     }
   }
+  clear_app_art();
+  close_clients();
+  monitor_shutdown();
+  codex_shutdown();
   finish_stroke(false);
   finish_drawing_writes();
   poll_preferences(ms(), true);
@@ -788,6 +986,7 @@ static int session(void) {
   leave_media();
   sensor_shutdown();
   poll_media_saves(true);
+  library_shutdown();
   if (player)
     free_player();
   unlink(u.sun_path);

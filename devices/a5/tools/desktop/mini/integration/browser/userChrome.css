@@ -1,0 +1,15 @@
+/* The browser stays fully native. Preserve the location, trust and
+   permission indicators and every menu, with comfortable touch targets. */
+:root {
+  --tab-min-height: 40px !important;
+  --toolbarbutton-border-radius: 15px !important;
+  --tab-border-radius: 15px !important;
+  --urlbar-min-height: 42px !important;
+  --toolbarbutton-inner-padding: 11px !important;
+  --arrowpanel-menuitem-padding: 12px 14px !important;
+}
+#nav-bar { padding-block: 3px !important; }
+#urlbar-background, #searchbar { border-radius: 22px !important; }
+#urlbar { font-size: 16px !important; }
+.tab-text { font-size: 14px !important; }
+.tab-close-button { min-width: 26px !important; min-height: 26px !important; }

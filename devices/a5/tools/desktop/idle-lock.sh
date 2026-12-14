@@ -37,6 +37,7 @@ case "${1:-}" in
             fi
         }
         trap 'stop_child' HUP
+        trap 'exit 0' INT TERM
         trap 'stop_child; rm -f "$PID_FILE"' EXIT
         while :; do
             swayidle -w timeout "$(timeout_seconds)" '/usr/local/sbin/cascadia-idle-lock --lock' &

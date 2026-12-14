@@ -24,8 +24,8 @@
 #define BAT "/sys/class/power_supply/battery/"
 #define LOCK "/run/cascadia-screen-locked"
 #define CONFIG "/etc/cascadia"
-#define VELA_SERIES "1.3"
-#define VELA_VERSION VELA_SERIES ".1"
+#define VELA_SERIES "1.4"
+#define VELA_VERSION VELA_SERIES ".0"
 #define WHITE 0xffffff
 #define INK 0x151518
 #define MUTED 0x67676e
@@ -75,6 +75,7 @@ enum {
   TIPS,
   SHORTCUTS,
   MAPS,
+  TASKS,
   BATTERY,
   DISPLAY,
   PADLOCK,
@@ -125,15 +126,15 @@ enum {
   BROWSE = 800
 };
 static const char *names[] = {
-    "Home",      "Calendar",  "Clock",    "Notes",       "Calculator",
-    "App Store", "Settings",  "Controls", "App Library", "Files",
-    "Terminal",  "Codex",     "Search",   "Convert",     "Sketch",
-    "Focus",     "Pairs",     "Glow",     "Trio",        "Browser",
-    "Wi-Fi",     "Bluetooth", "Camera",   "Photos",      "Magnifier",
-    "Reminders", "Contacts",  "Journal",  "Music",       "Voice Memos",
-    "Books",     "Weather",   "Freeform", "Games",       "Tips",
-    "Shortcuts", "Maps",      "Battery",  "Display",     "Lock Screen",
-    "About",     "Apps",      "Back"};
+    "Home",        "Calendar",  "Clock",        "Notes",       "Calculator",
+    "App Store",   "Settings",  "Controls",     "App Library", "Files",
+    "Terminal",    "Codex",     "Search",       "Convert",     "Sketch",
+    "Focus",       "Pairs",     "Glow",         "Trio",        "Browser",
+    "Wi-Fi",       "Bluetooth", "Camera",       "Photos",      "Magnifier",
+    "Reminders",   "Contacts",  "Journal",      "Music",       "Voice Memos",
+    "Books",       "Weather",   "Freeform",     "Games",       "Tips",
+    "Shortcuts",   "Maps",      "Task Manager", "Battery",     "Display",
+    "Lock Screen", "About",     "Apps",         "Back"};
 static const char *ids[] = {
     "home",      "calendar",  "clock",    "notes",   "calculator",
     "store",     "settings",  "controls", "library", "files",
@@ -142,15 +143,15 @@ static const char *ids[] = {
     "wifi",      "bluetooth", "camera",   "photos",  "magnifier",
     "reminders", "contacts",  "journal",  "music",   "memos",
     "books",     "weather",   "freeform", "games",   "tips",
-    "shortcuts", "maps"};
+    "shortcuts", "maps",      "tasks"};
 static const Color colors[] = {
     0x225ae3, 0xf63856, 0x272935, 0xe6aa16, 0xff9100, 0x0079fb, 0x818a9d,
     0x2f295d, 0x897cfa, 0x3692fe, 0x17191f, 0x101426, 0x3674ec, 0x14b28a,
     0xe94b65, 0xff7245, 0x4142c9, 0x095659, 0xe0258a, 0x1786ff, 0x137ffe,
     BLUE,     0x8997a4, 0xff5c64, 0x3f434d, 0x0092ff, 0x92949a, 0xa33ed8,
     0xfa3753, 0xfe4145, 0xff8a20, 0x2094fa, 0x478bff, 0xf43363, 0xffbc20,
-    0x682aa3, 0x42ba68, 0x23b763, 0x3b8afe, 0x11a399, 0x858da1, 0x5862ef,
-    BLUE};
+    0x682aa3, 0x42ba68, 0x058d87, 0x23b763, 0x3b8afe, 0x11a399, 0x858da1,
+    0x5862ef, BLUE};
 enum { LOCATION = 8500 };
 enum {
   GENERAL = 5000,
@@ -169,6 +170,7 @@ enum {
   CAMERA_SETTINGS,
   CALENDAR_SETTINGS,
   DEVELOPER,
+  SERVICES,
   SETTINGS_END,
   SCROLL_EARLIER,
   SCROLL_LATER,
@@ -220,6 +222,13 @@ enum {
   CAMERA_AUTO_RATE,
   CAMERA_BOOST,
   VIDEO_RATE,
+  PICTURE_RETRY,
+  PICTURE_FULL,
+  PICTURE_DISMISS,
+  CAMERA_RETURN,
+  ZOOM_1,
+  ZOOM_2,
+  ZOOM_4,
   PICTURE_ITEM = 4150
 };
 struct Hit {
@@ -237,6 +246,9 @@ _Static_assert(OPTION + APPS < AUTO,
                "Settings IDs must not overlap timer controls");
 static int panel, layout_generation, widget_generation;
 static bool notes_stale = true;
+static struct {
+  bool disabled, grid, mirror, boost, auto_rate, fast;
+} camera_prefs;
 static bool mic_disabled, key_popouts = true, direct_access;
 static int W, H, page = HOME, section = GENERAL, capacity, bright, blmax,
                  auto_sec, sleep_sec, mode, edit, month_delta, selected, book;
@@ -316,7 +328,9 @@ static int num(const char *path, int alt) {
   load(path, s, sizeof s, "");
   return *s ? atoi(s) : alt;
 }
+static void load_registry(void);
 static void prefs(void) {
+  load_registry();
   load(pref("lock-screen-name"), owner, sizeof owner, "Vela");
   auto_sec = CLAMP(num(pref("lock-timeout-seconds"), 30), 10, 3600);
   sleep_sec = CLAMP(num(pref("lock-screen-timeout-seconds"), 10), 3, 300);
@@ -348,6 +362,12 @@ static void prefs(void) {
   monday_start = num(pref("monday-start"), 0) != 0;
   large_type = num(pref("larger-text"), 0) != 0;
   mic_disabled = num(pref("mic-disabled"), 0) != 0;
+  camera_prefs.disabled = num(pref("camera-disabled"), 0);
+  camera_prefs.grid = num(pref("camera-grid"), 0);
+  camera_prefs.mirror = num(pref("camera-mirror"), 0);
+  camera_prefs.boost = !num(pref("camera-raw-audio"), 0);
+  camera_prefs.auto_rate = num(pref("camera-auto-rate"), 0);
+  camera_prefs.fast = num(pref("camera-fps"), 15) == 30;
   key_popouts = num(pref("key-popouts"), 1) != 0;
   direct_access = num(pref("codex-direct"), 0) == 1;
   no_hints = num(pref("hide-key-hints"), 0) != 0;
@@ -402,7 +422,6 @@ static void tick(void) {
   bright = num(BL "brightness", 0);
   connected = num("/sys/class/net/wlan0/carrier", 0) == 1;
   rot = !access("/run/rotation-lock", F_OK);
-  refresh_account();
 }
 static const char *pct(void) {
   return capacity < 0 ? "—" : fmt("%d%%", capacity);
@@ -547,16 +566,6 @@ static void chevron(double x, double y, int sign, Color c) {
 }
 static void header(const char *label, Color bg, Color ink) {
   box(0, 0, W, H, 0, bg, 1);
-  Color c = ink == WHITE ? WHITE : BLUE;
-  dot(43, 39, 23,
-      ink == WHITE  ? 0x28282a
-      : dark        ? 0x262628
-      : bg == WHITE ? 0xf0f1f5
-                    : 0xffffff,
-      1);
-  ring(43, 39, 23, 1, 1, lettering(ink), .07);
-  chevron(42, 39, -1, ink == WHITE ? c : lettering(ink));
-  hit(HOME, 14, 11, 57, 56);
   txt(W / 2., 39, 21, 700, ink, C, W - 295, label);
   if (edit)
     return;
@@ -578,6 +587,11 @@ static void action(int);
 static bool weather_search_name(const char *name);
 #include "edit.h"
 #include "shelf.h"
+static bool codex_media_busy(void);
+static bool session_lock(void);
+static bool begin_external(const char *);
+static void clear_launch(const char *key);
+static void go(int);
 #include "assistant.h"
 #include "catalog.h"
 #include "forecast.h"
@@ -586,7 +600,9 @@ static bool weather_search_name(const char *name) {
 }
 #include "icons.h"
 #include "home.h"
+static void services_view(int x, int w);
 #include "settings.h"
+#include "process-view.h"
 #include "tools.h"
 #include <dlfcn.h>
 #include <limits.h>
@@ -636,7 +652,7 @@ static void get_app(int i, bool remove) {
     pending_remove = -1;
     message("App removed.");
   } else if (installed[i]) {
-    page = CONVERT + i;
+    go(CONVERT + i);
     return;
   } else {
     transfer = i;
@@ -657,24 +673,7 @@ static char **application_environment(void) {
     env = g_environ_unsetenv(env, "SGX_LINEAR_TEX");
   return g_environ_setenv(env, "VELA_DARK", dark ? "1" : "0", true);
 }
-static void launch(const char *prog, const char *arg) {
-  if (offline) {
-    message("External programs are disabled in preview.");
-    return;
-  }
-  const char *argv[] = {prog, arg, NULL};
-  GError *err = NULL;
-  char **env = application_environment();
-  if (dark)
-    env = g_environ_setenv(env, "GTK_THEME", "Adwaita:dark", true);
-  bool ok = g_spawn_async(NULL, (char **)argv, env, G_SPAWN_SEARCH_PATH, NULL,
-                          NULL, NULL, &err);
-  g_strfreev(env);
-  if (!ok) {
-    message("This program isn't installed.");
-    g_clear_error(&err);
-  }
-}
+#include "app-jobs.h"
 static void flip_switch(const char *key, bool val) {
   if (store(key, val ? "0" : "1"))
     prefs();
@@ -708,19 +707,81 @@ static void open_browser(const char *mode) {
       launch("vela-web", mode);
     return;
   }
-  message("Opening Vela Web…");
+  if (!begin_external("browser"))
+    return;
   launch("vela-web", mode);
+  if (!client_for("browser"))
+    clear_launch("browser");
 }
 #include "chat.h"
 #include "media.h"
+static bool codex_media_busy(void) {
+  if (movie || finishing)
+    return true;
+  for (int i = 0; i < COUNT(stills); ++i)
+    if (stills[i])
+      return true;
+  return false;
+}
 #include "sound.h"
 #include "documents.h"
 #include "weather-view.h"
 #include "canvas.h"
+static void resume_game(const char *key);
+static bool game_paused(const char *key);
+#include "switcher.h"
+#include "background.h"
 static int game_page, shortcut_edit = -1;
 static bool recorder_in_use(void) { return audio.recording || cam.active; }
 static void note_launch(int id);
+// Preserve unfinished editors when the user locks, switches apps or uses Home.
+// Passwords and searches are never stored as tasks.
+static struct paused_editor {
+  char *text;
+  int kind, cursor, index, day, month;
+} paused[COUNT(ids)];
+static void park_editor(void) {
+  if (!edit)
+    return;
+  if (edit == CODEX) {
+    g_strlcpy(draft, input, sizeof draft);
+    cancel_edit();
+    return;
+  }
+  if (edit != PASSWORD && edit != QUERY && page > HOME && page < COUNT(ids)) {
+    struct paused_editor *d = paused + page;
+    g_free(d->text);
+    *d = (struct paused_editor){
+        g_strdup(input), edit,
+        note.cursor,     page == NOTES ? book : records.which,
+        selected,        month_delta};
+  }
+  cancel_edit();
+}
+static void return_editor(int id) {
+  if (id <= HOME || id >= COUNT(ids) || !paused[id].text)
+    return;
+  struct paused_editor *d = paused + id;
+  if (id == NOTES)
+    book = d->index;
+  if (d->kind == RECORD_EDIT)
+    records.which = d->index;
+  if (d->kind == DAY_EVENT) {
+    selected = d->day;
+    month_delta = d->month;
+  }
+  edit = d->kind;
+  g_strlcpy(input, d->text, sizeof input);
+  note.cursor = CLAMP(d->cursor, 0, (int)strlen(input));
+  g_clear_pointer(&d->text, g_free);
+}
 static void go(int id) {
+  if (id > HOME && id < COUNT(ids) && !registered(id))
+    id = STORE;
+  if (id == HOME || id == SWITCHER)
+    park_editor();
+  if (page == SWITCHER && id != SWITCHER)
+    leave_tasks();
   if (id != CODEX) {
     clear_metrics();
     interrupt_audio();
@@ -754,7 +815,21 @@ static void go(int id) {
   }
   if (page == CAMERA || page == MAGNIFIER || page == PHOTOS)
     leave_media();
+  if (page == STORE && id != STORE)
+    *notice = 0;
+  if (page == STORE || id == STORE) {
+    shop_clear();
+    shop.drag = false;
+    if (id == STORE)
+      shop.offset = 0;
+  }
   page = id;
+  if (page == SWITCHER) {
+    leave_tasks();
+    tasks.first = 0;
+    rebuild_tasks();
+  } else
+    recent_visit(page);
   if (id == CAMERA || id == MAGNIFIER)
     media_enter(id);
   if (id == FILES || id == BOOKS) {
@@ -773,6 +848,7 @@ static void go(int id) {
   if (id == REMINDERS || id == JOURNAL || id == CONTACTS)
     load_records(id);
   if (id == PHOTOS) {
+    photos.from_camera = photos.open_latest = false;
     photos.offset = photos.album = 0;
     scan_photos();
   }
@@ -782,8 +858,7 @@ static void go(int id) {
     catalog_stale = true;
   if (id == LIBRARY)
     library_page = 0;
-  if (id == CODEX && !offline)
-    refresh_account();
+
   if (id == SETTINGS) {
     reveal_section(section);
     if (section == SOUNDS)
@@ -793,6 +868,7 @@ static void go(int id) {
     month_delta = 0;
     selected = tm.tm_mday;
   }
+  return_editor(id);
   key_focus = -1;
   dirty = true;
 }
@@ -803,6 +879,25 @@ static void action(int id);
 #include "frost.h"
 static void action(int id) {
   dirty = true;
+  if (id == SWITCHER) {
+    go(SWITCHER);
+    return;
+  }
+  if (monitor_action(id) || store_action(id))
+    return;
+  if (!panel && !edit && id > HOME && id < COUNT(ids) && !registered(id)) {
+    go(STORE);
+    shop_jump(id);
+    return;
+  }
+  if (page == SWITCHER && id >= SWITCH_CLEAR) {
+    switcher_action(id);
+    return;
+  }
+  if (id == HOME && !panel) {
+    go(HOME);
+    return;
+  }
   key_focus = -1;
   if (id >= WORLD_TIME && id < TIMER_PRESET + 5) {
     clock_action(id);
@@ -901,7 +996,7 @@ static void action(int id) {
   }
   if (page == MY_APPS && id >= LOCAL_APP && id < LOCAL_APP + 12) {
     if (local_installed(on_shelf[id - LOCAL_APP]))
-      launch("vela-open", on_shelf[id - LOCAL_APP]);
+      launch_entry(fmt("my/%s", on_shelf[id - LOCAL_APP]));
     else
       message("App unavailable. Reinstall from Projects.");
     return;
@@ -1071,15 +1166,12 @@ static void action(int id) {
   case WEB:
     open_browser(NULL);
     break;
-  case APPTAB:
-  case GAMETAB:
-    game_tab = id == GAMETAB;
-    break;
   case FILES:
     go(FILES);
     break;
   case TERMINAL:
-    launch("foot", NULL);
+    if (begin_external("terminal"))
+      launch("foot", NULL);
     break;
   case SEARCH:
   case CONTROL:
@@ -1239,6 +1331,12 @@ static void draw(cairo_surface_t *surface) {
     editor();
   else
     switch (page) {
+    case TASKS:
+      process_view();
+      break;
+    case SWITCHER:
+      switcher_view();
+      break;
     case HOME:
       home_screen();
       break;
@@ -1320,7 +1418,7 @@ static void draw(cairo_surface_t *surface) {
   if (pressed >= 0 && !menu_choice(pressed) &&
       !(pressed >= EDIT && pressed < K_LAST) &&
       !(page == HOME && desk.held >= 0) && pressed != TOUCH &&
-      pressed != STROKE && pressed != BRIGHT) {
+      pressed != STROKE && pressed != BRIGHT && pressed != PICTURE_FULL) {
     for (int i = nh - 1; i >= 0; --i) {
       struct Hit h = hits[i];
       if (h.id == pressed && press_x >= h.x && press_x < h.x + h.w &&
@@ -1344,6 +1442,8 @@ static void draw(cairo_surface_t *surface) {
     int y = H - (edit ? keyboard_height() + 68 : 93);
     if (!panel && (page == CAMERA || page == MAGNIFIER))
       y = lens_area().y + 86;
+    if (!panel && page == PHOTOS)
+      y = H - 191;
     if (!panel && page == FREEFORM)
       y = H - 175;
     box(W / 2 - 218, y, 436, 54, 27, INK, .96);
@@ -1353,8 +1453,10 @@ static void draw(cairo_surface_t *surface) {
     preview_paint();
   draw_end();
   cairo_surface_flush(surface);
+  recent_snapshot(surface);
 }
 #include "preview.h"
+#include "navigation.h"
 static int64_t erase_at;
 static bool erased;
 static void repeat_erase(int64_t now) {
@@ -1376,6 +1478,10 @@ static void begin(double x, double y) {
   stop_tour();
   press_x = x;
   press_y = y;
+  if (y >= H - FLOOR_BAND && start_navigation(NAV_BOTTOM, x, y, ms()))
+    return;
+  if (x < SIDE_BAND && start_navigation(NAV_LEFT, x, y, ms()))
+    return;
   pressed = at(x, y);
   preview_begin(pressed);
   erased = false;
@@ -1385,6 +1491,18 @@ static void begin(double x, double y) {
     panel_down();
     return;
   }
+  if (page == SWITCHER) {
+    tasks.down = ms();
+    tasks.held = pressed >= SWITCH_OPEN && pressed < SWITCH_CLOSE
+                     ? pressed - SWITCH_OPEN
+                     : -1;
+    return;
+  }
+  if (page == STORE) {
+    shop.drag = false;
+    shop.origin = shop.offset;
+  }
+  monitor_down(x, y);
   note.dragging = false;
   note.origin = note.scroll;
   start_rail(y, ms());
@@ -1411,6 +1529,10 @@ static void begin(double x, double y) {
   dirty = true;
 }
 static void motion(double x, double y) {
+  if (navigation.edge) {
+    navigation_move(x, y, ms());
+    return;
+  }
   preview_motion_key(x, y);
   if (erase_at && at(x, y) != EDIT + 31)
     erase_at = 0;
@@ -1418,6 +1540,12 @@ static void motion(double x, double y) {
     panel_move(x, y);
     return;
   }
+  if (page == SWITCHER) {
+    move_task(x, y);
+    return;
+  }
+  if (monitor_move(x, y) || (page == STORE && store_drag(y)))
+    return;
   if (page == NOTES && !edit && press_x > notes_side() && press_y > 104 &&
       press_y < H - 54 && (note.dragging || fabs(y - press_y) > 9)) {
     pressed = -1;
@@ -1466,6 +1594,10 @@ static void motion(double x, double y) {
   }
 }
 static void end(double x, double y, bool cancel) {
+  if (navigation.edge) {
+    navigation_end(x, y, cancel, ms());
+    return;
+  }
   preview_lift(x, y, cancel);
   erase_at = 0;
   if (erased) {
@@ -1479,6 +1611,19 @@ static void end(double x, double y, bool cancel) {
   }
   int a = pressed;
   pressed = -1;
+  if (page == SWITCHER) {
+    release_task(x, y, a, cancel);
+    return;
+  }
+  if (cancel)
+    monitor_cancel();
+  else if (monitor_up())
+    return;
+  if (page == STORE && shop.drag) {
+    shop.drag = false;
+    dirty = true;
+    return;
+  }
   if (a == STROKE) {
     finish_stroke(cancel);
     return;
@@ -1605,6 +1750,8 @@ static void keypress(xkb_keysym_t sym, const char *s) {
   }
 }
 static int lookup(const char *s) {
+  if (!strcmp(s, "switcher"))
+    return SWITCH_REQUEST;
   if (!strcmp(s, "keyboard"))
     return SYSTEM_KEYS;
   if (!strcmp(s, "show-keyboard"))
@@ -1625,6 +1772,8 @@ int main(int argc, char **argv) {
   offline = argc > 1 && !strcmp(argv[1], "--render");
   umask(0077);
   signal(SIGPIPE, SIG_IGN);
+  if (argc == 3 && !strcmp(argv[1], "--open-desktop"))
+    return open_desktop_file(argv[2]);
   if (!offline && argc > 1)
     return send_request(!strcmp(argv[1], "motion") ? PREVIEW_MOTION
                                                    : lookup(argv[1]));
@@ -1634,6 +1783,10 @@ int main(int argc, char **argv) {
   if (!offline && !getenv("SGX_LINEAR_TEX") && !getenv("VELA_SOFTWARE"))
     launcher_texture_mode = setenv("SGX_LINEAR_TEX", "1", 0) == 0;
   inter();
+  if (!offline) {
+    refresh_account();
+    codex_device_init();
+  }
   load_model_choice();
   load_weather();
   prefs();

@@ -40,7 +40,7 @@ if [ "${1:-}" = --direct ]; then
     mkfifo "$scratch/in" "$scratch/out"
     env -i HOME="$scratch" CODEX_HOME="$scratch/state" TMPDIR="$scratch/tmp" PATH=/usr/local/bin:/usr/bin:/bin \
         USER=codexmini SHELL=/bin/sh LANG=C.UTF-8 TOKIO_WORKER_THREADS=2 \
-        /usr/local/bin/codex app-server <"$scratch/in" >"$scratch/out" 2>/dev/null &
+        /usr/local/bin/codex -c features.plugins=false app-server <"$scratch/in" >"$scratch/out" 2>/dev/null &
     child=$!
     exec 4>"$scratch/in" 5<"$scratch/out"
     printf '%s\n' '{"id":1,"method":"initialize","params":{"clientInfo":{"name":"vela-check","title":"Vela","version":"1.3.0"}}}' >&4

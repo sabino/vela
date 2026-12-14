@@ -1,16 +1,22 @@
-// Use the existing upper gesture surface. Over an external app the original
-// task switcher remains available, including its keyboard and window controls.
+// One thin, event-driven status surface serves native and external apps.
 enum { STATUS_HEIGHT = 40 };
 static int bar_width, bar_height;
 static unsigned bar_serial;
 static void status_paint(int w, int h) {
-  bool home = page == HOME || page == LIBRARY, previous = fixed_art;
+  if (fullscreen_media() && !meter.until)
+    return;
+  bool home = !covered && (page == HOME || page == LIBRARY || page == SWITCHER),
+       previous = fixed_art;
   Color ink = home || dark || page == CALC || page == CAMERA ||
                       page == MAGNIFIER || page == CLOCK ||
                       (page == PHOTOS && photos.index >= 0)
                   ? WHITE
                   : 0x17171a;
-  if (home) {
+  if (covered) {
+    fixed_art = true;
+    ink = WHITE;
+    box(0, 0, w, h, 0, 0x16171a, 1);
+  } else if (home) {
     static cairo_surface_t *strip;
     static int last_w, last_h, wall_style;
     int style = wallpaper * 4 + dark * 2 + (dim || low_power);
@@ -26,6 +32,8 @@ static void status_paint(int w, int h) {
     }
     cairo_set_source_surface(g, strip, 0, 0);
     cairo_paint(g);
+    if (page == SWITCHER)
+      box(0, 0, w, h, 0, 0x050618, .56);
     if (page == LIBRARY)
       box(0, 0, w, h, 0, 0x080820, .47);
   } else {
@@ -44,7 +52,7 @@ static void status_paint(int w, int h) {
       bg = dark || weather.night ? 0x0a1530 : 0x1756af;
       ink = WHITE;
     }
-    if (page == SETTINGS)
+    if (page == SETTINGS || page == TASKS)
       bg = dark ? 0x000000 : BG;
     fixed_art = true;
     box(0, 0, w, h, 0, bg, 1);
@@ -89,16 +97,49 @@ static void status_paint(int w, int h) {
   dot(net, mid + 6, 1.4, ink, 1);
   if (!connected)
     line(net - 8, mid - 7, net + 7, mid + 7, 1.8, ink, 1);
+  // Match the Wi-Fi baseline. Open rotation shows the free-turn arrow,
+  // while a locked device adds a high contrast shackle and solid body.
+  int rx = net - 30;
+  cairo_new_sub_path(g);
+  cairo_arc(g, rx, mid, 8.4, -1.23, 3.97);
+  src(ink, rot ? 1 : .67);
+  cairo_set_line_width(g, 1.7);
+  cairo_stroke(g);
+  line(rx - 6, mid - 6, rx - 6, mid - 2, 1.8, ink, rot ? 1 : .67);
+  line(rx - 6, mid - 6, rx - 10, mid - 6, 1.8, ink, rot ? 1 : .67);
   if (rot) {
-    ring(net - 27, mid - 2, 4, 1.7, 1, ink, 1);
-    box(net - 33, mid - 1, 12, 8, 2, ink, 1);
+    cairo_arc(g, rx, mid - 1, 2.75, M_PI, 2 * M_PI);
+    src(ink, 1);
+    cairo_set_line_width(g, 1.7);
+    cairo_stroke(g);
+    box(rx - 4.5, mid - 1.5, 9, 6.7, 1.6, ink, 1);
+  } else {
+    path(rx - 2.5, mid - 4.5, 5.5, 9, 1.2);
+    src(ink, .7);
+    cairo_set_line_width(g, 1.2);
+    cairo_stroke(g);
   }
   if (camera_indicator())
     dot(net - 49, mid, 4.5, 0x30d158, 1);
   if (audio.recording || chat.task == CAPTURE || voice.active ||
       recording_clip())
     dot(net - (camera_indicator() ? 62 : 49), mid, 4.5, 0xff9700, 1);
-  if (!compact_bar) {
+  if (meter.until) {
+    int cx = w / 2;
+    box(cx - 103, mid - 16, 206, 32, 16, ink, .085);
+    txt(cx - (meter.percent >= 0 ? 50 : 0), mid, 14, 640, ink, C, 96,
+        meter.brightness ? "Brightness" : "Volume");
+    if (meter.percent >= 0) {
+      box(cx, mid - 2.5, 85, 5, 2.5, ink, .15);
+      if (meter.percent)
+        box(cx, mid - 2.5, .85 * meter.percent, 5, 2.5, ink, 1);
+    }
+  } else if (browser_starting()) {
+    int cx = w / 2;
+    box(cx - 88, mid - 15, 176, 30, 15, ink, .09);
+    ring(cx - 68, mid, 6, 1.9, .72, ink, 1);
+    txt(cx + 10, mid, 14, 610, ink, C, 145, "Opening Browser…");
+  } else if (!compact_bar) {
     int cx = w / 2;
     if (!home) {
       // One compact navigation group shared by every native app.
@@ -111,9 +152,20 @@ static void status_paint(int w, int h) {
       cairo_stroke(g);
       ring(cx - 2, mid - 1, 6, 1.85, 1, ink, 1);
       line(cx + 3, mid + 4, cx + 7, mid + 8, 2, ink, 1);
-      line(cx + 36, mid - 5, cx + 41, mid, 2, ink, 1);
-      line(cx + 41, mid, cx + 36, mid + 5, 2, ink, 1);
-      line(cx + 44, mid + 5, cx + 52, mid + 5, 2, ink, 1);
+      if (covered) {
+        path(cx + 34, mid - 7, 22, 14, 3);
+        src(ink, 1);
+        cairo_set_line_width(g, 1.4);
+        cairo_stroke(g);
+        for (int r = 0; r < 2; r++)
+          for (int i = 0; i < 4; i++)
+            dot(cx + 39 + i * 4, mid - 3 + r * 3, .8, ink, 1);
+        line(cx + 41, mid + 3.3, cx + 49, mid + 3.3, 1.5, ink, 1);
+      } else {
+        line(cx + 36, mid - 5, cx + 41, mid, 2, ink, 1);
+        line(cx + 41, mid, cx + 36, mid + 5, 2, ink, 1);
+        line(cx + 44, mid + 5, cx + 52, mid + 5, 2, ink, 1);
+      }
     } else
       for (int i = -1; i <= 1; i++)
         dot(cx + i * 8, mid, 2.7, ink, .84);
@@ -123,20 +175,23 @@ static void status_paint(int w, int h) {
 static void paint_status(bool force) {
   if (!edge || !bar_width || !bar_height || locked || offline)
     return;
-  unsigned id = tm.tm_min + tm.tm_hour * 60 + 2031 * page +
-                39191u * home_style() + 12447 * show_percent + 110 * show_date +
-                1122 * compact_bar + capacity * 107 + 437 * connected +
-                811 * charging + 711 * rot + 43991 * covered +
-                391 * voice.active + 237 * audio.recording +
-                31 * (chat.task == CAPTURE) + 1097 * camera_indicator() +
-                2053 * recording_clip() + 435 * (photos.index >= 0);
+  unsigned id =
+      (browser_starting() ? 113387u : 0) + tm.tm_min + tm.tm_hour * 60 +
+      2031 * page + 39191u * home_style() + 12447 * show_percent +
+      110 * show_date + 1122 * compact_bar + capacity * 107 + 437 * connected +
+      811 * charging + 711 * rot + 43991 * covered + 391 * voice.active +
+      237 * audio.recording + 31 * (chat.task == CAPTURE) +
+      1097 * camera_indicator() + 2053 * recording_clip() +
+      435 * (photos.index >= 0) +
+      (meter.until ? 99037u + meter.percent * 71u + meter.brightness * 203u
+                   : 0);
   if (!force && id == bar_serial)
     return;
   bar_serial = id;
   struct frame f = {0};
   if (!buffer_create(&f, bar_width, bar_height, true))
     return;
-  if (!covered) {
+  {
     int n = nh;
     draw_start(f.image);
     status_paint(bar_width, bar_height);
@@ -144,14 +199,16 @@ static void paint_status(bool force) {
     nh = n;
   }
   struct wl_region *r = wl_compositor_create_region(compositor);
-  wl_region_add(r, 0, 0, bar_width,
-                covered ? (no_edge_gesture ? 0 : 12) : bar_height);
+  wl_region_add(r, 0, 0, bar_width, fullscreen_media() ? 13 : bar_height);
   wl_surface_set_input_region(edge, r);
   wl_region_destroy(r);
   attach_frame(edge, &f, bar_width, bar_height);
 }
 static void tap_status(double x) {
-  if (covered || locked)
+  if (locked)
+    return;
+  if (fullscreen_media() || meter.until ||
+      (browser_starting() && fabs(x - W * .5) < 96))
     return;
   if (x <= (show_date && !compact_bar ? 212 : 100)) {
     handle_request(CLOCK);
@@ -162,11 +219,21 @@ static void tap_status(double x) {
     return;
   }
   if (!compact_bar && fabs(x - W * .5) < 75) {
-    if (page == HOME || page == LIBRARY) {
+    if (!covered && (page == HOME || page == LIBRARY || page == SWITCHER)) {
       handle_request(CONTROL);
       return;
     }
-    int which = x < W * .5 - 22 ? HOME : x > W * .5 + 22 ? CODEX : SEARCH;
+    int which = x < W * .5 - 22   ? HOME
+                : x > W * .5 + 22 ? (covered ? SYSTEM_KEYS : CODEX)
+                                  : SEARCH;
+    static int64_t last_home;
+    if (which == HOME) {
+      if (ms() - last_home < 450) {
+        which = SWITCH_REQUEST;
+        last_home = 0;
+      } else
+        last_home = ms();
+    }
     handle_request(which);
     return;
   }

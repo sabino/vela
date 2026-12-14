@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 bundle=$(pwd)
 [ "$(id -u)" = 0 ] && [ -f /etc/alpine-release ] || { echo "Run on the Cascadia Alpine system as root."; exit 1; }
 case "$(uname -m)" in arm* ) ;; *) echo 'Expected 32-bit ARM'; exit 1;; esac
-[ -s /etc/xdg/labwc/autostart ] && [ -d /etc/xdg/waybar-cascadia ] || exit 1
+[ -s /etc/xdg/labwc/autostart ] || exit 1
 sha256sum -cs SHA256SUMS
 # Verify the ARM dynamic linker and render path without touching the active seat.
 work=$(mktemp -d /tmp/mini-preflight.XXXXXX)
@@ -117,19 +117,17 @@ while IFS= read -r rel; do
     case "$rel" in */bin/*|*/sbin/*|*/libexec/*|*/post-bound/*|*/post-renew/*) mode=755 ;; *) mode=644 ;; esac
     put "files/$rel" "${rel#./}" "$mode"
 done < "$work/sources"
-sed -e 's|^wvkbd-mobintl --hidden -H 300 -L 220.*|/usr/local/bin/kbd-toggle --hidden \&|' \
-    -e 's|^waybar |NO_AT_BRIDGE=1 waybar |' \
-    -e 's|] \&\& autorotate |] \&\& LABWC_PID=${LABWC_PID:-$(pidof labwc \| cut -d" " -f1)} /usr/local/bin/autorotate |' \
-    /etc/xdg/labwc/autostart > "$work/autostart"
+sh files/usr/local/libexec/mini-autostart </etc/xdg/labwc/autostart >"$work/autostart"
+if ! grep -q '/usr/local/sbin/cascadia-osd-keys' "$work/autostart"; then
+    printf '\n/usr/local/sbin/cascadia-osd-keys >/tmp/cascadia-osd-keys.log 2>&1 &\n' >> "$work/autostart"
+fi
+if ! grep -q '/usr/local/sbin/cascadia-idle-lock --watch' "$work/autostart"; then
+    printf '\n/usr/local/sbin/cascadia-idle-lock --watch >/tmp/cascadia-idle-lock.log 2>&1 &\n' >> "$work/autostart"
+fi
 if ! grep -q '/usr/local/bin/mini-start' "$work/autostart"; then
-    if ! grep -q '/usr/local/sbin/cascadia-osd-keys' "$work/autostart"; then
-        printf '\n/usr/local/sbin/cascadia-osd-keys >/tmp/cascadia-osd-keys.log 2>&1 &\n' >> "$work/autostart"
-    fi
-    if ! grep -q '/usr/local/sbin/cascadia-idle-lock --watch' "$work/autostart"; then
-        printf '\n/usr/local/sbin/cascadia-idle-lock --watch >/tmp/cascadia-idle-lock.log 2>&1 &\n' >> "$work/autostart"
-    fi
     printf '\n# Vela\n/usr/local/bin/mini-start >>/tmp/cascadia-mini.log 2>&1 &\n' >> "$work/autostart"
 fi
+sh -n "$work/autostart"
 if ! cmp -s "$work/autostart" /etc/xdg/labwc/autostart; then
     put "$work/autostart" etc/xdg/labwc/autostart 755
 fi

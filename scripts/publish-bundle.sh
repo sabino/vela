@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 mkdir -p dist
 m=devices/a5/tools/desktop/mini
 b=devices/a5/build/mini/arm
-for name in codex vela-app p105-keys vela-browser vela-dictate cascadia-mini cascadia-lockscreen autorotate; do
+for name in codex vela-app p105-keys vela-browser vela-gecko vela-dictate cascadia-mini cascadia-lockscreen autorotate; do
     test -x "$b/$name"
 done
 python3 scripts/catalog.py

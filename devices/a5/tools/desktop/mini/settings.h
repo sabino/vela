@@ -56,6 +56,10 @@ static void settings(void) {
   int left = side_width(), x = left + 27, w = W - x - 28;
   settings_sidebar();
   section_header(x, w);
+  if (section == SERVICES) {
+    services_view(x, w);
+    return;
+  }
   if (section == GENERAL) {
     group_row(x, 118, w, OPTION + INFO, "About", "iPad mini", 0, 3);
     group_row(x, 173, w, NAME, "Name", owner, 1, 3);
@@ -195,7 +199,7 @@ static void settings(void) {
     button(SEARCH, x, 474, w, 55, BLUE, WHITE, "Try Search");
   } else if (section == PRIVACY) {
     sw(x, 116, w, "Allow Camera & Magnifier", CAMERA_PERMISSION,
-       !num(pref("camera-disabled"), 0));
+       !camera_prefs.disabled);
     sw(x, 186, w, "Allow Microphone", MIC_ACCESS, !mic_disabled);
     sw(x, 256, w, "Show notes in Search and widgets", SEARCH_NOTES,
        !private_notes);
@@ -220,15 +224,13 @@ static void settings(void) {
     button(SEARCH, x, 592, w, 55, BLUE, WHITE, "Try the keyboard");
   } else if (section == CAMERA_SETTINGS) {
     sw(x, 116, w, "Allow Camera & Magnifier", CAMERA_PERMISSION,
-       !num(pref("camera-disabled"), 0));
-    sw(x, 185, w, "Grid", GRID_LINES, num(pref("camera-grid"), 0));
-    sw(x, 254, w, "Mirror front camera", CAMERA_MIRROR,
-       num(pref("camera-mirror"), 0));
+       !camera_prefs.disabled);
+    sw(x, 185, w, "Grid", GRID_LINES, camera_prefs.grid);
+    sw(x, 254, w, "Mirror front camera", CAMERA_MIRROR, camera_prefs.mirror);
     sw(x, 323, w, "Allow Microphone", MIC_ACCESS, !mic_disabled);
-    sw(x, 392, w, "Boost quiet recordings", CAMERA_BOOST,
-       !num(pref("camera-raw-audio"), 0));
+    sw(x, 392, w, "Boost quiet recordings", CAMERA_BOOST, camera_prefs.boost);
     sw(x, 461, w, "Auto FPS in low light", CAMERA_AUTO_RATE,
-       num(pref("camera-auto-rate"), 0));
+       camera_prefs.auto_rate);
     hint(x, 551, w, "Auto FPS favors exposure over preview speed.");
     hint(x, 578, w, "JPEG photos  ·  Video with audio up to 60s or 28 MiB");
     button(CAMERA, x, 613, w / 2 - 5, 54, BLUE, WHITE, "Camera");
@@ -261,7 +263,8 @@ static void settings(void) {
       if (available(defaults[i]) && defaults[i] != SETTINGS)
         list[n++] = defaults[i];
     for (int i = 0; i < catalog_count; i++)
-      list[n++] = EXTERNAL + i;
+      if (available(EXTERNAL + i))
+        list[n++] = EXTERNAL + i;
     int count = MIN(12, (H - 222) / 62);
     app_offset = CLAMP(app_offset, 0, MAX(0, (n - 1) / count * count));
     for (int i = 0; i < count && i + app_offset < n; i++) {

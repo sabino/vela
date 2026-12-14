@@ -11,6 +11,7 @@ static struct entry catalog[MAX_EXTERNAL];
 static int catalog_count, catalog_generation, library_page;
 static bool catalog_stale = true;
 static int catalog_watch = -1;
+#include "application-registry.h"
 static void watch_apps(void) {
   if (offline || catalog_watch < 0)
     return;
@@ -214,7 +215,7 @@ static void refresh_catalog(void) {
 }
 static int catalog_id(const char *key) {
   for (int i = 0; i < catalog_count; i++)
-    if (!strcmp(catalog[i].key, key))
+    if (!strcmp(catalog[i].key, key) && registered(EXTERNAL + i))
       return EXTERNAL + i;
   return -1;
 }
@@ -223,24 +224,19 @@ static void launch_entry(const char *key) {
     message("Launch this app on the iPad.");
     return;
   }
+  if (catalog_id(key) < 0) {
+    message("Get this app in App Store.");
+    return;
+  }
+  if (!begin_external(key))
+    return;
   if (g_str_has_prefix(key, "my/") && local_installed(key + 3)) {
     launch("vela-open", key + 3);
     return;
   }
   if (g_str_has_prefix(key, "desktop/") && desktop_name(key + 8)) {
-    for (int j = 0; j < COUNT(system_dirs); j++) {
-      char *path = g_build_filename(system_dirs[j], key + 8, NULL);
-      bool exists = !access(path, F_OK);
-      struct entry check = {0};
-      bool ok = exists && read_launcher(path, key + 8, &check);
-      g_free(path);
-      if (ok) {
-        launch("gtk-launch", key + 8);
-        return;
-      }
-      if (exists)
-        break;
-    }
+    launch("gtk-launch", key + 8);
+    return;
   }
   catalog_stale = true;
   message("App unavailable. Check the installation.");

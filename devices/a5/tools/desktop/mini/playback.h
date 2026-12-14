@@ -8,7 +8,7 @@ struct movie_player {
   char *path;
   const char *error;
   cairo_surface_t *image;
-  int current, start, wake_fd;
+  int current, start, wake_fd, memory;
   gint stop, done;
 };
 static struct movie_player *player;
@@ -57,11 +57,14 @@ static gpointer play_movie_worker(gpointer arg) {
   GPid speaker = 0;
   int out = -1;
   struct stat st;
-  int fd = open(p->path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+  int fd = p->memory >= 0
+               ? p->memory
+               : open(p->path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
   bool valid = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) &&
                avi_open(&v, fd, st.st_size);
   if (fd >= 0)
     close(fd);
+  p->memory = -1;
   if (!valid) {
     p->error = "This video isn’t supported.";
     goto done;
@@ -135,6 +138,8 @@ static void free_player(void) {
   discard(&player->image);
   g_mutex_clear(&player->lock);
   g_cond_clear(&player->wake);
+  if (player->memory >= 0)
+    close(player->memory);
   g_free(player->path);
   g_clear_pointer(&player, g_free);
 }
@@ -157,6 +162,7 @@ static void start_movie(void) {
   player->start = photos.frame;
   player->wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
   player->path = file;
+  player->memory = capture_fd(name);
   player->thread =
       g_thread_try_new("vela-play", play_movie_worker, player, NULL);
   if (!player->thread) {

@@ -1,3 +1,46 @@
+# Vela 1.4.0 on the P105
+
+Checked on 14 December 2026 on an original Wi-Fi iPad mini running Cascadia Alpine ARM hard-float with the PowerVR SGX543MP2 renderer. The tablet had about 469 MiB usable RAM and no swap. The live update preserved the running compositor and SSH session. It changed user space only. The browser is an optional install.
+
+## Desktop
+
+* The running launcher, button service and resident lock matched the installed binaries. The button service owned the hardware input descriptor. With the panel off the lock reported ready, stayed in poll and consumed no additional CPU ticks over a 23-second interval. Test images verified a moving highlight, the static reduced-motion and dark-panel cases, a bare initial Home frame and the delayed entry of icons and dock.
+* In a private labwc session, virtual pointer gestures switched both ways between native views and between a native view and a separate terminal. An upward drag with a hold opened the switcher over both. The top reservation stayed constant across simulated locking and rotation, and Camera occupied the full 1024 × 768 surface. These are compositor tests, not physical finger or button timing measurements.
+* A read-only check on the tablet found 50 positions in use across three pages including four widgets. Both orientations had zero overlaps, out-of-bounds tiles or missing eligible programs. The Store found the installed SuperTux, Neverball, Screenpad and Numpty Physics launchers. This checks their registration. It is not a gameplay benchmark.
+* On the device the navigation harness exercised removal, restoration, scoped App Store search, unsaved draft retention, alternating apps, slow upward swipes, card dismissal, cancellation and Close All. A separate test froze and resumed one of its own children while an independent client continued running. Only the known game children are automatically paused.
+
+A pair of live snapshots of the launcher, its supervisor, button and lock services, orientation and idle watchers, and the old desktop extras measured **48.4 MiB before and 27.3 MiB after** by proportional set size. Including labwc, the totals were **64.6 and 41.0 MiB**. These are selected processes from two points in time. Kernel and graphics allocations, reclaimable pages and application workloads vary. The old extras were two Waybars, the OSD feed, wallpaper and hidden keyboard. Vela now draws the bar, indicators and wallpaper. The legacy keyboard is available on demand.
+
+## Task Manager and Services
+
+Live sampling uses /proc and starts only when the monitor or service list is visible. CPU and resident memory are per process. Disk and network rates are system totals. This kernel reports active flash counters on ftl0p2 and zeroes on the parent device. No counter is inferred from elapsed time alone.
+
+The physical tablet passed process sampling, stale-identity rejection and pause, resume and end on an isolated child. The service test activated just the hidden app keyboard and returned it to its original off state. SSH and Wi-Fi controls were rejected as intended. The registry contains 33 service roles, discovers other resident system children and offers switches for six supported helpers. Other roles are read-only. Service changes last for the current session. The other five switches were not exercised on the live system.
+
+## Media
+
+The recorder keeps a bounded, sealed memory file until durable publication. The album can read a completed clip independently of the storage worker. Forcing the worker to wait at fdatasync on the iPad, opening the synthetic full-size clip took **19 ms** and the still **17 ms** in one run. The test checked Camera return, mode and zoom retention, unobstructed viewing, matching audio bytes, Home and retry after an injected I/O failure. This is time to make decoded media available in memory. It does not measure the duration of a physical flash write.
+
+The host and Cortex-A9 suites checked JPEG orientation, video playback, old silent files, favorites, move and restore. Independent decoders verified four-second synthetic landscape and portrait tracks at 15 and 30 fps with 60 or 120 frames and 96,000 PCM samples per clip, including a simulated preview stall. The earlier physical camera and microphone checks are recorded below. Capture is still limited to 640 × 480, 60 seconds or 28 MiB. A pending capture is volatile until the save finishes.
+
+## Codex
+
+A fresh, disposable account directory on the P105 ran the installed ARM CLI against a loopback test provider with artificial 24 kHz audio. The test changed the model and reasoning level, checked the open-app action, restored a conversation and wrote a file in an isolated project. Voice received the transcript, handed off a device action, returned all 4,800 sample bytes and stopped on simulated lock. A 24-second session handled 239 packets. No live provider or real microphone was involved in these tests.
+
+In an A/B run, the optional plugin catalog synchronization thread grew rapidly. With it enabled the CLI reached 77,112 KiB of anonymous resident memory in 3.78 seconds and the guard stopped the test. With it disabled the CLI used 9,720 KiB of anonymous memory at 24 seconds, plus about 100,500 KiB of mapped file pages. Vela passes a per-process override to the app server. It does not rewrite account settings. Startup took under a second with a warm file cache. A cold launch is slower.
+
+## LibreWolf on the tablet
+
+The engine ran first with read-only temporary storage and the tablet’s RAM cache. The permanent ARMv7 LibreWolf 160.0 image then passed a complete SHA-256 readback. This 139.7 MiB image took about 42 minutes to install on this tablet. It stays mounted read-only after the browser closes. The optional App Store installer assembles from individual pinned Alpine packages. Its separate archive assembly test checked the executable, libxul and ARM version output.
+
+A private headless labwc session on the P105 exercised the installed engine, packaged touch interface, virtual touch input and a temporary profile. On the final pass, the window appeared after 11 seconds. The on-screen keyboard entered an address, Return dismissed it and a live HTTPS page rendered in landscape and portrait. Available system memory stayed at or above 173 MiB during that pass. Repeated runs also tested tab switching, history, favorites, zoom and Find on Page, including moving between two matches. The touch window launched a separate desktop browser on request. An earlier full desktop cold launch took about 142 seconds to show the test page and longer to interact. These are individual observations with different cache conditions. Add-on installation, downloads, all sites and all writing systems were not tested. Missing system fonts can leave some glyphs blank.
+
+The touch interface keeps one active remote content page. Switching tabs restores addresses and can discard unsent text. Its session history ends when the window closes. Favorites are checkpointed on clean exit. The desktop profile is separate, and persistence of arbitrary browser sessions and extensions across a reboot is outside this preview.
+
+## Known constraints
+
+The 32 GB flash translation layer can spend several seconds reclaiming a block even for small updates. That can also stall reads. Vela defers capture, layout, drawing and appearance saves, limits simultaneous work and checks available memory during Codex requests. Applications can still encounter stalls, especially during installation. There was no kernel replacement, cold-boot test, end-to-end live-account voice call or claim of iPadOS compatibility.
+
 # Vela 1.3.1 performance checks
 
 On 14 December 2026 the P105 ran an offscreen EGL test on the actual PowerVR SGX543MP2. It used a generated image, a test tone and a new empty profile. No window, account or physical microphone was needed for these checks.
