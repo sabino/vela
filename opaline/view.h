@@ -920,6 +920,49 @@ static void lock_view(void) {
     }
   }
 }
+// The cached rows are already opaque. Keep the center of the overlay off
+// the bus except when a dialog, toast or player needs the whole texture.
+static int overlay_bands(SDL_Rect out[2]) {
+  if (rows.enabled && !rows.related && !ui.popup && !ui.toast_until &&
+      rows.clip.h > 52) {
+    const int y = rows.clip.y + rows.clip.h - 52;
+    out[0] = (SDL_Rect){0, 0, ui.W, rows.clip.y};
+    out[1] = (SDL_Rect){0, y, ui.W, ui.H - y};
+    return 2;
+  }
+  out[0] = (SDL_Rect){0, 0, ui.W, ui.H};
+  return 1;
+}
+static int upload_band(SDL_Rect area) {
+  int stride = cairo_image_surface_get_stride(ui.sheet);
+  unsigned char *src = cairo_image_surface_get_data(ui.sheet) + area.y * stride;
+  if (!ui.straight_alpha)
+    return SDL_UpdateTexture(ui.chrome, &area, src, stride);
+
+  // SDL's software renderer accepts only straight alpha. Convert on upload,
+  // without another full-size surface or any work on cached scroll frames.
+  void *pixels = NULL;
+  int pitch = 0;
+  if (SDL_LockTexture(ui.chrome, &area, &pixels, &pitch))
+    return -1;
+  for (int y = 0; y < area.h; ++y) {
+    const uint32_t *s = (const uint32_t *)(src + y * stride);
+    uint32_t *d = (uint32_t *)((unsigned char *)pixels + y * pitch);
+    for (int x = 0; x < area.w; ++x) {
+      uint32_t p = s[x], a = p >> 24;
+      if (!a || a == 255) {
+        d[x] = p;
+        continue;
+      }
+      uint32_t r = (((p >> 16) & 255) * 255 + a / 2) / a;
+      uint32_t g = (((p >> 8) & 255) * 255 + a / 2) / a;
+      uint32_t b = ((p & 255) * 255 + a / 2) / a;
+      d[x] = (a << 24) | (r << 16) | (g << 8) | b;
+    }
+  }
+  SDL_UnlockTexture(ui.chrome);
+  return 0;
+}
 static void draw(void) {
   rows.enabled = false;
   rows.idle = false;
@@ -944,7 +987,18 @@ static void draw(void) {
       ui.running = false;
       return;
     }
-    SDL_SetTextureBlendMode(ui.chrome, SDL_BLENDMODE_BLEND);
+    // Cairo stores RGB times alpha. Multiplying by alpha a second time
+    // creates a gray stripe at the otherwise white edge of the feed.
+    SDL_BlendMode over = SDL_ComposeCustomBlendMode(
+        SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+        SDL_BLENDOPERATION_ADD, SDL_BLENDFACTOR_ONE,
+        SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD);
+    ui.straight_alpha = SDL_SetTextureBlendMode(ui.chrome, over) != 0;
+    if (ui.straight_alpha &&
+        SDL_SetTextureBlendMode(ui.chrome, SDL_BLENDMODE_BLEND)) {
+      ui.running = false;
+      return;
+    }
   }
   ui.ink = ui.night ? 0xf8f8fa : 0x141417;
   ui.sub = ui.night ? 0xb0b0b9 : 0x66676f;
@@ -995,18 +1049,32 @@ static void draw(void) {
   pango_font_description_free(ui.font);
   cairo_destroy(ui.c);
   cairo_surface_flush(ui.sheet);
-  SDL_UpdateTexture(ui.chrome, NULL, cairo_image_surface_get_data(ui.sheet),
-                    cairo_image_surface_get_stride(ui.sheet));
+  SDL_Rect bands[2];
+  int count = overlay_bands(bands);
+  for (int i = 0; i < count; ++i) {
+    if (upload_band(bands[i])) {
+      ui.running = false;
+      return;
+    }
+  }
   ui.present = true;
 }
 static void present(void) {
   ui.present = false;
-  SDL_SetRenderDrawColor(ui.renderer, 0, 0, 0, 255);
+  Color clear = rows.enabled ? ui.back : 0;
+  SDL_SetRenderDrawColor(ui.renderer, clear >> 16, (clear >> 8) & 255,
+                         clear & 255, 255);
   SDL_RenderClear(ui.renderer);
+  if (rows.enabled)
+    show_rows();
   if (ui.watch && ui.frame && ui.width && ui.height && !ui.input &&
       !ui.pin_mode) {
     SDL_Rect r = ui.player;
     if (r.w > 0 && r.h > 0) {
+      if (rows.enabled) {
+        SDL_SetRenderDrawColor(ui.renderer, 0, 0, 0, 255);
+        SDL_RenderFillRect(ui.renderer, &r);
+      }
       double scale = MIN(r.w / (double)ui.width, r.h / (double)ui.height);
       int width = (int)round(ui.width * scale),
           height = (int)round(ui.height * scale);
@@ -1015,17 +1083,12 @@ static void present(void) {
       SDL_RenderCopy(ui.renderer, ui.frame, NULL, &dst);
     }
   }
-  if (rows.enabled)
-    show_rows();
   if (ui.chrome && (!ui.full || ui.controls || ui.popup || ui.toast_until ||
                     ui.pin_mode || ui.input || ui.status != OP_PLAYING)) {
-    if (rows.enabled && !rows.related && !ui.popup && !ui.toast_until) {
-      int y = rows.clip.y + rows.clip.h - 52;
-      SDL_Rect top = {0, 0, ui.W, rows.clip.y}, bottom = {0, y, ui.W, ui.H - y};
-      SDL_RenderCopy(ui.renderer, ui.chrome, &top, &top);
-      SDL_RenderCopy(ui.renderer, ui.chrome, &bottom, &bottom);
-    } else
-      SDL_RenderCopy(ui.renderer, ui.chrome, NULL, NULL);
+    SDL_Rect bands[2];
+    int count = overlay_bands(bands);
+    for (int i = 0; i < count; ++i)
+      SDL_RenderCopy(ui.renderer, ui.chrome, &bands[i], &bands[i]);
   }
   SDL_RenderPresent(ui.renderer);
 }

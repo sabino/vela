@@ -40,7 +40,7 @@ if [ "$name" = vela-compact-armv7.tar.gz ]; then
     scratch=1
 fi
 cd "$work"
-url=https://github.com/sabino/vela/releases/download/v1.4.1/$name
+url=https://github.com/sabino/vela/releases/download/v1.4.2/$name
 python3 - "$url" <<'PYTHON'
 import shutil, sys, urllib.request
 with urllib.request.urlopen(sys.argv[1], timeout=60) as response, open('bundle','wb') as out:

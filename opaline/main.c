@@ -113,6 +113,7 @@ static struct {
   SDL_Window *window;
   SDL_Renderer *renderer;
   SDL_Texture *chrome, *frame;
+  bool straight_alpha;
   cairo_surface_t *sheet;
   cairo_t *c;
   PangoLayout *line;

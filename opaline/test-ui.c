@@ -1,11 +1,58 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Render the actual app at the two work-area sizes. Live public-network
 // checks are opt-in. The default test uses synthetic labels and graphics.
+#include <SDL.h>
+static void capture_frame(SDL_Renderer *renderer);
+#define SDL_RenderPresent capture_frame
 #define OP_UI_TEST
 #include "main.c"
+#undef SDL_RenderPresent
 #include <assert.h>
 
 static SDL_Surface *display;
+static bool accelerated;
+static void capture_frame(SDL_Renderer *renderer) {
+  if (accelerated)
+    assert(!SDL_RenderReadPixels(renderer, NULL, SDL_PIXELFORMAT_ARGB8888,
+                                 display->pixels, display->pitch));
+  SDL_RenderPresent(renderer);
+}
+static uint32_t display_pixel(int x, int y) {
+  assert(display && x >= 0 && y >= 0 && x < display->w && y < display->h);
+  return ((uint32_t *)((uint8_t *)display->pixels + y * display->pitch))[x];
+}
+static void check_feed_edges(void) {
+  SDL_Rect bands[2];
+  int end = rows.clip.y + rows.clip.h;
+  assert(rows.enabled && overlay_bands(bands) == 2);
+  assert(bands[0].h + bands[1].h < ui.H / 2);
+  // The left gutter has no content. The transparent fade cannot tint it.
+  for (int y = end - 51; y < end; ++y) {
+    uint32_t p = display_pixel(6, y);
+    for (int shift = 0; shift < 24; shift += 8) {
+      int v = (p >> shift) & 255, wanted = (ui.back >> shift) & 255;
+      assert(abs(v - wanted) <= 3);
+    }
+  }
+  assert(!row_hit(82, end - 10));
+  unsigned painted = rows.paints;
+  unsigned frames = rows.frames;
+  pointer_down(220, 455);
+  move_to(220, 451);
+  assert(!ui.dragging && !ui.present && !ui.redraw);
+  for (int k = 1; k <= 8; ++k) {
+    ui.now += 16;
+    move_to(220, 450 - k * 3);
+    assert(ui.present && !ui.redraw);
+    present();
+  }
+  assert(rows.paints == painted && rows.frames == frames + 8);
+  ui.now += 100;
+  pointer_up(220, 426);
+  assert(!ui.coast);
+  ui.feed.offset = 0;
+  present();
+}
 static void render(const char *name) {
   draw();
   present();
@@ -24,6 +71,33 @@ static void render(const char *name) {
     assert(t.r.w > 0 && t.r.h > 0);
     assert(t.r.y >= 0 && t.r.y + t.r.h <= ui.H);
   }
+}
+static void check_floating_video(void) {
+  // A real frame must remain above the moving row underneath the mini-player.
+  assert(ui.compact && !ui.frame && rows.enabled);
+  const uint32_t color = 0xff19c093;
+  ui.width = ui.player.w;
+  ui.height = ui.player.h;
+  ui.frame = SDL_CreateTexture(ui.renderer, SDL_PIXELFORMAT_ARGB8888,
+                               SDL_TEXTUREACCESS_STATIC, ui.width, ui.height);
+  assert(ui.frame);
+  uint32_t *pixels = g_new(uint32_t, ui.width *ui.height);
+  for (int i = 0; i < ui.width * ui.height; i++)
+    pixels[i] = color;
+  assert(!SDL_UpdateTexture(ui.frame, NULL, pixels, ui.width * 4));
+  g_free(pixels);
+  render("");
+  int x = ui.player.x + ui.player.w / 2, top = ui.player.y;
+  assert(top + 5 < rows.clip.y + rows.clip.h);
+  for (int i = 0; i < 4; i++) {
+    ui.feed.offset = i * 80;
+    present();
+    for (int y = top + 5; y < top + ui.player.h - 5; y += 10)
+      assert((display_pixel(x, y) & 0xffffff) == (color & 0xffffff));
+  }
+  drop_frame();
+  ui.feed.offset = 0;
+  render("");
 }
 static void tap(int id) {
   if (rows.enabled &&
@@ -133,6 +207,9 @@ static void view_check(void) {
   ui.watch = ui.hidden = ui.compact = ui.full = ui.ended = false;
   fixtures();
   render("home");
+  if (accelerated)
+    assert(!ui.straight_alpha);
+  check_feed_edges();
   tap(SEARCH_FIELD);
   render("search");
   assert(ui.input);
@@ -190,6 +267,7 @@ static void view_check(void) {
   tap(SMALL);
   assert(ui.compact);
   render("mini");
+  check_floating_video();
   tap(EXPAND);
   render("");
   tap(CLOSE);
@@ -276,6 +354,7 @@ int main(int argc, char **argv) {
   (void)enter_seat;
   assert(!curl_global_init(CURL_GLOBAL_DEFAULT));
   assert(!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER));
+  accelerated = getenv("OP_TEST_GPU") != NULL;
   ui.window = SDL_CreateWindow("Opaline test", 0, 0, 1024, 728, 0);
   assert(ui.window);
   char path[] = "opaline-test-XXXXXX";
@@ -291,7 +370,13 @@ int main(int argc, char **argv) {
     display = SDL_CreateRGBSurfaceWithFormat(
         0, i % 2 ? 768 : 1024, i % 2 ? 984 : 728, 32, SDL_PIXELFORMAT_ARGB8888);
     assert(display);
-    ui.renderer = SDL_CreateSoftwareRenderer(display);
+    if (accelerated) {
+      SDL_SetWindowSize(ui.window, display->w, display->h);
+      SDL_PumpEvents();
+      ui.renderer = SDL_CreateRenderer(ui.window, -1, SDL_RENDERER_ACCELERATED);
+    } else {
+      ui.renderer = SDL_CreateSoftwareRenderer(display);
+    }
     assert(ui.renderer);
     ui.night = i >= 2;
     view_check();
@@ -308,7 +393,7 @@ int main(int argc, char **argv) {
   assert(!unlink("library-v1.json"));
   assert(!chdir(".."));
   assert(!rmdir(path));
-  puts("PASS Opaline navigation, playback controls, search input, history, app "
-       "lock and cleanup");
+  puts("PASS YouTube navigation, scrolling, fade, mini-player, playback, "
+       "search input, history, app lock and cleanup");
   return 0;
 }

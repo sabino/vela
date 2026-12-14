@@ -51,7 +51,8 @@ static void bind_rows(struct feed *f, int x, int y, int width, int height,
 }
 static int row_hit(int x, int y) {
   if (!rows.enabled || !in(rows.clip, x, y) || ui.popup || ui.input ||
-      ui.pin_mode || ui.unavailable)
+      ui.pin_mode || ui.unavailable ||
+      (!rows.related && y >= rows.clip.y + rows.clip.h - 36))
     return 0;
   int local = y - rows.clip.y + rows.feed->offset;
   int row = local / rows.step, top = local % rows.step;
@@ -210,9 +211,6 @@ static void show_rows(void) {
   int pos = rows.feed->offset;
   int first = pos / rows.step,
       last = MIN((pos + view.h - 1) / rows.step, rows.rows - 1);
-  SDL_SetRenderDrawColor(ui.renderer, ui.back >> 16, (ui.back >> 8) & 255,
-                         ui.back & 255, 255);
-  SDL_RenderFillRect(ui.renderer, &view);
   for (int j = first; j <= last; j++) {
     SDL_Texture *art = row_art(j);
     int top = j * rows.step - pos, start = MAX(0, -top);
@@ -263,8 +261,8 @@ static bool scroll_rows(void) {
   if (!rows.enabled || ui.popup || ui.input ||
       ui.scroll.offset != &rows.feed->offset)
     return false;
-  if (ui.scroll.max > *ui.scroll.offset && rows.feed->loading == false &&
-      *rows.feed->cursor && *ui.scroll.offset + rows.clip.h > ui.scroll.max)
+  if (!rows.feed->loading && *rows.feed->cursor &&
+      *ui.scroll.offset + rows.clip.h > ui.scroll.max)
     request_more(rows.feed);
   ui.present = true;
   return true;

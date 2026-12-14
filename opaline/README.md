@@ -19,6 +19,8 @@ The compact FFmpeg build decodes H.264 and AAC in MP4. Auto starts at a modest r
 
 The single file in the dedicated Linux account is `/home/opaline/library-v1.json`. Neither browser profiles nor Codex credentials are read. Anonymous requests use YouTube and its image and media hosts. Input text and links travel to YouTube only for a search or playback. Topics use preset public searches. Media URLs and visitor context stay in memory. The process drops root before initializing SDL or making requests.
 
+The feed clips input at the visible edge of the list. The mini-player sits above moving rows. In ordinary browsing the title and toolbar use two short texture updates. OpenGL ES blends the premultiplied Cairo surface directly. The fallback converts affected pixels during a texture upload and reuses the same texture during scrolling.
+
 ## Rebuild
 
 Use the prepared Vela Alpine ARM sysroot and Cortex-A9 runner. See the [FFmpeg build](ffmpeg/README.md) for dependency and toolchain details. The output directory must be writable. The GitHub [ARM workflow](../scripts/ci-arm.sh) builds the sysroot and tests the program.
@@ -36,3 +38,12 @@ opaline/test-decoder.sh "$work" arm
 ```
 
 Replace `arm` with `host` to link against the build machine’s SDL2, libcurl, libjpeg-turbo, GLib, PangoCairo, json-c and OpenSSL. The default tests run offline after building. For an optional live test, pass a public video ID to test-client, followed by desired resolution, seek time in seconds and duration. Use SDL_AUDIODRIVER=dummy for silent testing. The client prints counts and timings without dumping response bodies or temporary stream URLs.
+
+For a separate check of the OpenGL ES blend path, build the host UI test and run it with an SDL2 offscreen driver and Mesa ES 2 support.
+
+```sh
+OP_TEST_GPU=1 LIBGL_ALWAYS_SOFTWARE=1 SDL_RENDER_DRIVER=opengles2 \
+SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy "$work/test-ui"
+```
+
+The test reads synthetic frames before presentation. It checks the fade on both backgrounds, movement beneath a mini-player, ignored touches below the visible list, and eight cached scroll updates without a row repaint. It uses no account or network access.

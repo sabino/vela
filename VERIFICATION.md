@@ -1,3 +1,11 @@
+# Vela 1.4.2
+
+The installer manifest differs from 1.4.1 in one file, the native YouTube player. The ARMv7 executable grew by 940 bytes. The other 169 installed files, including the Codex executable, have the same digests.
+
+The host and Cortex-A9 builds passed the player tests at both tablet orientations in light and dark mode. A separate Mesa OpenGL ES 2 run exercised the accelerated blend path on the host. With synthetic content the checks sampled the background under the toolbar fade, tested eight small scroll steps without repainting a cached row, rejected taps on hidden items and verified that a solid video frame stayed visible as the list scrolled behind it. These are rendering tests. The physical scroll timings below are from the preceding 1.4.1 build.
+
+The optional [Cascadia storage tools](ios-storage/) include a read-only host check that uses the Linux address translator. A 4 GiB to 8 GiB plan preserved 6,692,864 logical block addresses and reassigned 1,048,576 blocks in 128 chunks. The checker rejected an 8 GiB plan calculated from the wrong starting size and accepted a fresh plan from an intermediate allocation. The Linux installer never applies this plan or edits a partition table.
+
 # Vela 1.4.1 on the P105
 
 These checks used the installed programs and the existing labwc session on the physical Wi-Fi iPad mini. Input came from a Wayland virtual pointer on the built-in 768 × 1024 display. Timings include the test controller and polling interval. They are single observations, with different file and graphics cache conditions.
