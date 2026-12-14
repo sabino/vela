@@ -118,3 +118,66 @@
 +static_assertions::assert_eq_size!(PagableArcInner<[usize; 4]>, [usize; 10]);
 +#[cfg(all(target_pointer_width = "32", not(all(target_arch = "arm", target_os = "linux", target_env = "musl"))))]
  static_assertions::assert_eq_size!(PagableArcInner<[usize; 4]>, [usize; 12]);
+--- a/src/codex-rs/app-server/src/lib.rs
++++ b/src/codex-rs/app-server/src/lib.rs
+@@ -674,12 +674,25 @@
+         _ => None,
+     };
+-    let state_db_init = match init_sqlite_state_db_with_fresh_start_on_corruption(&config).await {
+-        Ok(state_db_init) => state_db_init,
+-        Err(err) => {
+-            return Err(std::io::Error::other(format!(
+-                "failed to initialize sqlite state runtime under {}: {err:#}",
+-                config.sqlite_config().home().display()
+-            )));
+-        }
++    // Vela starts one stdio process per operation. A fresh foreground
++    // voice call or model lookup does not need the persistent history,
++    // diagnostics or migrations. Keep the same config and auth manager.
++    let transient = cfg!(target_arch = "arm")
++        && matches!(&transport, AppServerTransport::Stdio)
++        && std::env::var_os("VELA_P105_TRANSIENT").as_deref()
++            == Some(std::ffi::OsStr::new("1"));
++    let state_db_init = if transient {
++        StateDbInitResult {
++            state_db: None,
++            recovery_notice: None,
++        }
++    } else {
++        init_sqlite_state_db_with_fresh_start_on_corruption(&config)
++            .await
++            .map_err(|err| {
++                std::io::Error::other(format!(
++                    "failed to initialize sqlite state runtime under {}: {err:#}",
++                    config.sqlite_config().home().display()
++                ))
++            })?
+     };
+     let state_db = state_db_init.state_db;
+--- a/src/codex-rs/state/src/runtime/logs_maintenance.rs
++++ b/src/codex-rs/state/src/runtime/logs_maintenance.rs
+@@ -34,9 +34,19 @@
+                 // Older versions write logs in sqlite_home. Keep the same retention policy
+                 // there until those logs expire. Do not create a missing legacy database.
+-                let legacy_pool = match runtime.sqlite.open_legacy_logs_for_cleanup().await {
+-                    Ok(pool) => pool,
+-                    Err(err) => {
+-                        tracing::warn!("failed to open legacy diagnostic logs for cleanup: {err}");
+-                        None
++                // A P105 session with a separate volatile log directory
++                // must not put legacy log maintenance on the flash queue.
++                // Ordinary CLI invocations still apply the normal policy.
++                let local_logs_only = cfg!(target_arch = "arm")
++                    && std::env::var_os("VELA_P105_LOCAL_LOGS").as_deref()
++                        == Some(std::ffi::OsStr::new("1"));
++                let legacy_pool = if local_logs_only {
++                    None
++                } else {
++                    match runtime.sqlite.open_legacy_logs_for_cleanup().await {
++                        Ok(pool) => pool,
++                        Err(err) => {
++                            tracing::warn!("failed to open legacy diagnostic logs for cleanup: {err}");
++                            None
++                        }
+                     }
+                 };

@@ -8,6 +8,13 @@ The optional V8 Code Mode host and its test targets are outside this CLI build.
 The executable retains the upstream Linux sandbox. Provide Alpine bubblewrap
 and a kernel with user namespaces and seccomp for workspace shell commands.
 
+The P105 build accepts two process-local opt-ins. VELA_P105_TRANSIENT=1
+skips the SQLite runtime for a temporary stdio app server. Vela uses this
+for model discovery and fresh voice sessions. VELA_P105_LOCAL_LOGS=1
+limits log maintenance to the configured diagnostics directory. Ordinary
+CLI launches retain the original behavior. These settings do not change
+account resolution, authentication, permissions or sandbox enforcement.
+
 See armv7.patch, NOTICE, LICENSE, LICENSE-APACHE and LICENSE-BSD-3-Clause.
 The Vela app runner includes Lua 5.4.9 under LUA-LICENSE. The private Inter
 font is distributed with OFL.txt in the parent directory.

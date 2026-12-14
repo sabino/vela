@@ -60,7 +60,10 @@ ws.on('connection',socket=>{
 function client(mode){
   return new Promise((resolve,reject)=>{
     const p=cp.spawn('./client',[mode],{cwd:dir,timeout:85000,stdio:['ignore','inherit','inherit'],
-      env:{HOME:dir,CODEX_HOME:path.join(dir,'.codex'),PATH:'/usr/bin:/bin',LANG:'C.UTF-8',TMPDIR:dir,TOKIO_WORKER_THREADS:'2'}})
+      env:{HOME:dir,CODEX_HOME:path.join(dir,'.codex'),PATH:'/usr/bin:/bin',LANG:'C.UTF-8',TMPDIR:dir,TOKIO_WORKER_THREADS:'2',
+        VELA_P105_LOCAL_LOGS:'1', VELA_P105_TRANSIENT:mode==='voice'?'1':'0',
+        ...(mode==='voice' && process.argv.includes('--check-transient')
+          ? {CODEX_SQLITE_HOME:path.join(dir,'voice-index')} : {})}})
     p.on('exit',code=>code===0?resolve():reject(new Error(mode+' failed '+code)))
   })
 }
@@ -87,6 +90,11 @@ api.listen(0,'127.0.0.1',async()=>{
     assert.equal(turns,3)
     await client('voice')
     assert(audio)
+    if(process.argv.includes('--check-transient')){
+      const index=path.join(dir,'voice-index')
+      if(fs.existsSync(index))assert.deepEqual(fs.readdirSync(index),[])
+      stdout('PASS live voice needed no SQLite directory or second index')
+    }
     assert.equal(turns,5)
     stdout('PASS voice handoff ran the Vela device tool and returned battery state')
     assert.deepEqual(fs.readFileSync(path.join(dir,'result.pcm')),pcm)

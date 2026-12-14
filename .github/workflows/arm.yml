@@ -67,7 +67,9 @@ jobs:
         run: |
           binary=devices/a5/build/mini/arm/codex
           qemu-arm-static -cpu cortex-a9 "$binary" --version
-          NODE_PATH=/usr/share/nodejs node tests/roundtrip.cjs "$binary" --arm
+          extra=()
+          if [[ "${{ inputs.codex }}" == rebuild ]]; then extra+=(--check-transient); fi
+          NODE_PATH=/usr/share/nodejs node tests/roundtrip.cjs "$binary" --arm "${extra[@]}"
           tests/assistant.sh
       - name: Verify sandbox permissions and real project writes in a 512 MiB ARM guest
         if: github.event_name == 'release' || inputs.codex == 'release' || inputs.codex == 'rebuild'
