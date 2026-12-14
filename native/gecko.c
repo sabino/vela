@@ -167,7 +167,7 @@ int main(int argc, char **argv) {
     (void)!write(adj, "400", 3);
     close(adj);
   }
-  (void)nice(3);
+  (void)!nice(3);
   user_seat();
   require(geteuid() && getegid() &&
           prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0);

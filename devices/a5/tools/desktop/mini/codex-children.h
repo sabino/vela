@@ -131,7 +131,7 @@ static bool launch_helper(char *const argv[], int *input, int *output,
     sigprocmask(SIG_SETMASK, &empty, NULL);
     if (service) {
       // Keep the compositor and PCM helpers ahead of a cold app-server.
-      (void)nice(4);
+      (void)!nice(4);
 #ifndef VELA_SU
       // The on-device wrapper checks id -un and starts its own clean
       // environment. The host fixture runs under its private test user.
