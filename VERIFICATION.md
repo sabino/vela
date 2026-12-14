@@ -1,3 +1,37 @@
+# Vela 1.3.0 verification
+
+Tested on 14 December 2026 on an original Wi-Fi iPad mini P105 running Cascadia Linux, and on a workstation with a private Wayland compositor and a separate ARMv7 userspace. This release changes userspace only. The system update leaves the existing kernel, partitions, firmware and account data alone.
+
+## Camera and media
+
+| On-device measurement | Rear | Front |
+| --- | ---: | ---: |
+| Sensor frames delivered per second with automatic low-light exposure | 15.44 | 17.20 |
+| Sensor frames delivered per second with the faster preview setting | 29.76 | 29.72 |
+| First frame in the faster run | 440 ms | 432 ms |
+| Average read and conversion in the faster run | 5.46 ms | 5.55 ms |
+| Decoded video frames in a three-second clip | 45 | 45 |
+| Decoded mono PCM samples at 24 kHz | 72,000 | 72,000 |
+| Clipped samples | 0 | 0 |
+
+Both lenses used the actual ISP, full-range YUYV, four memory-mapped buffers, the camera recording worker and the P105 microphone. These short tests ran in temporary RAM storage. The rates measure sensor delivery during recording. They do not measure display presentation or guarantee flash save times. All camera files stayed on the tablet and were removed immediately. No microphone recording or physical camera image is included in the project. The recording clock is 15 fps. Low Power Mode and Auto FPS allow a lower sensor rate to accommodate dim conditions. The optional gain stage applies one factor to the whole clip, capped at 4×, leaving high peaks unchanged.
+
+* A separate Cortex-A9 microbenchmark of 120 identical-size synthetic frames measured 9.17 ms median for the preceding scalar converter and 4.06 ms for the NEON version. The UI now retains the control layer and uploads the camera image separately.
+* Run <code>tests/film.sh</code> after a host build. Two four-second synthetic clips included a deliberate 220 ms preview stall. Independent FFmpeg and ffprobe checks found 60 JPEG frames, 96,000 PCM samples and corresponding picture and tone changes in both orientations. The ARM media test also verified unchanged unboosted samples at the player’s input.
+* <code>tests/camera-stream.sh</code> uses a simulated V4L2 queue. It covers frame selection, buffer returns, cancellation while the driver is starting, switching lenses during shutdown and leaving a covered camera.
+
+## Responsiveness and storage
+
+* <code>tests/drawing.sh</code> holds a write open and checks that later strokes, board switches, undo, redo, clear and reopening preserve the newest data. The P105 processed 250 additional synthetic two-point strokes and pen lifts in about 37 ms total with the write held. This excludes physical input, painting on the panel and NAND service time.
+* In an isolated Wayland run with Mesa, two long strokes generated 127 small texture updates covering 42,530 pixels, plus four full uploads including entry and reopening. A pixel comparison of the ink area before and after reopening found no difference. Key previews worked in Search, Notes and a separate Linux terminal. The touch tests cover both orientations, disabled previews, cancellation, Shift, Portuguese alternates and Wi-Fi password suppression.
+* This 32 GB tablet’s flash translation layer can spend roughly 4.8 seconds reclaiming one block, holding up other disk activity. The live update encountered this behavior. The desktop uses background saves and batches visual settings, strokes and personal-app state. It cannot eliminate kernel-level stalls. Wait for a video save confirmation before shutdown. The update installer can omit the CLI and verifies the installed copy first.
+
+## Codex and connected apps
+
+* The physical tablet ran a real project-user shell write through the installed ARM app-server with a local scripted response, fresh temporary home and no personal sign-in. The direct self-test also used <code>command/exec</code>. The build defaults to a workspace sandbox. Direct access is a per-device, owner-selected setting. No personal preference file is part of the release.
+* The ARM and workstation suites check mode changes on resumed conversations, device tools, model and effort selection, chat history and synthetic realtime audio. The earlier authenticated text check is recorded below. Live account voice remains unverified.
+* The physical tablet ran the touch runtime’s device-status and loopback HTTP/JSON tests, including invalid text, oversized responses and redirect rejection. Vitals passed icon, layout and app checks in light and dark modes and was installed under the project user.
+
 # Vela 1.2 preview verification
 
 Recorded on 13–14 December 2026 with a first-generation Wi-Fi iPad mini, the P105 Cascadia ARMv7 image, a separate ARM emulator and a Linux development host. The 1.1.0 release remains pinned to its original digest.

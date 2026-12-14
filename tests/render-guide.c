@@ -130,6 +130,15 @@ int main(void) {
   strcpy(records.text[2], "Download a map");
   save("reminders");
   shot(SETTINGS, "general");
+  settings_section(CODEX);
+  save("settings-codex");
+  confirm_direct = true;
+  save("direct");
+  confirm_direct = false;
+  settings_section(KEYBOARD);
+  save("settings-keys");
+  settings_section(CAMERA_SETTINGS);
+  save("settings-camera");
   settings_section(PADLOCK);
   save("settings");
   settings_section(HOME_SETTINGS);
@@ -163,6 +172,21 @@ int main(void) {
   key_theme = 1;
   action(SEARCH);
   save("keyboard-light");
+  H += 40;
+  cairo_surface_t *board_image =
+      cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);
+  draw(board_image);
+  cairo_surface_destroy(board_image);
+  for (int i = 0; i < nh; i++) {
+    if (hits[i].id == EDIT + 4) {
+      begin(hits[i].x + hits[i].w / 2, hits[i].y + hits[i].h / 2);
+      break;
+    }
+  }
+  H -= 40;
+  assert(preview_visible());
+  save("key-popout");
+  end(press_x, press_y, true);
   close_panel();
   action(CONTROL);
   save("control-overlay");
@@ -223,6 +247,12 @@ int main(void) {
   cairo_destroy(cr);
   cam.grid = true;
   save("camera");
+  struct recording example = {.frames = 9 * CLIP_FPS};
+  cam.active = cam.video = true;
+  movie = &example;
+  save("recording");
+  movie = NULL;
+  cam.active = false;
   go(HOME);
   puts("PASS guide captures with sample data");
   return 0;

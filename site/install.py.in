@@ -13,7 +13,8 @@ import tempfile
 import urllib.request
 
 SHA = "RELEASE_HASH"
-URL = "https://github.com/sabino/vela/releases/download/v1.1.0/vela-armv7.tar.gz"
+UPGRADE = "UPGRADE_HASH"
+URL = "https://github.com/sabino/vela/releases/download/v1.3.0/vela-armv7.tar.gz"
 CHECK = r"""
 set -eu
 test "$(id -u)" = 0 && test -f /etc/alpine-release &&
@@ -23,22 +24,22 @@ tr '\000' '\n' < /proc/device-tree/compatible | grep -qx 'apple,p105ap' ||
 """
 TRANSFER = r"""
 umask 077
-work=$(mktemp -d /root/vela-stage.XXXXXX)
+work=$(mktemp -d STAGE_DIR/vela-stage.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 cat > bundle
-echo 'RELEASE_HASH  bundle' | sha256sum -c -
+echo 'BUNDLE_SHA  bundle' | sha256sum -c -
 tar -xzf bundle
 sh ./install
 """
 
 
-def verify(path):
+def verify(path, expected=SHA):
     digest = hashlib.sha256()
     with path.open("rb") as fp:
         for part in iter(lambda: fp.read(131072), b""):
             digest.update(part)
-    if digest.hexdigest() != SHA:
+    if digest.hexdigest() != expected:
         sys.exit("Checksum mismatch. Installation cancelled.")
     with tarfile.open(path) as tar:
         manifest = tar.extractfile("./SHA256SUMS")
@@ -50,7 +51,7 @@ def verify(path):
                     member_hash.update(chunk)
             if member_hash.hexdigest() != sha:
                 sys.exit("Invalid bundle member " + name)
-    print("Verified Vela 1.1.0 and its file manifest.", flush=True)
+    print("Verified Vela 1.3.0 and its file manifest.", flush=True)
 
 
 def main():
@@ -59,13 +60,16 @@ def main():
     parser.add_argument("-i", "--identity", help="local SSH key file")
     parser.add_argument("-p", "--port", type=int)
     parser.add_argument("--archive", type=pathlib.Path, help="use a local release archive")
+    parser.add_argument("--upgrade", action="store_true", help="reuse the matching installed Codex CLI and stage in RAM")
     parser.add_argument("--check", action="store_true", help="preflight without installing")
     parser.add_argument("--verify-only", action="store_true", help="verify the download without SSH")
     args = parser.parse_args()
+    url = URL.replace("vela-armv7.tar.gz", "vela-upgrade-armv7.tar.gz") if args.upgrade else URL
+    expected = UPGRADE if args.upgrade else SHA
     if not args.verify_only:
         if not args.host or not re.fullmatch(r"[A-Za-z0-9:][A-Za-z0-9._:%-]*", args.host):
             parser.error("Provide an iPad address or use --verify-only")
-        ssh = ["ssh", "-T", "-o", "ConnectTimeout=12", "-o", "ForwardAgent=no",
+        ssh = ["ssh", "-T", "-o", "ConnectTimeout=90", "-o", "ForwardAgent=no",
                "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no"]
         if args.identity:
             ssh += ["-i", str(pathlib.Path(args.identity).expanduser())]
@@ -76,14 +80,17 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         path = args.archive or pathlib.Path(tmp) / "vela-armv7.tar.gz"
         if not args.archive:
-            with urllib.request.urlopen(URL, timeout=60) as response, path.open("wb") as out:
+            with urllib.request.urlopen(url, timeout=60) as response, path.open("wb") as out:
                 if not response.url.startswith("https://"):
                     sys.exit("HTTPS required")
                 shutil.copyfileobj(response, out)
-        verify(path)
+        verify(path, expected)
         if args.verify_only:
             return
-        script = CHECK + TRANSFER.rstrip() + (" --check" if args.check else "")
+        transfer = TRANSFER.replace("STAGE_DIR", "/tmp" if args.upgrade else "/root")
+        script = CHECK + transfer.replace("BUNDLE_SHA", expected).rstrip()
+        if args.check:
+            script += " --check"
         with path.open("rb") as stream:
             subprocess.run(ssh + ["sh -c " + shlex.quote(script)], stdin=stream, check=True)
 
