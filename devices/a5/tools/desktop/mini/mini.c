@@ -25,11 +25,11 @@
 #define LOCK "/run/cascadia-screen-locked"
 #define CONFIG "/etc/cascadia"
 #define WHITE 0xffffff
-#define INK 0x111525
-#define MUTED 0x596177
-#define BLUE 0x0769ea
-#define GREEN 0x28c765
-#define BG 0xf3f4fa
+#define INK 0x151518
+#define MUTED 0x67676e
+#define BLUE 0x007aff
+#define GREEN 0x34c759
+#define BG 0xf2f2f7
 #define GOLD 0xd28a04
 #define R 2
 #define C 1
@@ -58,6 +58,21 @@ enum {
   WEB,
   WIFI,
   BT,
+  CAMERA,
+  PHOTOS,
+  MAGNIFIER,
+  REMINDERS,
+  CONTACTS,
+  JOURNAL,
+  MUSIC,
+  MEMOS,
+  BOOKS,
+  WEATHER,
+  FREEFORM,
+  GAMES,
+  TIPS,
+  SHORTCUTS,
+  MAPS,
   BATTERY,
   DISPLAY,
   PADLOCK,
@@ -112,18 +127,92 @@ static const char *names[] = {
     "App Store", "Settings",  "Controls", "App Library", "Files",
     "Terminal",  "Codex",     "Search",   "Convert",     "Sketch",
     "Focus",     "Pairs",     "Glow",     "Trio",        "Browser",
-    "Wi-Fi",     "Bluetooth", "Battery",  "Display",     "Lock Screen",
+    "Wi-Fi",     "Bluetooth", "Camera",   "Photos",      "Magnifier",
+    "Reminders", "Contacts",  "Journal",  "Music",       "Voice Memos",
+    "Books",     "Weather",   "Freeform", "Games",       "Tips",
+    "Shortcuts", "Maps",      "Battery",  "Display",     "Lock Screen",
     "About",     "Apps",      "Back"};
-static const char *ids[] = {"home",       "calendar", "clock",    "notes",
-                            "calculator", "store",    "settings", "controls",
-                            "library",    "files",    "terminal", "codex",
-                            "search",     "convert",  "sketch",   "focus",
-                            "pairs",      "glow",     "trio",     "browser", "wifi", "bluetooth"};
+static const char *ids[] = {
+    "home",      "calendar",  "clock",    "notes",   "calculator",
+    "store",     "settings",  "controls", "library", "files",
+    "terminal",  "codex",     "search",   "convert", "sketch",
+    "focus",     "pairs",     "glow",     "trio",    "browser",
+    "wifi",      "bluetooth", "camera",   "photos",  "magnifier",
+    "reminders", "contacts",  "journal",  "music",   "memos",
+    "books",     "weather",   "freeform", "games",   "tips",
+    "shortcuts", "maps"};
 static const Color colors[] = {
     0x225ae3, 0xf63856, 0x272935, 0xe6aa16, 0xff9100, 0x0079fb, 0x818a9d,
     0x2f295d, 0x897cfa, 0x3692fe, 0x17191f, 0x101426, 0x3674ec, 0x14b28a,
     0xe94b65, 0xff7245, 0x4142c9, 0x095659, 0xe0258a, 0x1786ff, 0x137ffe,
-    BLUE,     0x23b763, 0x3b8afe, 0x11a399, 0x858da1, 0x5862ef, BLUE};
+    BLUE,     0x8997a4, 0xff5c64, 0x3f434d, 0x0092ff, 0x92949a, 0xa33ed8,
+    0xfa3753, 0xfe4145, 0xff8a20, 0x2094fa, 0x478bff, 0xf43363, 0xffbc20,
+    0x682aa3, 0x42ba68, 0x23b763, 0x3b8afe, 0x11a399, 0x858da1, 0x5862ef,
+    BLUE};
+enum { LOCATION = 8500 };
+enum {
+  GENERAL = 5000,
+  HOME_SETTINGS,
+  ACCESSIBILITY,
+  KEYBOARD,
+  TIME_DATE,
+  WALLPAPER,
+  PRIVACY,
+  BAR_SETTINGS,
+  SEARCH_SETTINGS,
+  SOUNDS,
+  APPLICATIONS,
+  STORAGE,
+  CONTROL_SETTINGS,
+  CAMERA_SETTINGS,
+  CALENDAR_SETTINGS,
+  DEVELOPER,
+  SETTINGS_END,
+  SCROLL_EARLIER,
+  SCROLL_LATER,
+  LAYOUT_CONFIRM,
+  LAYOUT_CANCEL,
+  APP_PREV,
+  APP_NEXT,
+  OPEN_ACCOUNT,
+  OPEN_MODEL,
+  GO_SETUP,
+  GO_SYSTEM,
+  CAMERA_APP,
+  NOTE_APP,
+  CONTROL_RESET,
+  JUMP_CLOCK,
+  JUMP_HOME,
+  MIC_ACCESS
+};
+enum {
+  LENS = 4100,
+  SHUTTER,
+  VIEW_PHOTOS,
+  ZOOM,
+  GRID_LINES,
+  ROTATE_LENS,
+  CAM_START,
+  TIMER_MODE,
+  PHOTO_MODE,
+  VIDEO_MODE,
+  LIBRARY_ALL,
+  LIBRARY_FAV,
+  LIBRARY_TRASH,
+  PICTURE_NEXT,
+  PICTURE_PREV,
+  PICTURE_BACK,
+  PICTURE_TRASH,
+  PICTURE_FAV,
+  PICTURE_RESTORE,
+  PICTURE_ROTATE,
+  PICTURE_ZOOM,
+  PICTURE_PLAY,
+  PICTURE_INFO,
+  CAMERA_PERMISSION,
+  CAMERA_MIRROR,
+  PICTURE_ITEM = 4150
+};
 struct Hit {
   int id;
   double x, y, w, h;
@@ -132,13 +221,22 @@ static struct Hit hits[180];
 static double press_x, press_y;
 static int nh, pressed = -1, key_focus = -1;
 static bool dirty = true, live = true, offline, locked, covered;
-static int W, H, page = HOME, section = PADLOCK, capacity, bright, blmax,
+_Static_assert(COUNT(names) == COUNT(colors), "Every surface needs a color");
+_Static_assert(COUNT(ids) == BATTERY,
+               "Launch names align with the built-in IDs");
+_Static_assert(OPTION + APPS < AUTO,
+               "Settings IDs must not overlap timer controls");
+static int panel, layout_generation, widget_generation;
+static bool notes_stale = true;
+static bool mic_disabled;
+static int W, H, page = HOME, section = GENERAL, capacity, bright, blmax,
                  auto_sec, sleep_sec, mode, edit, month_delta, selected, book;
 static bool charging, connected, rot, dtw, dim, reduce, catacomb, installed[6],
     codex_ok, logged_in;
 static int64_t toast_until, watch_at, elapsed;
-static char notice[192], owner[200], input[4097], notes[5][4097], when[64],
+static char notice[192], owner[200], input[4097], notes[32][4097], when[64],
     day[32], mon[48], status[48], b[256];
+static unsigned char note_flags[COUNT(notes)];
 static const char *config = CONFIG;
 static struct tm tm;
 #include "appearance.h"
@@ -209,37 +307,86 @@ static void prefs(void) {
   auto_sec = CLAMP(num(pref("lock-timeout-seconds"), 30), 10, 3600);
   sleep_sec = CLAMP(num(pref("lock-screen-timeout-seconds"), 10), 3, 300);
   dtw = num(pref("double-tap-wake"), 1) != 0;
-  reduce = num(pref("reduce-motion"), 0) != 0;
+  low_power = num(pref("low-power"), 0) != 0;
+  reduce = low_power || num(pref("reduce-motion"), 0) != 0;
   dim = num(pref("dim-wallpaper"), 0) != 0;
-  appearance=CLAMP(num(pref("appearance"),0),0,2);
-  key_theme=CLAMP(num(pref("keyboard-theme"),2),0,2);
-  portuguese=num(pref("keyboard-pt"),0)!=0;
+  appearance = CLAMP(num(pref("appearance"), 0), 0, 2);
+  key_theme = CLAMP(num(pref("keyboard-theme"), 0), 0, 2);
+  icon_mode = CLAMP(num(pref("icon-style"), 0), 0, 4);
+  tint_index = CLAMP(num(pref("icon-tint"), 0), 0, 7);
+  wallpaper = CLAMP(num(pref("wallpaper"), 1), 0, 3);
+  hold_speed = CLAMP(num(pref("touch-duration"), 1), 0, 2);
+  dark_from = CLAMP(num(pref("dark-from"), 19), 0, 23);
+  dark_until = CLAMP(num(pref("dark-until"), 7), 0, 23);
+  big_icons = num(pref("large-icons"), 0) != 0;
+  bold_type = num(pref("bold-text"), 0) != 0;
+  contrast = num(pref("increase-contrast"), 0) != 0;
+  opaque_glass = num(pref("reduce-transparency"), 0) != 0;
+  twelve_hour = num(pref("twelve-hour"), 0) != 0;
+  show_percent = num(pref("battery-percent"), 1) != 0;
+  show_date = num(pref("bar-date"), 1) != 0;
+  compact_bar = num(pref("compact-bar"), 0) != 0;
+  private_notes = num(pref("exclude-notes"), 0) != 0;
+  hide_apps = num(pref("exclude-apps"), 0) != 0;
+  no_search_gesture = num(pref("disable-pull-search"), 0) != 0;
+  no_edge_gesture = num(pref("disable-pull-controls"), 0) != 0;
+  hide_search = num(pref("hide-search"), 0) != 0;
+  monday_start = num(pref("monday-start"), 0) != 0;
+  large_type = num(pref("larger-text"), 0) != 0;
+  mic_disabled = num(pref("mic-disabled"), 0) != 0;
+  no_hints = num(pref("hide-key-hints"), 0) != 0;
+  portuguese = num(pref("keyboard-pt"), 0) != 0;
   update_colors();
   mode = CLAMP(num(pref("lock-design"), 0), 0, 2);
   char tmp[32];
   load(pref("desktop-session"), tmp, sizeof tmp, "labwc");
   catacomb = !strcmp(tmp, "catacomb");
-  for (int j = 0; j < 5; j++)
-    load(pref(fmt("mini-note-%d", j)), notes[j], sizeof notes[j], "");
+  static char previous_notes[512];
+  if (notes_stale || strcmp(previous_notes, config)) {
+    notes_stale = false;
+    g_strlcpy(previous_notes, config, sizeof previous_notes);
+    ++widget_generation;
+    char flags[COUNT(notes) + 3] = {0};
+    load(pref("note-state"), flags, sizeof flags, "");
+    for (int j = 0; j < COUNT(notes); j++) {
+      load(pref(fmt("mini-note-%d", j)), notes[j], sizeof notes[j], "");
+      note_flags[j] =
+          *notes[j] && flags[j] >= '0' && flags[j] <= '3' ? flags[j] - '0' : 0;
+    }
+  }
   for (int j = 0; j < 6; j++)
     installed[j] = !access(pref(fmt("mini-apps/%s", ids[CONVERT + j])), R_OK);
 }
-static void tick(void) {
+static void tick_time(void) {
   time_t now = time(NULL);
   localtime_r(&now, &tm);
   update_colors();
-  strftime(when, sizeof when, "%H:%M", &tm);
+  strftime(when, sizeof when, twelve_hour ? "%I:%M" : "%H:%M", &tm);
+  if (twelve_hour && *when == '0')
+    memmove(when, when + 1, strlen(when));
   strftime(day, sizeof day, "%A", &tm);
   strftime(mon, sizeof mon, "%B", &tm);
-  capacity = CLAMP(num(BAT "capacity", -1), -1, 100);
-  load(BAT "status", status, sizeof status, "Unknown");
-  charging = !strcmp(status, "Charging");
+}
+static void refresh_account(void) {
+  codex_ok = !access("/usr/local/bin/codex", X_OK);
+  logged_in = !access("/home/mini/.codex/auth.json", R_OK);
+}
+static void tick(void) {
+  tick_time();
+  static int64_t last_battery;
+  int64_t now_ms = ms();
+  if (!last_battery || now_ms - last_battery >= 9000 || capacity < 0) {
+    last_battery = now_ms;
+    int level = num(BAT "capacity", -1);
+    capacity = CLAMP(level, -1, 100);
+    load(BAT "status", status, sizeof status, "Unknown");
+    charging = !strcmp(status, "Charging");
+  }
   blmax = MAX(1, num(BL "max_brightness", 2047));
   bright = num(BL "brightness", 0);
   connected = num("/sys/class/net/wlan0/carrier", 0) == 1;
   rot = !access("/run/rotation-lock", F_OK);
-  codex_ok = !access("/usr/local/bin/codex", X_OK);
-  logged_in = !access("/home/mini/.codex/auth.json", R_OK);
+  refresh_account();
 }
 static const char *pct(void) {
   return capacity < 0 ? "—" : fmt("%d%%", capacity);
@@ -302,6 +449,10 @@ static void grad(double x, double y, double w, double h, double r, Color c,
 }
 static void glass(double x, double y, double w, double h, double r,
                   double light) {
+  if (opaque_glass) {
+    box(x, y, w, h, r, dark ? 0x25252a : 0x42546b, 1);
+    return;
+  }
   box(x, y + 4, w, h, r, 0x0c0c37, .12);
   box(x, y, w, h, r, 0x191745, .22);
   cairo_pattern_t *p = cairo_pattern_create_linear(x, y, x + w * .2, y + h);
@@ -318,8 +469,28 @@ static void glass(double x, double y, double w, double h, double r,
 }
 static void txt(double x, double y, double size, int weight, Color c, int align,
                 double max, const char *s) {
+  if (!fixed_art && !key_paint) {
+    if (large_type && size >= 14 && size < 22)
+      size += 1.5;
+    if (bold_type)
+      weight = MIN(790, weight + 100);
+  }
+  // Each variable font instance is costly on the A5. Share body sizes
+  // and weights across the shell while retaining large display typography.
+  if (!key_paint && size <= 36) {
+    weight = weight > 645 ? 700 : weight >= 570 ? 600 : 500;
+    if (size >= 15.5 && size <= 19)
+      size = large_type && !fixed_art ? 19 : 17;
+    else if (size >= 13 && size < 15.5)
+      size = 14;
+    else if (size > 19 && size <= 23)
+      size = 21;
+    else if (size >= 27 && size <= 32)
+      size = 30;
+  }
   pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
-  if(layer_paint && !key_paint)weight=weight<570?520:610;
+  if (layer_paint && !key_paint)
+    weight = weight < 570 ? 520 : 610;
   pango_font_description_set_weight(font, (PangoWeight)weight);
   pango_layout_set_font_description(layout, font);
   pango_layout_set_width(layout, -1);
@@ -339,7 +510,6 @@ static void txt(double x, double y, double size, int weight, Color c, int align,
 static void hit(int id, double x, double y, double w, double h) {
   if (nh < COUNT(hits))
     hits[nh++] = (struct Hit){id, x, y, w, h};
-
 }
 static int at(double x, double y) {
   for (int i = nh - 1; i >= 0; i--) {
@@ -362,13 +532,20 @@ static void chevron(double x, double y, int sign, Color c) {
 static void header(const char *label, Color bg, Color ink) {
   box(0, 0, W, H, 0, bg, 1);
   Color c = ink == WHITE ? WHITE : BLUE;
-  chevron(32, 39, -1, c);
-  txt(46, 39, 18, 540, c, L, 0, "Home");
-  hit(HOME, 10, 11, 108, 57);
+  dot(43, 39, 23,
+      ink == WHITE  ? 0x28282a
+      : dark        ? 0x262628
+      : bg == WHITE ? 0xf0f1f5
+                    : 0xffffff,
+      1);
+  ring(43, 39, 23, 1, 1, lettering(ink), .07);
+  chevron(42, 39, -1, ink == WHITE ? c : lettering(ink));
+  hit(HOME, 14, 11, 57, 56);
   txt(W / 2., 39, 21, 700, ink, C, W - 295, label);
   if (edit)
     return;
-  box(W / 2. - 71, H - 14, 142, 5, 3, ink, .76);
+  box(W / 2. - 71, H - 14, 142, 5, 3, ink == WHITE ? 0xfefefe : lettering(ink),
+      .76);
   hit(HOME, W / 2. - 120, H - 33, 240, 33);
 }
 static void toggle(int id, int x, int y, bool on) {
@@ -380,9 +557,17 @@ static void toggle(int id, int x, int y, bool on) {
 #include "addin.h"
 #include "calculator.h"
 static char draft[4097];
+static void icon(int, double, double, double);
+static void action(int);
+static bool weather_search_name(const char *name);
 #include "edit.h"
 #include "shelf.h"
 #include "assistant.h"
+#include "catalog.h"
+#include "forecast.h"
+static bool weather_search_name(const char *name) {
+  return weather_search(name, NULL);
+}
 #include "icons.h"
 #include "home.h"
 #include "settings.h"
@@ -456,10 +641,14 @@ static void launch(const char *prog, const char *arg) {
   }
   const char *argv[] = {prog, arg, NULL};
   GError *err = NULL;
-  char **env=dark?g_environ_setenv(g_get_environ(),"GTK_THEME","Adwaita:dark",true):NULL;
-  bool ok=g_spawn_async(NULL,(char **)argv,env,G_SPAWN_SEARCH_PATH,NULL,NULL,NULL,&err);
+  char **env =
+      g_environ_setenv(g_get_environ(), "VELA_DARK", dark ? "1" : "0", true);
+  if (dark)
+    env = g_environ_setenv(env, "GTK_THEME", "Adwaita:dark", true);
+  bool ok = g_spawn_async(NULL, (char **)argv, env, G_SPAWN_SEARCH_PATH, NULL,
+                          NULL, NULL, &err);
   g_strfreev(env);
-  if(!ok){
+  if (!ok) {
     message("This program isn't installed.");
     g_clear_error(&err);
   }
@@ -494,19 +683,28 @@ static void open_browser(const char *mode) {
     return;
   if (show_browser()) {
     if (mode)
-      launch("vela-web",mode);
+      launch("vela-web", mode);
     return;
   }
   message("Opening Vela Web…");
   launch("vela-web", mode);
 }
 #include "chat.h"
+#include "media.h"
+#include "sound.h"
+#include "documents.h"
+#include "weather-view.h"
+#include "canvas.h"
+static int game_page, shortcut_edit = -1;
+static bool recorder_in_use(void) { return audio.recording || cam.active; }
 static void note_launch(int id);
 static void go(int id) {
-  if (id != CODEX)
+  if (id != CODEX) {
+    clear_metrics();
     interrupt_audio();
+  }
   if (!offline)
-    tick();
+    tick_time();
   if (edit && !commit_edit())
     return;
   if (id >= CONVERT && id <= TRIO && !installed[id - CONVERT])
@@ -518,10 +716,55 @@ static void go(int id) {
     if (id == HOME)
       turn_page(0, ms());
   }
+  if (page == SETTINGS && id != SETTINGS)
+    drop_rail();
+  if (page == FREEFORM) {
+    finish_stroke(false);
+    free_board();
+  }
+  if (page == FILES || page == BOOKS)
+    clear_files();
+  if (page == MEMOS || page == MUSIC) {
+    sound_stop();
+    release_tracks();
+  }
+  if (page == CAMERA || page == MAGNIFIER || page == PHOTOS)
+    leave_media();
   page = id;
+  if (id == CAMERA || id == MAGNIFIER)
+    media_enter(id);
+  if (id == FILES || id == BOOKS) {
+    files.place = id == BOOKS ? 6 : 0;
+    files.depth = 0;
+    browse_files();
+  }
+  if (id == FREEFORM)
+    open_board(board.tab);
+  if (id == GAMES)
+    game_page = 0;
+  if (id == SHORTCUTS)
+    shortcut_edit = -1;
+  if (id == MUSIC || id == MEMOS)
+    refresh_tracks();
+  if (id == REMINDERS || id == JOURNAL || id == CONTACTS)
+    load_records(id);
+  if (id == PHOTOS) {
+    photos.offset = photos.album = 0;
+    scan_photos();
+  }
   pending_remove = pending_desktop = -1;
-  if (id == SETTINGS || id == CODEX)
-    prefs();
+  if ((id == HOME || id == LIBRARY || id == GAMES) && catalog_watch < 0 &&
+      !offline)
+    catalog_stale = true;
+  if (id == LIBRARY)
+    library_page = 0;
+  if (id == CODEX && !offline)
+    refresh_account();
+  if (id == SETTINGS) {
+    reveal_section(section);
+    if (section == SOUNDS)
+      volume = read_volume();
+  }
   if (id == CALENDAR) {
     month_delta = 0;
     selected = tm.tm_mday;
@@ -532,19 +775,63 @@ static void go(int id) {
 static void preview_motion(void);
 static void action(int id);
 #include "dash.h"
+#include "collections.h"
 #include "frost.h"
 static void action(int id) {
   dirty = true;
   key_focus = -1;
-  if (panel && panel_action(id)) return;
-  if(page==CODEX && device.key && !device.project && id!=ALLOW_DEVICE && id!=DENY_DEVICE && id!=HOME) return;
+  if (id >= WORLD_TIME && id < TIMER_PRESET + 5) {
+    clock_action(id);
+    return;
+  }
+  if (panel && panel_action(id))
+    return;
+  if (page == CODEX && device.key && !device.project && id != ALLOW_DEVICE &&
+      id != DENY_DEVICE && id != HOME)
+    return;
+  if (id >= ICON_AUTO && id <= ICON_TINT) {
+    if (store("icon-style", fmt("%d", id - ICON_AUTO)))
+      prefs();
+    return;
+  }
+  if (id == ICON_SIZE) {
+    flip_switch("large-icons", big_icons);
+    return;
+  }
+  if (id >= CHOOSE_TINT && id <= CHOOSE_TINT_END) {
+    if (store("icon-tint", fmt("%d", id - CHOOSE_TINT)) &&
+        store("icon-style", "4"))
+      prefs();
+    return;
+  }
   if (page == HOME) {
+    if (id == ADD_WIDGET || id == CUSTOMIZE_HOME || id == CLOSE_GALLERY) {
+      desk.arranging = true;
+      desk.gallery = id == CLOSE_GALLERY ? 0 : id;
+      desk.entrance = desk.settle = desk.drop = 0;
+      return;
+    }
+    if (id >= WIDGET_EDIT && id < WIDGET_EDIT + WIDGET_COUNT) {
+      desk.gallery = WIDGET + id - WIDGET_EDIT;
+      return;
+    }
+    for (int op = WIDGET_ADD; op <= WIDGET_SIZE; op += 20) {
+      if (id >= op && id < op + WIDGET_COUNT) {
+        modify_widget(WIDGET + id - op, op);
+        return;
+      }
+    }
+    if (id >= NEXT_SHEET && id < NEXT_SHEET + MAX_PAGES) {
+      turn_page(id - NEXT_SHEET, ms());
+      return;
+    }
     if (id == PAGE_ONE || id == PAGE_TWO) {
       turn_page(id - PAGE_ONE, ms());
       return;
     }
-    if (!desk.arranging && !reduce && (id == WEB || id == TERMINAL ||
-        id == FILES)) {
+    if (!desk.arranging && !reduce &&
+        (id == WEB || id == TERMINAL ||
+         (id >= EXTERNAL && id < EXTERNAL + catalog_count))) {
       desk.launching = id;
       desk.pulse = ms();
     }
@@ -553,38 +840,144 @@ static void action(int id) {
       return;
     }
   }
-  if(id==MY_APPS){shelf_page=0;go(MY_APPS);return;}
-  if(page==MY_APPS && id>=LOCAL_APP && id<LOCAL_APP+12){
-    if(local_installed(on_shelf[id-LOCAL_APP]))launch("vela-open",on_shelf[id-LOCAL_APP]);
-    else message("App unavailable. Reinstall from Projects.");
+  if (is_widget(id)) {
+    if (id == W_STORAGE) {
+      section = STORAGE;
+      go(SETTINGS);
+      return;
+    }
+    if (id == W_CODEX) {
+      int i = find_slot(id);
+      bool talk = i >= 0 && press_x > slots[i].x + slots[i].w * .2 &&
+                  press_y > slots[i].y + slots[i].h * .11;
+      go(CODEX);
+      if (!chat.task && !device.key)
+        chat_action(talk ? RECORD_INFO : WRITE_CHAT);
+      return;
+    }
+    action(widget_dest[id - WIDGET]);
     return;
   }
-  if(page==MY_APPS && (id==PREV_APPS || id==NEXT_APPS)){shelf_page+=id==NEXT_APPS?1:-1;return;}
-  if (page == CODEX && id >= NEW_CHAT && id < PICK_CHAT + 5) {
+  if (id >= EXTERNAL && id < EXTERNAL + catalog_count) {
+    launch_entry(catalog[id - EXTERNAL].key);
+    return;
+  }
+  if (id == LIB_MORE || id == LIB_BACK) {
+    library_page += id == LIB_MORE ? 1 : -1;
+    return;
+  }
+  if (page == WEATHER && !edit && id >= LOCATION && id < LOCATION_PICK + 6) {
+    weather_action(id);
+    return;
+  }
+  if (id == MY_APPS) {
+    shelf_page = 0;
+    go(MY_APPS);
+    return;
+  }
+  if (page == MY_APPS && id >= LOCAL_APP && id < LOCAL_APP + 12) {
+    if (local_installed(on_shelf[id - LOCAL_APP]))
+      launch("vela-open", on_shelf[id - LOCAL_APP]);
+    else
+      message("App unavailable. Reinstall from Projects.");
+    return;
+  }
+  if (page == MY_APPS && (id == PREV_APPS || id == NEXT_APPS)) {
+    shelf_page += id == NEXT_APPS ? 1 : -1;
+    return;
+  }
+  if ((page == NOTES || writing_text()) && id >= NOTE_NEW && id < RECORD_EDIT) {
+    if (id == NOTE_FIND) {
+      show_panel(SEARCH, false);
+      notes_search = true;
+      build_index();
+      return;
+    }
+    notebook_action(id);
+    return;
+  }
+  if (!edit && id >= RECORD_EDIT && id <= ERASE_EVENT) {
+    record_action(id);
+    return;
+  }
+  if (page == FREEFORM && id >= STROKE && id < BOARD_TAB + 3) {
+    board_action(id);
+    return;
+  }
+  if ((page == TIPS || page == GAMES || page == SHORTCUTS) && id >= ADD_GAME &&
+      id <= SHORTCUT_CLOSE) {
+    collection_action(id);
+    return;
+  }
+  if (page == CODEX && ((id >= NEW_CHAT && id < PICK_CHAT + 5) ||
+                        (id >= MODEL_MENU && id < CHAT_MAX))) {
     chat_action(id);
     return;
   }
-  if (page==SETTINGS && !edit && id>=RF_REFRESH && id<RF_CHOOSE+RF_LIMIT) {
+  if (page == SETTINGS && !edit) {
+    if (id == SET_SEARCH) {
+      show_panel(SEARCH, false);
+      settings_search = true;
+      build_index();
+      return;
+    }
+    if (id == OPEN_MODEL || id == OPEN_ACCOUNT || id == GO_SETUP ||
+        id == GO_SYSTEM) {
+      go(CODEX);
+      chat_action(id == OPEN_MODEL     ? MODEL_MENU
+                  : id == OPEN_ACCOUNT ? SHOW_ACCOUNT
+                  : id == GO_SETUP     ? SHOW_SETUP
+                                       : START_BUILD);
+      return;
+    }
+    if (id == REDUCED && low_power) {
+      message("Turn off Low Power Mode first in Battery.");
+      return;
+    }
+    if (preference_action(id))
+      return;
+  }
+  if (page == SETTINGS && !edit && id >= RF_REFRESH &&
+      id < RF_CHOOSE + RF_LIMIT) {
     rf_action(id);
+    return;
+  }
+  if ((page == FILES || page == BOOKS) && id >= DOC_PLACE &&
+      id < DOC_CHOOSE + 1024) {
+    file_action(id);
+    return;
+  }
+  if ((page == MUSIC || page == MEMOS) && id >= AUDIO_TOGGLE &&
+      id < AUDIO_ITEM + 512) {
+    sound_action(id);
+    return;
+  }
+  if (id >= LENS && id < PICTURE_ITEM + 20) {
+    media_action(id);
     return;
   }
   if (id == KBD && H < 680) {
     launch("mini-hide-keyboard", NULL);
     return;
   }
-  if(id>=MODE_LIGHT && id<=KEYS_DARK){
-    bool keys=id>=KEYS_FOLLOW;
-    if(store(keys?"keyboard-theme":"appearance",fmt("%d",id-(keys?KEYS_FOLLOW:MODE_LIGHT))))prefs();
+  if (id >= MODE_LIGHT && id <= KEYS_DARK) {
+    bool keys = id >= KEYS_FOLLOW;
+    if (store(keys ? "keyboard-theme" : "appearance",
+              fmt("%d", id - (keys ? KEYS_FOLLOW : MODE_LIGHT))))
+      prefs();
     return;
   }
   if (edit) {
     if (id >= EDIT && id < K_LAST)
       edit_key(id - EDIT);
     if (id == SAVE) {
-      if(edit==PASSWORD)join_password();
-      else commit_edit();
+      if (edit == PASSWORD)
+        join_password();
+      else
+        commit_edit();
     }
-    if (id == CANCEL) cancel_edit();
+    if (id == CANCEL)
+      cancel_edit();
     if (id == HOME)
       go(HOME);
     return;
@@ -594,11 +987,11 @@ static void action(int id) {
   if (id < 0)
     return;
   if (id >= OPTION && id <= OPTION + APPS) {
-    if (!offline)
-      tick();
-    section = id - OPTION;
-    if (section==WIFI || section==BT) rf_open(section==BT);
-    pending_desktop = -1;
+    settings_section(id - OPTION);
+    return;
+  }
+  if (page == CALC && id >= SCI && id < SCI + 10) {
+    scientific(id);
     return;
   }
   if (id >= KEY && id <= KEY + 18) {
@@ -609,8 +1002,8 @@ static void action(int id) {
     selected = id - DAY;
     return;
   }
-  if (id >= BROWSE && id < BROWSE + 5) {
-    book = id - BROWSE;
+  if (id >= BROWSE && id < BROWSE + COUNT(notes)) {
+    select_note(id - BROWSE);
     return;
   }
   if (id >= PRICE && id < PRICE + 6) {
@@ -648,6 +1041,9 @@ static void action(int id) {
   case POWER_OFF:
     launch("shutdown-menu", NULL);
     break;
+  case MAPS:
+    open_browser("maps");
+    break;
   case WEB:
     open_browser(NULL);
     break;
@@ -656,7 +1052,7 @@ static void action(int id) {
     game_tab = id == GAMETAB;
     break;
   case FILES:
-    launch("pcmanfm", NULL);
+    go(FILES);
     break;
   case TERMINAL:
     launch("foot", NULL);
@@ -664,15 +1060,17 @@ static void action(int id) {
   case SEARCH:
   case CONTROL:
   case KBD:
-    show_panel(id==KBD?SYSTEM_KEYS:id,false);
+    show_panel(id == KBD ? SYSTEM_KEYS : id, false);
     break;
   case WIFI:
   case BT:
-    section=id;
+    section = id;
     go(SETTINGS);
-    rf_open(id==BT);
+    rf_open(id == BT);
     break;
-  case DISMISS: go(HOME); break;
+  case DISMISS:
+    go(HOME);
+    break;
   case ROTATE:
     launch("rotation-lock", "toggle");
     rot = !rot;
@@ -728,6 +1126,7 @@ static void action(int id) {
       watch_at = ms();
     break;
   case RESET:
+    clock_app.lap_count = 0;
     elapsed = watch_at = 0;
     break;
   case UP:
@@ -748,6 +1147,10 @@ static void action(int id) {
   case CHECK:
   case RESUME:
   case PROJECT:
+    if (id == PROJECT) {
+      go(FILES);
+      return;
+    }
     if (id != PROJECT && !codex_ok) {
       message("Install Codex CLI first.");
       break;
@@ -765,7 +1168,8 @@ static void action(int id) {
   }
 }
 static void draw_start(cairo_surface_t *surface) {
-  if(!edit && key_cache.surface)clear_keyboard();
+  if (!edit && key_cache.surface)
+    clear_keyboard();
   g = cairo_create(surface);
   cairo_set_line_cap(g, CAIRO_LINE_CAP_ROUND);
   cairo_set_line_join(g, CAIRO_LINE_JOIN_ROUND);
@@ -774,38 +1178,80 @@ static void draw_start(cairo_surface_t *surface) {
   pango_layout_set_single_paragraph_mode(layout, true);
   nh = 0;
 }
-static void draw_end(void){
+static void draw_end(void) {
   pango_font_description_free(font);
   g_object_unref(layout);
   cairo_destroy(g);
- }
+}
 static void draw(cairo_surface_t *surface) {
   draw_start(surface);
   nh = 0;
   dirty = refreshing = false;
-  if (panel || page==CONTROL || page==SEARCH) {
-    int kind=panel?panel:page;
-    if (panel && page==HOME) { home_screen(); nh=0; }
-    else silk(g,W,H,.18);
-    backdrop(g,W,H,kind);
-    layer_paint=true;
-    if(kind==CONTROL)control();
-    if(kind==SEARCH)spotlight();
-    if(kind!=CONTROL && !hide_keys)keypad();
-    layer_paint=false;
+  if (panel || page == CONTROL || page == SEARCH) {
+    int kind = panel ? panel : page;
+    if (panel && page == HOME) {
+      home_screen();
+      nh = 0;
+    } else
+      silk(g, W, H, .18);
+    backdrop(g, W, H, kind);
+    layer_paint = true;
+    if (kind == CONTROL)
+      control();
+    if (kind == SEARCH)
+      spotlight();
+    if (kind != CONTROL && !hide_keys)
+      keypad();
+    layer_paint = false;
   } else if (H < 680) {
     silk(g, W, H, .4);
     txt(W / 2., H / 2. - 51, 26, 620, WHITE, C, W - 50, "Cascadia");
     button(KBD, W / 2. - 121, H / 2., 242, 55, WHITE, BLUE, "Hide keyboard");
   } else if (edit == CODEX)
     chat_view();
-  else if (edit==PASSWORD) password_screen();
+  else if (edit == PASSWORD)
+    password_screen();
   else if (edit)
     editor();
   else
     switch (page) {
     case HOME:
       home_screen();
+      break;
+    case FREEFORM:
+      board_view();
+      break;
+    case GAMES:
+      games_view();
+      break;
+    case TIPS:
+      tips_view();
+      break;
+    case SHORTCUTS:
+      shortcuts_view();
+      break;
+    case WEATHER:
+      weather_view();
+      break;
+    case BOOKS:
+    case FILES:
+      files_view();
+      break;
+    case MUSIC:
+    case MEMOS:
+      sound_view();
+      break;
+    case REMINDERS:
+    case CONTACTS:
+    case JOURNAL:
+      record_view();
+      break;
+    case CAMERA:
+    case MAGNIFIER:
+      camera_view();
+      break;
+    case PHOTOS:
+      album_view();
       break;
     case MY_APPS:
       shelf();
@@ -847,16 +1293,22 @@ static void draw(cairo_surface_t *surface) {
       home_screen();
       break;
     }
-  if (pressed >= 0 && !(pressed>=EDIT && pressed<K_LAST) && !(page == HOME && desk.held >= 0) && pressed != TOUCH && pressed != BRIGHT) {
+  if (pressed >= 0 && !menu_choice(pressed) &&
+      !(pressed >= EDIT && pressed < K_LAST) &&
+      !(page == HOME && desk.held >= 0) && pressed != TOUCH &&
+      pressed != STROKE && pressed != BRIGHT) {
     for (int i = nh - 1; i >= 0; --i) {
       struct Hit h = hits[i];
       if (h.id == pressed && press_x >= h.x && press_x < h.x + h.w &&
           press_y >= h.y && press_y < h.y + h.h) {
-        box(h.x + 3, h.y + 3, h.w - 6, h.h - 6, MIN(25,h.h*.41), dark?0xe2ebff:0x142243, .09);
+        box(h.x + 3, h.y + 3, h.w - 6, h.h - 6, MIN(25, h.h * .41),
+            dark ? 0xe2ebff : 0x142243, .09);
         break;
       }
     }
   }
+  if (clock_app.ringing && !panel && !device.key && !edit)
+    clock_alert();
   if (key_focus >= 0 && key_focus < nh) {
     struct Hit h = hits[key_focus];
     path(h.x, h.y, h.w, h.h, 14);
@@ -865,7 +1317,7 @@ static void draw(cairo_surface_t *surface) {
     cairo_stroke(g);
   }
   if (*notice && ms() < toast_until) {
-    int y = H - (edit ? keyboard_height()+68 : 93);
+    int y = H - (edit ? keyboard_height() + 68 : 93);
     box(W / 2 - 218, y, 436, 54, 27, INK, .96);
     txt(W / 2, y + 27, 16, 560, WHITE, C, 403, notice);
   }
@@ -875,36 +1327,95 @@ static void draw(cairo_surface_t *surface) {
 #include "preview.h"
 static int64_t erase_at;
 static bool erased;
-static void repeat_erase(int64_t now){
-  if(!erase_at || now<erase_at)return;
-  if(locked || pressed!=EDIT+31 || (covered && !panel)){erase_at=0;return;}
-  if(panel==SYSTEM_KEYS)external_key(EDIT+31,false);
-  else if(edit)edit_key(31);
-  erased=true;erase_at=now+78;dirty=true;
+static void repeat_erase(int64_t now) {
+  if (!erase_at || now < erase_at)
+    return;
+  if (locked || pressed != EDIT + 31 || (covered && !panel)) {
+    erase_at = 0;
+    return;
+  }
+  if (panel == SYSTEM_KEYS)
+    external_key(EDIT + 31, false);
+  else if (edit)
+    edit_key(31);
+  erased = true;
+  erase_at = now + 78;
+  dirty = true;
 }
 static void begin(double x, double y) {
   stop_tour();
   press_x = x;
   press_y = y;
   pressed = at(x, y);
-  erased=false;erase_at=pressed==EDIT+31?ms()+410:0;
+  erased = false;
+  erase_at = pressed == EDIT + 31 ? ms() + 410 : 0;
   key_focus = -1;
-  if (panel) { panel_down(); return; }
-  if (page == HOME && H >= 680)
+  if (panel) {
+    panel_down();
+    return;
+  }
+  note.dragging = false;
+  note.origin = note.scroll;
+  start_rail(y, ms());
+  if (page == SETTINGS && !edit && menu_choice(pressed))
+    return;
+  if (pressed == VOL_SLIDER)
+    volume_at(x, false);
+  chat_scrolling = false;
+  if (page == CODEX && !chat.view && !device.key && y >= conversation_y &&
+      y < conversation_bottom)
+    scroll_origin = chat.offset;
+
+  if (page == HOME && H >= 680 && !clock_app.ringing && !desk.gallery &&
+      !(pressed >= WIDGET_REMOVE && pressed < WIDGET_REMOVE + WIDGET_COUNT))
     home_down(x, y, ms());
   if (pressed == BRIGHT)
     set_brightness(x);
+  if (pressed == STROKE)
+    board_point(x, y, true);
   if (pressed == TOUCH)
     extra(SKETCH - CONVERT, TOUCH, x, y);
   dirty = true;
 }
 static void motion(double x, double y) {
-  if(erase_at && at(x,y)!=EDIT+31)erase_at=0;
-  if(panel || edge_pending){panel_move(x,y);return;}
-  if (desk.tracking && page==HOME && !desk.arranging && !desk.swipe &&
-      y-press_y>20 && y-press_y>fabs(x-press_x)*1.3) {
-    show_panel(press_y<18?CONTROL:SEARCH,true);
-    panel_move(x,y);
+  if (erase_at && at(x, y) != EDIT + 31)
+    erase_at = 0;
+  if (panel || edge_pending) {
+    panel_move(x, y);
+    return;
+  }
+  if (page == NOTES && !edit && press_x > notes_side() && press_y > 104 &&
+      press_y < H - 54 && (note.dragging || fabs(y - press_y) > 9)) {
+    pressed = -1;
+    note.dragging = true;
+    note.scroll = CLAMP(note.origin + (int)(press_y - y), 0, note.max_scroll);
+    dirty = true;
+    return;
+  }
+  if (pressed == VOL_SLIDER) {
+    volume_at(x, false);
+    return;
+  }
+  if (page == SETTINGS && !edit && press_x < side_width() && press_y >= 145 &&
+      (settings_drag || fabs(y - press_y) > 9)) {
+    move_rail(y, ms());
+    return;
+  }
+  if (page == CODEX && !chat.view && !device.key && chat.max_offset &&
+      press_y >= conversation_y && press_y < conversation_bottom &&
+      (chat_scrolling || fabs(y - press_y) > 8)) {
+    pressed = -1;
+    chat_scrolling = true;
+    chat.offset = CLAMP(scroll_origin + (int)(press_y - y), 0, chat.max_offset);
+    chat.follow = chat.offset >= chat.max_offset;
+    dirty = true;
+    return;
+  }
+  if (desk.tracking && page == HOME && !no_search_gesture && !desk.arranging &&
+      !desk.swipe && y - press_y > 20 &&
+      y - press_y > fabs(x - press_x) * 1.3) {
+    show_panel(press_y < 18 ? CONTROL : SEARCH, true);
+    panel_move(x, y);
     return;
   }
   if (desk.tracking && page == HOME)
@@ -913,18 +1424,52 @@ static void motion(double x, double y) {
     set_brightness(x);
     dirty = true;
   }
+  if (pressed == STROKE)
+    board_point(x, y, false);
   if (pressed == TOUCH) {
     extra(SKETCH - CONVERT, MOVE, x, y);
     dirty = true;
   }
 }
 static void end(double x, double y, bool cancel) {
-  erase_at=0;
-  if(erased){cancel=true;erased=false;dirty=true;}
-  if(panel || edge_pending){panel_end(x,y,cancel);return;}
+  erase_at = 0;
+  if (erased) {
+    cancel = true;
+    erased = false;
+    dirty = true;
+  }
+  if (panel || edge_pending) {
+    panel_end(x, y, cancel);
+    return;
+  }
   int a = pressed;
   pressed = -1;
-  if(!cancel && edit && flick_key(a,x,y))return;
+  if (a == STROKE) {
+    finish_stroke(cancel);
+    return;
+  }
+  if (note.dragging) {
+    note.dragging = false;
+    return;
+  }
+  if (settings_drag) {
+    end_rail(cancel, ms());
+    return;
+  }
+  if (a == VOL_SLIDER) {
+    if (!cancel)
+      volume_at(x, true);
+    else
+      volume = read_volume();
+    dirty = true;
+    return;
+  }
+  if (chat_scrolling) {
+    chat_scrolling = false;
+    return;
+  }
+  if (!cancel && edit && flick_key(a, x, y))
+    return;
   if (home_up(x, y, cancel, ms())) {
     dirty = true;
     return;
@@ -937,6 +1482,16 @@ static void end(double x, double y, bool cancel) {
     go(HOME);
     return;
   }
+  if ((page == BOOKS || page == FILES) && files.text &&
+      fabs(press_y - y) > 37) {
+    files.scroll += press_y - y;
+    return;
+  }
+  if (page == PHOTOS && fabs(x - press_x) > 62 &&
+      fabs(x - press_x) > 1.4 * fabs(y - press_y)) {
+    media_action(x < press_x ? PICTURE_NEXT : PICTURE_PREV);
+    return;
+  }
   if (a == TOUCH) {
     extra(SKETCH - CONVERT, RELEASE, x, y);
     return;
@@ -947,13 +1502,29 @@ static void end(double x, double y, bool cancel) {
 static void keypress(xkb_keysym_t sym, const char *s) {
   stop_tour();
   dirty = true;
-  if(panel && sym==XKB_KEY_Escape){dismiss_panel();return;}
-  if(panel && panel!=SEARCH)return;
+  if (panel && sym == XKB_KEY_Escape) {
+    dismiss_panel();
+    return;
+  }
+  if (panel && panel != SEARCH)
+    return;
   if (!panel && page == HOME && (sym == XKB_KEY_Left || sym == XKB_KEY_Right)) {
     turn_page(desk.sheet + (sym == XKB_KEY_Right ? 1 : -1), ms());
     return;
   }
   if (sym == XKB_KEY_Escape) {
+    if (page == CODEX && chat.view && !edit) {
+      chat_action(SHOW_CHAT);
+      return;
+    }
+    if (desk.gallery) {
+      desk.gallery = 0;
+      return;
+    }
+    if (desk.arranging) {
+      home_cancel();
+      return;
+    }
     if (edit)
       cancel_edit();
     else
@@ -970,11 +1541,16 @@ static void keypress(xkb_keysym_t sym, const char *s) {
     return;
   }
   if (edit) {
-    if (sym == XKB_KEY_BackSpace)
+    if (writing_text() && (sym == XKB_KEY_Left || sym == XKB_KEY_Right))
+      notebook_action(sym == XKB_KEY_Left ? NOTE_LEFT : NOTE_RIGHT);
+    else if (sym == XKB_KEY_BackSpace)
       edit_key(31);
     else if (sym == XKB_KEY_Return)
       edit_key(34);
-    else if (*s && (unsigned char)*s >= 32) { remember_key();add(s); }
+    else if (*s && (unsigned char)*s >= 32) {
+      remember_key();
+      add(s);
+    }
     return;
   }
   if (page == CALC) {
@@ -994,9 +1570,12 @@ static void keypress(xkb_keysym_t sym, const char *s) {
   }
 }
 static int lookup(const char *s) {
-  if(!strcmp(s,"keyboard"))return SYSTEM_KEYS;
-  if(!strcmp(s,"show-keyboard"))return SHOW_KEYS;
-  if(!strcmp(s,"hide-keyboard"))return HIDE_KEYS;
+  if (!strcmp(s, "keyboard"))
+    return SYSTEM_KEYS;
+  if (!strcmp(s, "show-keyboard"))
+    return SHOW_KEYS;
+  if (!strcmp(s, "hide-keyboard"))
+    return HIDE_KEYS;
   for (int i = 0; i < COUNT(ids); i++)
     if (!strcmp(ids[i], s))
       return i;
@@ -1012,8 +1591,11 @@ int main(int argc, char **argv) {
   umask(0077);
   signal(SIGPIPE, SIG_IGN);
   if (!offline && argc > 1)
-    return send_request(!strcmp(argv[1], "motion") ? PREVIEW_MOTION : lookup(argv[1]));
+    return send_request(!strcmp(argv[1], "motion") ? PREVIEW_MOTION
+                                                   : lookup(argv[1]));
   inter();
+  load_model_choice();
+  load_weather();
   prefs();
   tick();
   if (!offline)
@@ -1024,10 +1606,13 @@ int main(int argc, char **argv) {
   H = atoi(argv[4]);
   if (W < 640 || H < 480 || W > 2048 || H > 2048)
     return 3;
-  int dest=lookup(argv[2]);
-  if(dest==SEARCH || dest==CONTROL || dest==SYSTEM_KEYS)show_panel(dest,false);
-  else if(dest==WIFI || dest==BT)action(dest);
-  else go(dest);
+  int dest = lookup(argv[2]);
+  if (dest == SEARCH || dest == CONTROL || dest == SYSTEM_KEYS)
+    show_panel(dest, false);
+  else if (dest == WIFI || dest == BT)
+    action(dest);
+  else
+    go(dest);
   cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);
   draw(s);
   for (int i = 6; i < argc; i++) {
@@ -1041,9 +1626,22 @@ int main(int argc, char **argv) {
       add(argv[i] + 5);
     else if (!strncmp(argv[i], "show=", 5))
       go(lookup(argv[i] + 5));
-    else if (!strcmp(argv[i], "settle"))
+    else if (!strcmp(argv[i], "settle")) {
       toast_until = 0;
-    else if (!strcmp(argv[i], "list")) {
+      home_advance(ms() + 2000);
+    } else if (!strcmp(argv[i], "status")) {
+      cairo_surface_t *full =
+          cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H + STATUS_HEIGHT);
+      draw_start(full);
+      status_paint(W, STATUS_HEIGHT);
+      cairo_set_source_surface(g, s, 0, STATUS_HEIGHT);
+      cairo_rectangle(g, 0, STATUS_HEIGHT, W, H);
+      cairo_fill(g);
+      draw_end();
+      cairo_surface_destroy(s);
+      s = full;
+      break;
+    } else if (!strcmp(argv[i], "list")) {
       for (int j = 0; j < nh; j++)
         printf("%d %g %g\n", hits[j].id, hits[j].x + hits[j].w / 2,
                hits[j].y + hits[j].h / 2);

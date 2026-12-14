@@ -1,87 +1,131 @@
-// Only the moving parts are composited at frame rate. The three widgets and
-// silk wallpaper share one opaque image. Labels stay still during the wiggle.
+// The wallpaper and dock are static during a swipe. Cache tile faces and
+// text separately so edit motion never calls a text or image decoder.
+struct stamp {
+  cairo_surface_t *icon, *label;
+  int w, h;
+};
 static struct {
   cairo_surface_t *plate, *soft;
-  struct Hit widgets[3];
-  struct {
-    cairo_surface_t *icon, *label;
-    int size;
-  } art[COUNT(names)];
-  int width, height, day, minute, capacity;
-  bool dim, dark, charging;
+  struct stamp art[MAX_SLOTS];
+  int width, height, version, style, minute, day, capacity, widgets;
+  bool charging, connected;
 } cache;
 static void discard(cairo_surface_t **p) {
   if (*p)
     cairo_surface_destroy(*p);
   *p = NULL;
 }
-static void forget_home(void) {
-  discard(&cache.plate);
-  discard(&cache.soft);
+static void discard_art(void) {
   for (int i = 0; i < COUNT(cache.art); i++) {
     discard(&cache.art[i].icon);
     discard(&cache.art[i].label);
   }
 }
-static int dock_y(void) { return H - (H > W ? 146 : 128); }
-static int grid_top(void) {
-  return ceil(H * (H > W ? .088 : .065) + CLAMP(H * .217, 130, 181));
+static void forget_home(void) {
+  discard(&cache.plate);
+  discard(&cache.soft);
+  discard_art();
+}
+static int home_style(void) {
+  return dark | (dim << 1) | (big_icons << 2) | (icon_mode << 3) |
+         (tint_index << 6) | (wallpaper << 9) | (opaque_glass << 11) |
+         (bold_type << 12) | (contrast << 13) | (large_type << 14) |
+         (twelve_hour << 15) | (low_power << 16) | (hide_search << 17) |
+         (private_notes << 18) | (monday_start << 19);
+}
+static int dock_y(void) { return H - (H > W ? 122 : 115); }
+static int grid_top(void) { return H > W ? 24 : 10; }
+static int grid_columns(void) { return H > W ? 4 : 6; }
+static double col_pitch(void) {
+  return MIN((W - (H > W ? 52 : 58)) / (double)grid_columns(), 185.);
+}
+static double row_pitch(void) {
+  return (dock_y() - grid_top() - 61.) / (PER_PAGE / grid_columns());
+}
+static int icon_size(void) {
+  return 2 * (CLAMP((int)MIN(col_pitch() * .62,
+                             row_pitch() - (big_icons ? 16 : 39)),
+                    48, big_icons ? 86 : 72) /
+              2);
 }
 static void place_tiles(void) {
-  int span = MIN(888, W - 72), dy = dock_y(), top = grid_top(),
-      space = dy - top - 80;
+  int cols = grid_columns();
+  double dx = col_pitch(), dy = row_pitch(), left = (W - dx * cols) / 2;
   for (int i = 0; i < slot_count; i++) {
-    struct slot *s = &slots[i];
+    struct slot *s = slots + i;
     if (i < DOCK) {
       s->sheet = -1;
-      s->size = 70;
-      s->x = round(W * .5 + (i - 2) * (MIN(W - 64, 558) - 34) / 5.);
-      s->y = dy + 52;
+      s->size = s->w = s->h = big_icons ? 75 : 68;
+      s->x = round(W * .5 + (i - 2) * MIN((W - 84.) / 5, 94.));
+      s->y = dock_y() + 48;
       continue;
     }
-    s->sheet = i >= DOCK + FIRST_PAGE;
-    int j = i - DOCK - s->sheet * FIRST_PAGE;
-    int n = s->sheet ? slot_count - DOCK - FIRST_PAGE : FIRST_PAGE;
-    int cols = H > W ? 3 : (n <= 6 ? n : (n + 1) / 2),
-        rows = (n + cols - 1) / cols;
-    int count = MIN(cols, n - (j / cols) * cols);
-    int gap = MIN(space / rows, H > W ? 194 : 154);
-    s->x = round(W * .5 + (j % cols - (count - 1) * .5) * span / cols);
-    s->y = round(top + space * .49 + (j / cols - (rows - 1) * .5) * gap - 11);
-    s->size = CLAMP(gap - 40, 54, H > W ? 80 : 76);
+    s->sheet = s->cell / PER_PAGE;
+    int cell = s->cell % PER_PAGE, group = cell / 4;
+    int col = 2 * (group % (cols / 2)) + cell % 2;
+    int row = 2 * (group / (cols / 2)) + (cell % 4) / 2;
+    bool large = wide_slot(s);
+    double center = large ? 1 : .5;
+    s->size = icon_size();
+    s->w = large ? 2 * MIN(136, round((dx + s->size + 4) / 2)) : s->size;
+    s->h = large ? 2 * MIN(113, round((dy + s->size + 3) / 2)) : s->size;
+    s->x = round(left + (col + center) * dx);
+    s->y = round(grid_top() + (row + center) * dy - (big_icons ? 0 : 11));
   }
+}
+static int drop_cell(double x, double y, bool wide) {
+  double dx = col_pitch(), dy = row_pitch();
+  int cols = grid_columns();
+  int col = floor((x - (W - dx * cols) / 2) / dx),
+      row = floor((y - grid_top()) / dy);
+  if (row < 0 || row >= PER_PAGE / cols || col < 0 || col >= cols || x < 16 ||
+      x > W - 16)
+    return -1;
+  int c = cell_for(row * cols + col, cols);
+  return desk.sheet * PER_PAGE + (wide ? c / 4 * 4 : c);
+}
+static void paint_home_wall(void) {
+  cairo_save(g);
+  cairo_translate(g, 0, -40);
+  wallpaper_paint(g, W, H + 40, wallpaper, dark, dim || low_power);
+  cairo_restore(g);
 }
 static void init_home(void) {
   arrange_apps();
   place_tiles();
   int minute = tm.tm_hour * 60 + tm.tm_min;
-  if (!cache.plate || cache.width != W || cache.height != H ||
-      cache.dark != dark || cache.dim != dim || cache.capacity != capacity ||
-      cache.charging != charging || cache.day != tm.tm_yday ||
-      cache.minute != minute) {
-    discard(&cache.plate);
-    discard(&cache.art[CLOCK].icon);
-    discard(&cache.art[CALENDAR].icon);
+  int style = home_style();
+  if (cache.width != W || cache.height != H || cache.style != style) {
+    forget_home();
     cache.width = W;
     cache.height = H;
-    cache.dim = dim;
-    cache.dark = dark;
+    cache.style = style;
+  }
+  if (cache.version != layout_generation) {
+    discard_art();
+    cache.version = layout_generation;
+  }
+  if (cache.widgets != widget_generation || cache.minute != minute ||
+      cache.day != tm.tm_yday || cache.capacity != capacity ||
+      cache.charging != charging || cache.connected != connected) {
+    for (int i = 0; i < slot_count; i++)
+      if (slots[i].id == CLOCK || slots[i].id == CALENDAR ||
+          is_widget(slots[i].id))
+        discard(&cache.art[i].icon);
+    cache.widgets = widget_generation;
     cache.minute = minute;
     cache.day = tm.tm_yday;
     cache.capacity = capacity;
     cache.charging = charging;
+    cache.connected = connected;
+  }
+  if (!cache.plate) {
     cache.plate = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);
     cairo_t *parent = g;
-    int active = pressed;
-    pressed = -1;
     g = cairo_create(cache.plate);
-    cairo_set_line_cap(g, CAIRO_LINE_CAP_ROUND);
-    cairo_set_line_join(g, CAIRO_LINE_JOIN_ROUND);
-    home_widgets();
-    memcpy(cache.widgets, hits, sizeof cache.widgets);
-    double dw = MIN(W - 64, 558);
-    glass((W - dw) * .5, dock_y(), dw, 105, 34, .54);
-    glass(W * .5 - 117, dock_y() - 68, 94, 39, 20, .34);
+    paint_home_wall();
+    double dw = MIN(W - 64, 5 * 94 + 16);
+    glass((W - dw) * .5, dock_y(), dw, 96, 34, dark ? .27 : .56);
     cairo_destroy(g);
     // Average small groups once per wallpaper/clock update. The GPU path
     // releases the large plate after uploading, keeping only this thumbnail.
@@ -110,110 +154,156 @@ static void init_home(void) {
       cairo_surface_mark_dirty(cache.soft);
     }
     g = parent;
-    pressed = active;
   }
-  memcpy(hits, cache.widgets, sizeof cache.widgets);
-  nh = COUNT(cache.widgets);
 }
-static void sprite(struct slot s, double x, double y, double angle,
-                   double scale, bool label) {
-  if (x < -85 || x > W + 85)
-    return;
-  int id = s.id;
+static const char *slot_title(int id) {
+  return is_widget(id) ? widget_names[id - WIDGET] : app_title(id);
+}
+enum { LABEL_W = 152, LABEL_H = 30, CHROME_H = 60 };
+static void face_art(int i, double x, double y) {
+  struct slot *s = slots + i;
+  if (is_widget(s->id))
+    widget_face(s->id, x - s->w * .5, y - s->h * .5, s->w, s->h, s->small);
+  else
+    icon(s->id, x, y, s->size);
+}
+static void name_art(int i, double x, double y) {
+  bool prev = fixed_art;
+  fixed_art = true;
+  double w = MIN(col_pitch() - 5, LABEL_W - 4);
+  const char *s = slot_title(slots[i].id);
+  for (int k = -1; k <= 1; k++)
+    txt(x + k * .65, y + 1, 14.5, 580, 0x14234b, C, w, s);
+  txt(x, y, 14.5, 580, WHITE, C, w, s);
+  fixed_art = prev;
+}
+static void remove_art(double x, double y) {
+  dot(x, y + 1, 13, 0x060613, .25);
+  dot(x, y, 13, dark ? 0x54545b : 0xf3f4f8, .99);
+  line(x - 5, y, x + 5, y, 2.3, lettering(INK), 1);
+}
+static void sprite(int i, double x, double y, double angle, double scale,
+                   bool label) {
+  struct slot s = slots[i];
+  struct stamp *a = &cache.art[i];
   cairo_t *parent = g;
-  if (!cache.art[id].icon || cache.art[id].size != s.size) {
-    discard(&cache.art[id].icon);
-    cache.art[id].size = s.size;
-    cache.art[id].icon =
-        cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 96, 96);
-    g = cairo_create(cache.art[id].icon);
+  int w = s.w + 12, h = s.h + 12;
+  if (!a->icon || a->w != w || a->h != h) {
+    discard(&a->icon);
+    a->w = w;
+    a->h = h;
+    a->icon = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    g = cairo_create(a->icon);
     cairo_set_line_cap(g, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(g, CAIRO_LINE_JOIN_ROUND);
-    icon(id, 48, 48, s.size);
+    face_art(i, w * .5, h * .5);
     cairo_destroy(g);
     g = parent;
   }
-  if (label && !cache.art[id].label) {
-    cache.art[id].label =
-        cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 144, 32);
-    g = cairo_create(cache.art[id].label);
-    for (int j = -1; j <= 1; j++)
-      txt(72 + j, 17, 15, 610, 0x151332, C, 138, names[id]);
-    txt(72, 16, 15, 610, WHITE, C, 138, names[id]);
-    cairo_destroy(g);
-    g = parent;
+  if (label && !big_icons) {
+    if (!a->label) {
+      a->label =
+          cairo_image_surface_create(CAIRO_FORMAT_ARGB32, LABEL_W, LABEL_H);
+      g = cairo_create(a->label);
+      name_art(i, LABEL_W / 2, LABEL_H / 2);
+      cairo_destroy(g);
+      g = parent;
+    }
+    cairo_set_source_surface(g, a->label, round(x) - LABEL_W / 2,
+                             round(y) + s.h / 2 + 1);
+    cairo_rectangle(g, round(x) - LABEL_W / 2, round(y) + s.h / 2 + 1, LABEL_W,
+                    LABEL_H);
+    cairo_fill(g);
   }
   cairo_save(g);
   cairo_translate(g, round(x), round(y));
-  if (label) {
-    cairo_set_source_surface(g, cache.art[id].label, -72, s.size / 2 + 3);
-    cairo_rectangle(g, -72, s.size / 2 + 3, 144, 32);
-    cairo_fill(g);
-  }
-  // Clip the axis-aligned destination before transforming the pattern.
-  // Rotating the clip itself creates an antialiased mask for every tile.
-  int r = s.size / 2 + 6;
-  if (scale > 1)
-    r = 54;
-  cairo_rectangle(g, -r, -r, 2 * r, 2 * r);
+  cairo_rectangle(g, -w * .58, -h * .58, w * 1.16, h * 1.16);
   cairo_clip(g);
   if (angle)
     cairo_rotate(g, angle);
   if (scale != 1)
     cairo_scale(g, scale, scale);
-  cairo_set_source_surface(g, cache.art[id].icon, -48, -48);
+  cairo_set_source_surface(g, a->icon, -w * .5, -h * .5);
   if (angle || scale != 1)
     cairo_pattern_set_filter(cairo_get_source(g), CAIRO_FILTER_FAST);
   cairo_paint(g);
   cairo_restore(g);
 }
-static void page_control(void) {
-  double x = W * .5, sy = dock_y() - 49, t = CLAMP(desk.position, 0., 1.);
-  dot(x - 91, sy, 4, WHITE, .46);
-  dot(x - 49, sy, 4, WHITE, .46);
-  box(x - 100 + 42 * t, sy - 4, 18, 8, 4, WHITE, 1);
-  hit(PAGE_ONE, x - 117, sy - 23, 47, 46);
-  hit(PAGE_TWO, x - 70, sy - 23, 47, 46);
-  if (desk.arranging) {
-    button(FINISH_EDIT, x - 10, sy - 20, 127, 40, WHITE, BLUE, "Done");
-  } else {
-    glass(x - 10, sy - 19, 127, 38, 19, .39);
-    ring(x + 22, sy - 1, 6, 2, 1, WHITE, 1);
-    line(x + 26, sy + 3, x + 31, sy + 8, 2, WHITE, 1);
-    txt(x + 65, sy, 16, 580, WHITE, C, 90, "Search");
-    hit(SEARCH, x - 10, sy - 24, 127, 48);
+static void page_chrome(bool paint, bool arranging, int selected_sheet) {
+  int n = MIN(page_count, 7), first = CLAMP(desk.sheet - 3, 0, page_count - n);
+  double sy = dock_y() - 31, cx = W * .5;
+  double px = arranging || hide_search ? cx : cx - 62;
+  double step = MIN(29., (W - 400.) / n);
+  int span = round(n * step);
+  if (paint)
+    glass(px - span * .5 - 5, sy - 16, span + 10, 32, 16, .25);
+  for (int k = 0; k < n; k++) {
+    int p = first + k;
+    double x = px + (k - (n - 1) * .5) * step;
+    if (paint)
+      dot(x, sy, p == selected_sheet ? 4.1 : 3.6, WHITE,
+          p == selected_sheet ? 1 : .5);
+    hit(p < 2 ? PAGE_ONE + p : NEXT_SHEET + p, x - step * .5, sy - 22, step,
+        44);
+  }
+  if (arranging) {
+    if (paint) {
+      glass(33, sy - 21, 175, 42, 21, .43);
+      line(56, sy - 6, 56, sy + 6, 2, WHITE, 1);
+      line(50, sy, 62, sy, 2, WHITE, 1);
+      txt(129, sy, 16, 610, WHITE, C, 133, "Add Widget");
+      glass(W - 315, sy - 21, 151, 42, 21, .41);
+      txt(W - 239, sy, 16, 600, WHITE, C, 133, "Customize");
+      box(W - 151, sy - 21, 118, 42, 21, 0xf9f9fc, 1);
+      txt(W - 92, sy, 16, 660, 0x0769dd, C, 105, "Done");
+    }
+    hit(ADD_WIDGET, 33, sy - 24, 175, 48);
+    hit(CUSTOMIZE_HOME, W - 315, sy - 24, 151, 48);
+    hit(FINISH_EDIT, W - 151, sy - 24, 118, 48);
+  } else if (!hide_search) {
+    double x = px + span * .5 + 15;
+    if (paint) {
+      glass(x, sy - 17, 111, 34, 17, .36);
+      ring(x + 24, sy - 1, 5.5, 1.9, 1, WHITE, 1);
+      line(x + 28, sy + 3, x + 33, sy + 8, 1.9, WHITE, 1);
+      txt(x + 66, sy, 15, 580, WHITE, C, 70, "Search");
+    }
+    hit(SEARCH, x, sy - 22, 111, 44);
+  }
+}
+static void page_control(bool paint) {
+  page_chrome(paint, desk.arranging, desk.sheet);
+}
+static void register_slots(void) {
+  for (int i = 0; i < slot_count; i++) {
+    struct slot s = slots[i];
+    if (i >= DOCK && s.sheet != desk.sheet)
+      continue;
+    double dx = s.w / 2. + 8;
+    hit(s.id, s.x - dx, s.y - s.h * .5 - 6, 2 * dx,
+        s.h + (i < DOCK || big_icons ? 12 : 33));
+    if (desk.arranging && is_widget(s.id))
+      hit(WIDGET_REMOVE + s.id - WIDGET, s.x - s.w * .5 - 14,
+          s.y - s.h * .5 - 13, 39, 39);
   }
 }
 static double wiggle_angle(int i, int64_t now) {
   return .041 * sin((now % 60000) * (.0209 + (i % 3) * .00105) + i * 2.42);
 }
-// A steady edit frame changes only the icon squares. Keep the labels, clock,
-// wallpaper, page indicator and the Done button in both shared buffers.
 static void wiggle_frame(cairo_surface_t *image, int64_t now) {
   g = cairo_create(image);
   for (int i = 0; i < slot_count; i++) {
     struct slot s = slots[i];
-    if (s.sheet >= 0 && s.sheet != desk.sheet)
+    if ((s.sheet >= 0 && s.sheet != desk.sheet) || is_widget(s.id))
       continue;
     int r = s.size / 2 + 6;
     cairo_set_source_surface(g, cache.plate, 0, 0);
     cairo_rectangle(g, s.x - r, s.y - r, 2 * r, 2 * r);
     cairo_fill(g);
-    sprite(s, s.x, s.y, wiggle_angle(i, now), 1, false);
+    sprite(i, s.x, s.y, wiggle_angle(i, now), 1, false);
   }
   cairo_destroy(g);
   cairo_surface_flush(image);
-}
-static void register_slots(void) {
-  for (int i = 0; i < slot_count; i++) {
-    struct slot s = slots[i];
-    bool dock = i < DOCK;
-    if (dock || s.sheet == desk.sheet) {
-      double r = s.size * .68;
-      hit(s.id, s.x - r, s.y - s.size * .5 - 8, 2 * r,
-          s.size + (dock ? 16 : 42));
-    }
-  }
 }
 typedef void (*PaintTile)(int, double, double, double, double, bool);
 static void tile_positions(int64_t now, PaintTile render_tile) {
@@ -224,7 +314,7 @@ static void tile_positions(int64_t now, PaintTile render_tile) {
     struct slot s = slots[i];
     bool dock = i < DOCK;
     double x = s.x + (dock ? 0 : (s.sheet - desk.position) * W), y = s.y;
-    if (x < -85 || x > W + 85)
+    if (x < -s.w * .62 - 12 || x > W + s.w * .62 + 12)
       continue;
     double angle = 0, scale = 1;
     if (desk.entrance) {
@@ -235,7 +325,7 @@ static void tile_positions(int64_t now, PaintTile render_tile) {
       y += lift * (dock ? 94 : 67);
       scale = 1 - .12 * lift;
     } else if (desk.arranging && !reduce) {
-      angle = wiggle_angle(i, now);
+      angle = wiggle_angle(i, now) * (wide_slot(&s) ? .27 : .84);
     } else if (desk.held == i && !reduce) {
       double t = ease((now - desk.down + 18) / 115.);
       scale = 1 - .054 * t;
@@ -268,17 +358,23 @@ static void draw_tile(int i, double x, double y, double angle, double scale,
                       bool held) {
   struct slot s = slots[i];
   if (held || i == desk.target) {
-    double a = held ? s.size * 1.14 + 4 : s.size + 14;
-    box(x - a / 2, y - a / 2 + (held ? 8 : 0), a, a, a * .27,
+    double w = held ? s.w * 1.14 + 4 : s.w + 14,
+           h = held ? s.h * 1.14 + 4 : s.h + 14;
+    box(x - w / 2, y - h / 2 + (held ? 8 : 0), w, h, h * .24,
         held ? 0x0c0e31 : WHITE, held ? .33 : .45);
   }
-  sprite(s, x, y, angle, scale, !held && i >= DOCK);
+  sprite(i, x, y, angle, scale, !held && i >= DOCK);
+  if (is_widget(s.id) && desk.arranging && !held)
+    remove_art(x - s.w * .5 + 5, y - s.h * .5 + 6);
 }
+static void gallery_view(void);
 static void home_screen(void) {
   init_home();
   cairo_set_source_surface(g, cache.plate, 0, 0);
   cairo_paint(g);
-  page_control();
   register_slots();
+  page_control(true);
   tile_positions(ms(), draw_tile);
+  if (desk.gallery)
+    gallery_view();
 }

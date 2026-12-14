@@ -18,3 +18,5 @@ For a reading list, draw a bookmark with two contrasting pages. For a timer, use
     end
 
 Use vela-app check ID to inspect the icon and screen PNGs when shell commands are available. Check clipping, visual centering and contrast at dock size. For touch-only installs use vela_app create or update. The builder checks all three drawings before installing. Explain any remaining visual checks.
+
+Use ui.dark to draw a second version of the same silhouette on a near-black base with a bright accent. Leave highlights and labels legible at small size. The launcher adds the final corner mask and handles clear or tinted styles. Check the dark icon, portrait and landscape PNGs alongside the light ones. The desktop never runs app code to draw an icon.

@@ -1,5 +1,5 @@
 FROM alpine:3.24
-RUN apk add --no-cache build-base linux-headers gtk+3.0-dev libxkbcommon-dev curl-dev json-c-dev \
+RUN apk add --no-cache build-base linux-headers libjpeg-turbo-dev gtk+3.0-dev libxkbcommon-dev curl-dev json-c-dev \
     font-dejavu ca-certificates alsa-utils foot wayland-dev libgcc-static libcap-dev libcap-static bubblewrap \
     openssl-dev openssl-libs-static xz-dev xz-static bzip2-dev bzip2-static zlib-dev zlib-static
 ARG WEBKIT=yes

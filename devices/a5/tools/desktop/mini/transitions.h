@@ -53,7 +53,7 @@ static void prepare_transition(enum transition kind) {
   animation.x = CLAMP(launch_x, 42., W - 42.);
   animation.y = CLAMP(launch_y, 42., H - 42.);
   bool panel = visible.page == page && visible.editor == edit;
-  animation.left = panel && page == SETTINGS ? MIN(308, W * .33) + 7 : 0;
+  animation.left = panel && page == SETTINGS ? side_width() : 0;
   animation.top = !panel             ? 0
                   : page == STORE    ? 144
                   : page == CALENDAR ? 157
@@ -149,6 +149,24 @@ static enum transition choose_transition(struct scene target) {
 }
 static cairo_surface_t *steady[2];
 static bool present(cairo_surface_t *image, int64_t now) {
+  bool menu = rail.only && page == SETTINGS && visible.page == SETTINGS &&
+              !edit && !animation.kind && !clock_app.ringing && rail.image &&
+              last_image;
+  rail.only = false;
+  if (menu) {
+    g = cairo_create(image);
+    if (image != last_image) {
+      cairo_set_source_surface(g, last_image, 0, 0);
+      cairo_paint(g);
+    }
+    software_menu();
+    retarget_rail();
+    cairo_destroy(g);
+    cairo_surface_flush(image);
+    last_image = image;
+    dirty = false;
+    return false;
+  }
   bool wiggle = desk.arranging && !desk.tracking && !desk.settle &&
                 !desk.drop && !desk.entrance && home_moving() &&
                 !animation.kind;

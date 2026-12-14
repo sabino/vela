@@ -25,6 +25,7 @@ cp "$b/host/"*.pkg "$b/assets/"
 cp "$b/arm/"*.pkg "$b/arm/share/"
 "$m/arm-test.sh"
 tests/apps.sh
+tests/local-media.sh
 scripts/companion-build.sh
 scripts/touch-build.sh
 tests/integration.sh

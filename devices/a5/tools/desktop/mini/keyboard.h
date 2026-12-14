@@ -165,10 +165,11 @@ static void keycap(int id, double x, double y, double w, double h) {
     return;
   double cy = top + (h - 10) / 2, cx = x + w / 2;
   if (alpha) {
-    txt(cx, top + (h - 10) * .235, W >= 900 ? 14 : 12, 480,
-        dk ? 0xc4c5ca : 0x757a85, C, w - 8, legend(code, true));
-    txt(cx, top + (h - 10) * .638, W > 900 ? 26 : 23, 410, fg, C, w - 7,
-        legend(code, false));
+    if (!no_hints)
+      txt(cx, top + (h - 10) * .235, W >= 900 ? 14 : 12, 480,
+          dk ? 0xc4c5ca : 0x757a85, C, w - 8, legend(code, true));
+    txt(cx, top + (h - 10) * (no_hints ? .50 : .638), W > 900 ? 26 : 23, 410,
+        fg, C, w - 7, legend(code, false));
   } else if (id == EDIT + 32)
     txt(cx, cy, 18, 520, fg, C, w - 6, symbol ? "ABC" : ".?123");
   else if (id == EDIT + 34 && (edit == PASSWORD || edit == QUERY))
@@ -191,7 +192,7 @@ static void draw_keyboard(void) {
   int height = keyboard_height(), y = H - height;
   bool dk = dark_keys();
   key_paint = true;
-  have_keys = draw_plate("keys", key_style(), 0, y, W, height);
+  have_keys = !no_hints && draw_plate("keys", key_style(), 0, y, W, height);
   if (!have_keys) {
     grad(0, y, W, height, 0, dk ? 0x242527 : 0xdce0e9,
          dk ? 0x3c3d41 : 0xb8c0cd);

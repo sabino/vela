@@ -7,6 +7,17 @@
 #include "../devices/a5/tools/desktop/mini/mini.c"
 #undef main
 #include <assert.h>
+static void drive_offline(int task) {
+  begin_chat(task);
+  int64_t deadline = ms() + 40000;
+  while (chat.task && ms() < deadline) {
+    struct pollfd f[] = {{chat.out, POLLIN, 0},
+                         {chat.tx->len ? chat.in : -1, POLLOUT, 0}};
+    if (poll(f, 2, 100) > 0)
+      chat_io(f[0].revents, f[1].revents);
+  }
+  assert(!chat.task);
+}
 int main(int argc, char **argv) {
   assert(geteuid() != 0);
   signal(SIGPIPE, SIG_IGN);
@@ -19,6 +30,19 @@ int main(int argc, char **argv) {
   bool live_test = argc > 1 && !strcmp(argv[1], "voice");
   strcpy(chat.question, "Check the tablet and open Calculator.");
   chat.view = live_test ? RECORD_INFO : 0;
+  if (!live_test) {
+    const char *fixture =
+        "{\"data\":[{\"model\":\"gpt-5.2\",\"isDefault\":true,"
+        "\"defaultReasoningEffort\":\"medium\",\"supportedReasoningEfforts\":[{"
+        "\"reasoningEffort\":\"low\"},{\"reasoningEffort\":\"medium\"}]}]}";
+    J *data = json_tokener_parse(fixture);
+    assert(parse_models(data) && models.count == 1 && models.level == 1);
+    json_object_put(data);
+    chat_action(MODEL_MENU);
+    chat_action(EFFORT_SELECT);
+    chat_action(MODEL_DONE);
+    assert(models.confirmed && !strcmp(models.effort, "low"));
+  }
   begin_chat(live_test ? LIVE_VOICE : ASK);
   int64_t limit = ms() + 70000;
   while (chat.task && ms() < limit) {
@@ -53,5 +77,19 @@ int main(int argc, char **argv) {
   if (live_test || strcmp(chat.reply, "Opened") || page != CALC)
     return 1;
   puts("PASS status and calculator launch through app-server");
+  assert(*chat.thread);
+  go(CODEX);
+  char previous[sizeof chat.thread];
+  strcpy(previous, chat.thread);
+  *chat.reply = *chat.question = 0;
+  drive_offline(REOPEN);
+  if (strcmp(chat.reply, "Opened") ||
+      !strstr(chat.question, "Check the tablet")) {
+    fprintf(stderr, "Restore failed: %s\n", chat.state);
+    return 1;
+  }
+  assert(!strcmp(previous, chat.thread));
+  puts(
+      "PASS conversation restored through thread/resume and thread/turns/list");
   return 0;
 }

@@ -128,6 +128,8 @@ static void call(int arguments) {
   if (lua_pcall(vm, arguments, 0, 0) != LUA_OK)
     fail(lua_tostring(vm, -1) ?: "Lua error");
 }
+#include "style.h"
+#include "touch-ui.h"
 static void prepare(int n) {
   vm = lua_newstate(alloc_lua, NULL);
   if (!vm)
@@ -157,6 +159,7 @@ static void prepare(int n) {
   lua_pushstring(vm, state);
   lua_setglobal(vm, "state");
   lua_sethook(vm, guard, LUA_MASKCOUNT, 1000);
+  register_controls();
   if (luaL_loadbufferx(vm, source, n, "app", "t"))
     fail(lua_tostring(vm, -1));
   call(0);
@@ -207,6 +210,7 @@ static gboolean tap(GtkWidget *widget, GdkEventButton *e, gpointer unused) {
 }
 static void show(void) {
   gtk_init(NULL, NULL);
+  style_window(night);
   GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_title(GTK_WINDOW(win), tile.title);
   gtk_window_maximize(GTK_WINDOW(win));
@@ -215,6 +219,8 @@ static void show(void) {
   GtkWidget *bar = gtk_header_bar_new(),
             *done = gtk_button_new_with_label("Done");
   gtk_widget_set_size_request(done, 96, 46);
+  gtk_style_context_add_class(gtk_widget_get_style_context(done),
+                              "suggested-action");
   gtk_header_bar_set_title(GTK_HEADER_BAR(bar), tile.title);
   gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), done);
   gtk_container_add(GTK_CONTAINER(win), box);
@@ -277,6 +283,9 @@ int main(int argc, char **argv) {
   umask(077);
   const char *op = argc > 1 ? argv[1] : "help", *id = argc > 2 ? argv[2] : "";
   running = !strcmp(op, "open");
+  night = !g_strcmp0(getenv("VELA_DARK"), "1");
+  char sidecar[64];
+  snprintf(sidecar, sizeof sidecar, VELA_APPS "/%s.night", id);
   if (!geteuid()) {
     if (!running || !vela_id(id))
       fail("Run development commands as the project user");
@@ -327,6 +336,7 @@ int main(int argc, char **argv) {
   if (!strcmp(op, "remove")) {
     if (unlink(bundle))
       fail("App not removed");
+    unlink(sidecar);
     puts("App removed. Source and state retained.");
     return 0;
   }
@@ -371,38 +381,51 @@ int main(int argc, char **argv) {
     n = read_regular(project, source, sizeof source);
   if (n < 1)
     fail("Expected ID.lua up to 256 KiB");
-  prepare(n);
-  memcpy(tile.magic, "VELA01\0", 8);
-  for (int i = 0; i < 3; i++) {
-    int w = i == 0   ? 80
-            : i == 1 ? 1024
-                     : 768,
-        h = i == 0   ? 80
-            : i == 1 ? 670
-                     : 926;
-    cairo_surface_t *surface =
-        i ? cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h)
-          : cairo_image_surface_create_for_data(
-                (unsigned char *)tile.pixels, CAIRO_FORMAT_RGB24, 80, 80, 320);
-    cairo_t *ctx = cairo_create(surface);
-    render(ctx, w, h, i == 0);
-    cairo_destroy(ctx);
-    cairo_surface_flush(surface);
-    if (!install) {
-      char png[72];
-      snprintf(png, sizeof png, "%s-%s.png", id,
-               i == 0   ? "icon"
-               : i == 1 ? "landscape"
-                        : "portrait");
-      if (cairo_surface_write_to_png(surface, png) != CAIRO_STATUS_SUCCESS)
-        fail("Could not write preview");
+  VelaArtwork artwork;
+  char light_title[sizeof tile.title];
+  for (int scheme = 0; scheme < 2; scheme++) {
+    night = scheme != 0;
+    prepare(n);
+    if (!scheme)
+      g_strlcpy(light_title, tile.title, sizeof light_title);
+    else if (strcmp(light_title, tile.title))
+      fail("Use the same title in both themes");
+    memcpy(tile.magic, "VELA01\0", 8);
+    for (int i = 0; i < 3; i++) {
+      int w = i == 0   ? 80
+              : i == 1 ? 1024
+                       : 768,
+          h = i == 0   ? 80
+              : i == 1 ? 670
+                       : 926;
+      cairo_surface_t *surface =
+          i ? cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h)
+            : cairo_image_surface_create_for_data((unsigned char *)tile.pixels,
+                                                  CAIRO_FORMAT_RGB24, 80, 80,
+                                                  320);
+      cairo_t *ctx = cairo_create(surface);
+      render(ctx, w, h, i == 0);
+      cairo_destroy(ctx);
+      cairo_surface_flush(surface);
+      if (!install) {
+        char png[72];
+        snprintf(png, sizeof png, "%s-%s%s.png", id, night ? "dark-" : "",
+                 i == 0   ? "icon"
+                 : i == 1 ? "landscape"
+                          : "portrait");
+        if (cairo_surface_write_to_png(surface, png) != CAIRO_STATUS_SUCCESS)
+          fail("Could not write preview");
+      }
+      cairo_surface_destroy(surface);
     }
-    cairo_surface_destroy(surface);
+    lua_getglobal(vm, "test");
+    call(0);
+    lua_close(vm);
+    memcpy(night ? artwork.dark : artwork.light, tile.pixels,
+           sizeof tile.pixels);
   }
-  lua_getglobal(vm, "test");
-  call(0);
-  lua_close(vm);
-  puts("Passed icon, landscape, portrait and test()");
+  memcpy(tile.pixels, artwork.light, sizeof tile.pixels);
+  puts("Passed icon, landscape, portrait and test() in light and dark");
   if (install) {
     if (mkdir(VELA_APPS, 0700) < 0 && errno != EEXIST)
       fail("Cannot create VelaApps");
@@ -428,6 +451,15 @@ int main(int argc, char **argv) {
                                   G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL))
       fail("Install failed");
     g_free(bytes);
+    if (memcmp(artwork.light, artwork.dark, sizeof tile.pixels)) {
+      if (!g_file_set_contents_full(sidecar, (char *)&artwork, sizeof artwork,
+                                    G_FILE_SET_CONTENTS_CONSISTENT, 0600,
+                                    NULL)) {
+        unlink(sidecar);
+        fprintf(stderr, "Using the generated dark icon.\n");
+      }
+    } else
+      unlink(sidecar);
     printf("Installed %s in App Library / My apps\n", id);
   }
   return 0;

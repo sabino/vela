@@ -18,6 +18,6 @@ case "${1:-home}" in
     # Only the project user may read the file. Never follow a link as root.
     su -s /bin/sh -c 'cd /home/mini/Projects && test -f index.html && test ! -L index.html && head -c 1048576 index.html' codexmini |
       /usr/local/libexec/vela-browser preview ;;
-  home|login) exec /usr/local/libexec/vela-browser "${1:-home}" ;;
+  home|login|maps) exec /usr/local/libexec/vela-browser "${1:-home}" ;;
   *) exit 2 ;;
 esac

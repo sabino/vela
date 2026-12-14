@@ -4,6 +4,7 @@
 // can propose an operation, and only Vela's local UI can approve a root shell.
 static void action(int id);
 static int lookup(const char *);
+static bool game_request(GString *status, const char *id);
 static void launch(const char *, const char *);
 static bool session_lock(void);
 static void end_voice(void);
@@ -193,20 +194,31 @@ static void device_call(J *key, J *p) {
                              (unsigned long long)fs.f_bavail * fs.f_frsize /
                                  (1024 * 1024));
     for (int i = 0; i < COUNT(ids); i++)
-      if (i < CONVERT || i > TRIO || installed[i - CONVERT])
+      if (i != CAMERA && i != MAGNIFIER &&
+          (i < CONVERT || i > TRIO || installed[i - CONVERT]))
         g_string_append_printf(s, " %s", ids[i]);
+    game_request(s, NULL);
     device_result(key, true, s->str);
     g_string_free(s, TRUE);
     return;
   }
   if (!strcmp(op, "open")) {
     int id = lookup(value);
+    if (id == CAMERA || id == MAGNIFIER) {
+      device_result(key, false, "Open Camera on the screen to use a lens.");
+      return;
+    }
+    if (game_request(NULL, value)) {
+      device_result(key, true,
+                    "Submitted game launch. Confirm the result on screen.");
+      return;
+    }
     if (g_str_has_prefix(value, "my/") && local_installed(value + 3)) {
       device_result(key, true,
                     "Submitted launch to Vela. Check the window before "
                     "claiming visual success.");
       launch("vela-open", value + 3);
-    } else if (id >= 0 &&
+    } else if (id >= 0 && id < COUNT(ids) &&
                (id < CONVERT || id > TRIO || installed[id - CONVERT])) {
       device_result(key, true, fmt("Opening %s.", names[id]));
       action(id);
@@ -317,6 +329,7 @@ static void device_poll(void) {
   g_free(response);
   g_free(out);
   if (code == 0 && !device.project) {
+    notes_stale = true;
     tick();
     prefs();
   }

@@ -19,9 +19,11 @@ static void calendar_view(void) {
   const char *n[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
   int dx = (W - 72) / 7, dy = (H - 280) / 6;
   for (int i = 0; i < 7; i++)
-    txt(36 + (i + .5) * dx, 183, 16, 625, i == 0 || i == 6 ? 0xe84e54 : MUTED,
-        C, dx, n[i]);
-  int first = d.tm_wday;
+    txt(36 + (i + .5) * dx, 183, 16, 625,
+        (i + monday_start) % 7 == 0 || (i + monday_start) % 7 == 6 ? 0xe84e54
+                                                                   : MUTED,
+        C, dx, n[(i + monday_start) % 7]);
+  int first = (d.tm_wday + 7 - monday_start) % 7;
   struct tm end = d;
   end.tm_mday = 0;
   end.tm_mon++;
@@ -35,34 +37,28 @@ static void calendar_view(void) {
     if (today || picked)
       dot(cx, cy, MIN(25, dy * .42), picked ? BLUE : 0xfc4152, 1);
     txt(cx, cy, 22, 520, today || picked ? WHITE : INK, C, dx, fmt("%d", i));
+    struct stat event;
+    if (!stat(pref(fmt("event-%04d-%02d-%02d", d.tm_year + 1900, d.tm_mon + 1,
+                       i)),
+              &event) &&
+        event.st_size > 1)
+      dot(cx, cy + MIN(28, dy * .43), 3, 0xff3b30, 1);
     hit(DAY + i, cx - dx / 2, cy - dy / 2, dx, dy);
   }
   if (selected) {
     d.tm_mday = selected;
     mktime(&d);
     strftime(title, sizeof title, "%A, %B %e", &d);
-    txt(W / 2, H - 53, 17, 580, BLUE, C, W - 80, title);
+    char event[4097];
+    day_text(event, sizeof event);
+    event[strcspn(event, "\r\n")] = 0;
+    txt(43, H - 54, 16, 570, BLUE, L, 241, title);
+    txt(288, H - 54, 16, 560, INK, L, W - 480, event);
+    button(DAY_EVENT, W - 170, H - 79, 138, 47, BG, BLUE,
+           *event ? "Edit event" : "+  Event");
   }
 }
-static void clock_view(void) {
-  header("Clock", 0x10111a, WHITE);
-  txt(W / 2, H * .278, 106, 340, WHITE, C, W - 50, when);
-  txt(W / 2, H * .398, 22, 510, 0xbfcbdf, C, W - 50,
-      fmt("%s, %s %d", day, mon, tm.tm_mday));
-  int x = (W - 510) / 2, y = H * .51;
-  box(x, y, 510, 247, 31, 0x232633, 1);
-  txt(W / 2, y + 39, 19, 550, 0xc9cedb, C, 470, "Stopwatch");
-  int64_t secs = (elapsed + (watch_at ? ms() - watch_at : 0)) / 1000;
-  txt(W / 2, y + 102, 54, 435, WHITE, C, 463,
-      fmt("%02lld:%02d:%02d", (long long)secs / 3600, (int)(secs / 60 % 60),
-          (int)secs % 60));
-  button(RESET, x + 30, y + 163, 216, 54, 0x393d4c, WHITE, "Reset");
-  button(TIMER, x + 264, y + 163, 216, 54, watch_at ? 0x712532 : 0x114b39,
-         watch_at ? 0xffb3bb : 0x75ffb0,
-         watch_at  ? "Stop"
-         : elapsed ? "Resume"
-                   : "Start");
-}
+#include "timepiece.h"
 static int transfer = -1;
 static bool game_tab;
 static const char *desc[] = {"Length, temperature and weight",

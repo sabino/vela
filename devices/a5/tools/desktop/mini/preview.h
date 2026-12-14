@@ -67,7 +67,17 @@ static void preview_step(int64_t now) {
     desk.arranging = true;
     break;
   case 2:
-    desk.held = DOCK + FIRST_PAGE;
+    desk.held = -1;
+    for (int i = DOCK; i + 1 < slot_count; i++)
+      if (slots[i].sheet == desk.sheet && slots[i + 1].sheet == desk.sheet &&
+          !is_widget(slots[i].id)) {
+        desk.held = i;
+        break;
+      }
+    if (desk.held < 0) {
+      stop_tour();
+      return;
+    }
     desk.tracking = true;
     break;
   case 3:

@@ -8,6 +8,8 @@
 #include <gtk/gtk.h>
 #include <pwd.h>
 #include <signal.h>
+#include <stdbool.h>
+#include "style.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -141,7 +143,9 @@ static void user_seat(void) {
 }
 int main(int argc, char **argv) {
   int preview = argc > 1 && !strcmp(argv[1], "preview");
+  int maps = argc > 1 && !strcmp(argv[1], "maps");
   int login = argc > 1 && !strcmp(argv[1], "login");
+  bool night = !g_strcmp0(getenv("VELA_DARK"), "1");
   user_seat();
   setenv("WEBKIT_DISABLE_COMPOSITING_MODE", "1", 1);
   setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 1);
@@ -149,6 +153,7 @@ int main(int argc, char **argv) {
   setenv("JSC_useJIT", "false", 1);
   setenv("JSC_useConcurrentGC", "false", 1);
   gtk_init(NULL, NULL);
+  style_window(night);
   window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_title(GTK_WINDOW(window), "Vela Web");
   gtk_window_maximize(GTK_WINDOW(window));
@@ -160,6 +165,7 @@ int main(int argc, char **argv) {
   }
   GtkWidget *pane = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0),
             *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+  gtk_style_context_add_class(gtk_widget_get_style_context(bar), "toolbar");
   gtk_container_set_border_width(GTK_CONTAINER(bar), 8);
   control(bar, "‹", 1);
   control(bar, "›", 2);
@@ -169,6 +175,8 @@ int main(int argc, char **argv) {
   gtk_box_pack_start(GTK_BOX(bar), address, TRUE, TRUE, 0);
   g_signal_connect(address, "activate", G_CALLBACK(load_url), NULL);
   GtkWidget *go = gtk_button_new_with_label("Go");
+  gtk_style_context_add_class(gtk_widget_get_style_context(go),
+                              "suggested-action");
   gtk_widget_set_size_request(go, 58, 48);
   gtk_box_pack_start(GTK_BOX(bar), go, FALSE, FALSE, 0);
   g_signal_connect(go, "clicked", G_CALLBACK(load_url), NULL);
@@ -179,7 +187,8 @@ int main(int argc, char **argv) {
   // WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER keeps no back-forward page cache.
   webkit_web_context_set_cache_model(context, 0);
   view = webkit_web_view_new_with_context(context);
-  g_signal_connect(view, "web-process-terminated", G_CALLBACK(terminated), NULL);
+  g_signal_connect(view, "web-process-terminated", G_CALLBACK(terminated),
+                   NULL);
   g_object_unref(context);
   gtk_box_pack_start(GTK_BOX(pane), view, TRUE, TRUE, 0);
   g_signal_connect(view, "notify::uri", G_CALLBACK(updated), NULL);
@@ -196,7 +205,8 @@ int main(int argc, char **argv) {
            "site.");
     g_free(buf);
   } else
-    webkit_web_view_load_uri(view, login
+    webkit_web_view_load_uri(view, maps ? "https://www.openstreetmap.org/"
+                                   : login
                                        ? "https://auth.openai.com/codex/device"
                                        : "https://sabino.pro/vela/");
   gtk_main();

@@ -1,3 +1,31 @@
+# Vela 1.2 preview verification
+
+Recorded on 13–14 December 2026 with a first-generation Wi-Fi iPad mini, the P105 Cascadia ARMv7 image, a separate ARM emulator and a Linux development host. The 1.1.0 release remains pinned to its original digest.
+
+## Hardware
+
+* The launcher, lock, touch runner, browser, Settings artwork and Linux integration were updated on the iPad. The live launcher and lock executable matched their installed files. All 74 files in the update were verified against the final manifest. The compositor, input daemon and Waybar processes were preserved. The original system files have local recovery snapshots. This was an in-session update with no firmware, partition or kernel replacement.
+* Physical Home captures showed the installed Linux games, personal app and new navigation strip. The saved user arrangement survived replacement of the launcher. The on-device catalog tests covered hidden entries, the touch game preference, retained alternatives, projects, multiple sheets, dock swaps, compact widgets, full widgets, order migration and newest-save persistence.
+* Both native cameras returned six 640 × 480 YUYV frames and encoded a valid JPEG each. The test consumed the samples in volatile memory on the iPad. No personal photos were exported. The final media test used synthetic imagery on the tablet and in emulation. The workstation also decoded both ten-frame Motion JPEG test clips. The separate synthetic memo test checked sample identity and stopping on lock. No microphone audio from the user was used in the test.
+* The account’s local ARM app server accepted model/list, returned twelve visible models and supported efforts, and completed one separately authorized ephemeral fixed-word request. This checks inference on the device. In a separate loopback test the touch client selected a model and effort and the Responses fixture received both. The ARM server also restored recent text, invoked the device tool and completed a synthetic live-voice handoff. No further paid prompts were used.
+* The installed kernel lacks user and network namespaces. Running mini-check confirmed that bubblewrap could not create the workspace sandbox. Local Vela app building remains available as a separate path. The sandbox was not disabled.
+
+## Performance
+
+The device reported about 469 MiB usable memory. In a five-second visible idle sample, Home added zero CPU ticks. Launcher proportional memory was about 22.5 MiB, with no process swap. The shell executable is approximately 542 KiB. The separate CLI can be much larger while working. One resident-set sample was about 204 MiB for Codex alone.
+
+With a 47-item, three-page catalog, a benchmark on the P105 measured 0–1 ms of CPU preparation for cached page changes and edit-mode entry or exit. The previous implementation repeatedly rebuilt its artwork and took roughly 270–500 ms. Drawing General once took about 77–81 ms after typography changes and 17 ms on a warm repeat. A separate headless Wayland session exercised the GLES path using Mesa, including a sidebar flick, a tap on the new row, the widget gallery, paging and rotation. These measurements exclude physical input latency, display presentation and the cost of an overloaded storage device.
+
+The installed 32 GB flash driver repeatedly moved a single superblock for small writes during deployment. Disk writes sometimes stalled for seconds despite free ext4 space. The update was completed, the queue drained, and the running desktop was checked again. Avoid bulk reinstalls on a device showing this symptom. A proposed storage change was tested separately in memory and is not part of Vela or its installer.
+
+## Reproduction
+
+Run the build instructions in [the native desktop directory](devices/a5/tools/desktop/mini/README.md). Both check.sh and arm-test.sh include the basic, lock, motion, touch, surface, media and app-view programs. Use isolated profiles for every test. The physical preflight ran the seven programs with synthetic or local test state. The integrated touch tests include both orientations, network selection, editor bounds, the Settings sidebar, automatic appearance changes, ordered writes, interruption, stale model handling and scoped searches.
+
+The host and Cortex-A9 suites passed. Additional checks included tests/apps.sh, tests/local-media.sh with fake record and playback commands, tests/player.sh, tests/roundtrip.cjs with the ARM executable, two-theme SDK installation and update checks, and the SDK’s native counter export. A live forecast query for a public test city was saved and loaded again from a temporary profile. The website was checked at four widths and its local links and assets were resolved. The generated guide contained 39 pages. The newer screenshots use synthetic profiles and a test-image camera feed.
+
+This revision does not establish a cold-boot result, physical touch-to-display timing, successful pairing of every accessory, live account voice or support for every external program. It provides native Linux equivalents for supported workflows. Apple services, iOS packages and the Apple developer frameworks are unavailable.
+
 # Vela 1.1.0 verification record
 
 The release targets the original P105 Wi-Fi model. Tests used disposable profiles, ARMv7 Alpine userspace under QEMU, a headless labwc compositor and a separate ARM VM for Codex sandbox checks. No live OpenAI credentials, user projects or real power data were used.

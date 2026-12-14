@@ -50,28 +50,298 @@ static void brightness(int x, int y, int w) {
 }
 #include "radios.h"
 static int pending_desktop = -1;
+#include "preferences.h"
 static void settings(void) {
-  header("", BG, INK);
-  int left = MIN(308, W * .33), x = left + 26, w = W - x - 28;
-  txt(26, 103, 29, 730, INK, L, left - 35, "Settings");
-  int items[] = {PADLOCK, DISPLAY, BATTERY, WIFI, BT, CODEX, APPS, INFO};
-  const char *titles[] = {"Lock Screen", "Display", "Battery", "Wi-Fi",
-                          "Bluetooth",   "Codex",   "Desktop", "About"};
-  int gap = MIN((H - 170) / 8, 65);
-  for (int i = 0; i < 8; i++) {
-    int id = items[i], y = 168 + i * gap;
-    bool sel = section == id;
-    if (sel)
-      box(14, y - gap / 2 + 2, left - 23, gap - 4, 17, 0xdceaff, 1);
-    icon(id, 47, y, 33);
-    txt(76, y, 17, sel ? 660 : 510, sel ? 0x055ac9 : INK, L, left - 87,
-        titles[i]);
-    hit(OPTION + id, 14, y - gap / 2, left - 23, gap);
-  }
-  box(left + 7, 78, W - left - 21, H - 112, 27, 0xe9ebf4, 1);
-  txt(x + 4, 117, 27, 680, INK, L, w - 6,
-      section == APPS ? "Desktop" : names[section]);
-  if (section == PADLOCK) {
+  box(0, 0, W, H, 0, BG, 1);
+  int left = side_width(), x = left + 27, w = W - x - 28;
+  settings_sidebar();
+  section_header(x, w);
+  if (section == GENERAL) {
+    group_row(x, 118, w, OPTION + INFO, "About", "iPad mini", 0, 3);
+    group_row(x, 173, w, NAME, "Name", owner, 1, 3);
+    group_row(x, 228, w, OPTION + STORAGE, "iPad Storage", "", 2, 3);
+    group_row(x, 310, w, OPTION + TIME_DATE, "Date & Time", when, 0, 3);
+    group_row(x, 365, w, OPTION + KEYBOARD, "Keyboard",
+              portuguese ? "Portuguese" : "English", 1, 3);
+    group_row(x, 420, w, OPTION + APPS, "Desktop",
+              catacomb ? "Catacomb" : "Labwc", 2, 3);
+    group_row(x, 502, w, OPTION + DEVELOPER, "Developer", "", 0, 2);
+    group_row(x, 557, w, POWER_OFF, "Shut Down…", "", 1, 2);
+  } else if (section == DISPLAY) {
+    appearance_select(x, 109, w);
+    brightness(x, 275, w);
+    const char *keys[] = {"Match iPad", "Light", "Dark"};
+    txt(x + 6, 413, 16, 580, INK, L, w - 8, "Keyboard appearance");
+    for (int i = 0; i < 3; i++)
+      segment(KEYS_FOLLOW + i, x + i * w / 3., 436, w / 3., keys[i],
+              key_theme == i);
+    sw(x, 495, w, "Rotation lock", ROTATE, rot);
+    sw(x, 563, w, "Reduce motion", REDUCED, reduce);
+    button(PREVIEW_MOTION, x, 637, w / 2 - 5, 47, BLUE, WHITE,
+           "Preview motion");
+    button(DARK, x + w / 2 + 5, 637, w / 2 - 5, 47, dim ? BLUE : WHITE,
+           dim ? WHITE : BLUE, "Dim wallpaper");
+    if (H > 825) {
+      schedule_picker(x, 717, w, dark_from, "Dark from", START_DARK,
+                      START_LATER);
+      schedule_picker(x, 785, w, dark_until, "Light from", END_DARK, END_LATER);
+      hint(x, 873, w, "The schedule applies when Automatic is selected.");
+    }
+  } else if (section == TIME_DATE) {
+    row(x, 116, w, "Local time",
+        twelve_hour ? fmt("%s %s", when, tm.tm_hour >= 12 ? "PM" : "AM") : when,
+        0);
+    sw(x, 185, w, "24-Hour Time", TIME_FORMAT, !twelve_hour);
+    sw(x, 254, w, "Show date in status bar", SHOW_DATE, show_date);
+    txt(x + 5, 364, 19, 640, INK, L, w - 10, "Automatic appearance");
+    schedule_picker(x, 396, w, dark_from, "Dark from", START_DARK, START_LATER);
+    schedule_picker(x, 464, w, dark_until, "Light from", END_DARK, END_LATER);
+    hint(x, 556, w,
+         "Uses local time. Choose Automatic in Display & Brightness.");
+    row(x, 591, w, "Display & Brightness", dark ? "Dark" : "Light",
+        OPTION + DISPLAY);
+  } else if (section == HOME_SETTINGS) {
+    txt(x + 4, 119, 16, 620, MUTED, L, w - 8, "App icons & widgets");
+    box(x, 147, w, 141, 22, WHITE, 1);
+    const char *styles[] = {"Auto", "Light", "Dark", "Clear", "Tinted"};
+    int prev = icon_mode;
+    for (int j = 0; j < 5; j++) {
+      int cx = x + (j + .5) * w / 5;
+      icon_mode = j;
+      if (j == prev)
+        box(cx - w / 10 + 5, 157, w / 5 - 10, 121, 17, 0xdceaff, 1);
+      icon(STORE, cx, 202, MIN(62, w / 5 - 20));
+      txt(cx, 254, 15, j == prev ? 640 : 500, j == prev ? BLUE : INK, C,
+          w / 5 - 8, styles[j]);
+      hit(ICON_AUTO + j, cx - w / 10 + 3, 152, w / 5 - 6, 132);
+    }
+    icon_mode = prev;
+    for (int j = 0; j < 8; j++) {
+      int u = x + 12 + (j + .5) * (w - 24) / 8.;
+      dot(u, 331, 18, tint_palette[j], 1);
+      if (j == tint_index && icon_mode == 4)
+        ring(u, 331, 22, 2, 1, lettering(BLUE), 1);
+      hit(CHOOSE_TINT + j, u - 23, 307, 46, 48);
+    }
+    sw(x, 378, w, "Large icons without labels", ICON_SIZE, big_icons);
+    sw(x, 447, w, "Show Search on Home", SHOW_SEARCH, !hide_search);
+    button(OPEN_WIDGETS, x, 526, w / 2 - 6, 52, BLUE, WHITE, "Add Widget");
+    button(EDIT_LAYOUT, x + w / 2 + 6, 526, w / 2 - 6, 52, WHITE, BLUE,
+           "Edit Home Screen");
+    if (layout_confirm) {
+      button(LAYOUT_CANCEL, x, 599, w / 2 - 6, 52, WHITE, INK, "Cancel");
+      button(LAYOUT_CONFIRM, x + w / 2 + 6, 599, w / 2 - 6, 52, 0xc83644, WHITE,
+             "Reset layout");
+    } else
+      button(RESET_LAYOUT, x, 599, w, 52, WHITE, 0xcd2d40,
+             "Reset Home Screen Layout");
+  } else if (section == WALLPAPER) {
+    const char *themes[] = {"Silk", "Tide", "Sunset", "Lagoon"};
+    for (int i = 0; i < 4; i++) {
+      int u = x + i % 2 * (w + 12) / 2, y = 115 + i / 2 * 202,
+          ww = (w - 12) / 2;
+      wallpaper_thumb(u, y, ww, 145, i, dark);
+      if (wallpaper == i) {
+        path(u - 3, y - 3, ww + 6, 151, 20);
+        src(lettering(BLUE), 1);
+        cairo_set_line_width(g, 3);
+        cairo_stroke(g);
+      }
+      txt(u + ww / 2, y + 171, 16, wallpaper == i ? 650 : 510,
+          wallpaper == i ? BLUE : INK, C, ww - 12, themes[i]);
+      hit(WALL_SILK + i, u, y, ww, 192);
+    }
+    sw(x, 531, w, "Dim wallpaper", DARK, dim);
+    hint(x, 624, w, "Applies to Home and the glass Lock Screen.");
+  } else if (section == ACCESSIBILITY) {
+    const int actions[] = {BOLD_TYPE, LARGE_TYPE, CONTRAST, TRANSPARENCY,
+                           REDUCED};
+    bool enabled[] = {bold_type, large_type, contrast, opaque_glass, reduce};
+    const char *keys[] = {"Bold text", "Larger text", "Increase contrast",
+                          "Reduce transparency", "Reduce motion"};
+    for (int i = 0; i < 5; i++)
+      sw(x, 112 + 69 * i, w, keys[i], actions[i], enabled[i]);
+    txt(x + 4, 493, 18, 620, INK, L, w - 8, "Touch & hold duration");
+    for (int i = 0; i < 3; i++)
+      segment(HOLD_QUICK + i, x + i * w / 3., 523, w / 3.,
+              (const char *[]){"Fast", "Default", "Slow"}[i], hold_speed == i);
+    row(x, 597, w, "Magnifier", "Open", MAGNIFIER);
+  } else if (section == BAR_SETTINGS) {
+    sw(x, 116, w, "Show date", SHOW_DATE, show_date);
+    sw(x, 186, w, "Battery percentage", SHOW_PERCENT, show_percent);
+    sw(x, 256, w, "Compact status bar", STATUS_COMPACT, compact_bar);
+    hint(x, 350, w, "Compact hides the center controls and date.");
+    row(x, 398, w, "Date & Time", twelve_hour ? "12-hour" : "24-hour",
+        OPTION + TIME_DATE);
+    row(x, 467, w, "Control Center", "", OPTION + CONTROL_SETTINGS);
+    hint(x, 563, w, "Tap the time to open Clock or the battery for controls.");
+  } else if (section == CONTROL_SETTINGS) {
+    sw(x, 116, w, "Swipe down from the top edge", EDGE_GESTURE,
+       !no_edge_gesture);
+    sw(x, 185, w, "Pull down on Home to search", SEARCH_GESTURE,
+       !no_search_gesture);
+    row(x, 273, w, "Status Bar", "", OPTION + BAR_SETTINGS);
+    row(x, 343, w, "Display & Brightness", "", OPTION + DISPLAY);
+    row(x, 413, w, "Sounds", "", OPTION + SOUNDS);
+    row(x, 483, w, "Search", "", OPTION + SEARCH_SETTINGS);
+    button(CONTROL, x, 582, w, 55, BLUE, WHITE, "Open Control Center");
+  } else if (section == SEARCH_SETTINGS) {
+    sw(x, 116, w, "Show notes in Search and widgets", SEARCH_NOTES,
+       !private_notes);
+    sw(x, 186, w, "Search Linux and personal apps", SEARCH_APPS, !hide_apps);
+    sw(x, 256, w, "Show Search on Home", SHOW_SEARCH, !hide_search);
+    sw(x, 326, w, "Swipe down on Home", SEARCH_GESTURE, !no_search_gesture);
+    hint(x, 420, w, "Search stays on this iPad. Closing it clears the query.");
+    button(SEARCH, x, 474, w, 55, BLUE, WHITE, "Try Search");
+  } else if (section == PRIVACY) {
+    sw(x, 116, w, "Allow Camera & Magnifier", CAMERA_PERMISSION,
+       !num(pref("camera-disabled"), 0));
+    sw(x, 186, w, "Allow voice input", MIC_ACCESS, !mic_disabled);
+    sw(x, 256, w, "Show notes in Search and widgets", SEARCH_NOTES,
+       !private_notes);
+    row(x, 339, w, "Lock Screen", "Gesture lock", OPTION + PADLOCK);
+    row(x, 408, w, "Codex", "Account & access", OPTION + CODEX);
+    hint(x, 508, w, "The slide lock does not authenticate the owner.");
+    hint(x, 542, w, "Green indicates Camera. Orange indicates voice input.");
+    hint(x, 576, w, "Codex sends prompts and tool results to OpenAI.");
+  } else if (section == KEYBOARD) {
+    const char *keys[] = {"Match iPad", "Light", "Dark"};
+    txt(x + 4, 121, 17, 620, INK, L, w - 8, "Keyboard appearance");
+    for (int i = 0; i < 3; i++)
+      segment(KEYS_FOLLOW + i, x + i * w / 3., 147, w / 3., keys[i],
+              key_theme == i);
+    sw(x, 220, w, "Portuguese alternatives", SWITCH_PT, portuguese);
+    sw(x, 290, w, "Show key flicks", KEY_HINTS, !no_hints);
+    sw(x, 360, w, "Allow voice input", MIC_ACCESS, !mic_disabled);
+    hint(x, 451, w, "Flick down to type a key’s alternate character.");
+    hint(x, 481, w,
+         "Double-tap Shift for Caps Lock. The globe switches hints.");
+    button(SEARCH, x, 540, w, 55, BLUE, WHITE, "Try the keyboard");
+  } else if (section == CAMERA_SETTINGS) {
+    sw(x, 116, w, "Allow Camera & Magnifier", CAMERA_PERMISSION,
+       !num(pref("camera-disabled"), 0));
+    sw(x, 185, w, "Grid", GRID_LINES, num(pref("camera-grid"), 0));
+    sw(x, 254, w, "Mirror front camera", CAMERA_MIRROR,
+       num(pref("camera-mirror"), 0));
+    group_row(x, 346, w, 0, "Photo format", "JPEG", 0, 3);
+    group_row(x, 401, w, 0, "Video format", "Motion JPEG", 1, 3);
+    group_row(x, 456, w, 0, "Video limit", "60s, silent", 2, 3);
+    button(CAMERA, x, 553, w / 2 - 5, 54, BLUE, WHITE, "Camera");
+    button(PHOTOS, x + w / 2 + 5, 553, w / 2 - 5, 54, WHITE, BLUE, "Photos");
+  } else if (section == SOUNDS) {
+    box(x, 116, w, 140, 23, WHITE, 1);
+    txt(x + 22, 149, 18, 620, INK, L, w - 128, "Speaker volume");
+    txt(x + w - 23, 149, 17, 550, MUTED, R, 116,
+        volume < 0 ? "Unavailable" : fmt("%d%%", volume));
+    int a = x + 32 + (w - 64) * MAX(0, volume) / 100;
+    box(x + 32, 198, w - 64, 8, 4, 0xdfdfeb, 1);
+    box(x + 32, 198, a - x - 32, 8, 4, BLUE, 1);
+    dot(a, 204, 17, 0x101019, .14);
+    dot(a, 202, 16, WHITE, 1);
+    if (volume >= 0) {
+      hit(VOL_SLIDER, x + 32, 175, w - 64, 55);
+      sw(x, 269, w, "Mute speakers", MUTE_VOLUME, volume == 0);
+    }
+    sw(x, 360, w, "Allow voice input", MIC_ACCESS, !mic_disabled);
+    row(x, 448, w, "Bluetooth", "Audio devices", OPTION + BT);
+  } else if (section == CALENDAR_SETTINGS) {
+    row(x, 116, w, "Start week on", monday_start ? "Monday" : "Sunday",
+        FIRST_WEEKDAY);
+    row(x, 187, w, "Date & Time", when, OPTION + TIME_DATE);
+    button(CALENDAR, x, 306, w, 55, BLUE, WHITE, "Open Calendar");
+  } else if (section == APPLICATIONS) {
+    refresh_catalog();
+    int list[MAX_SLOTS], n = 0;
+    for (int i = 0; i < COUNT(defaults); i++)
+      if (available(defaults[i]) && defaults[i] != SETTINGS)
+        list[n++] = defaults[i];
+    for (int i = 0; i < catalog_count; i++)
+      list[n++] = EXTERNAL + i;
+    int count = MIN(12, (H - 222) / 62);
+    app_offset = CLAMP(app_offset, 0, MAX(0, (n - 1) / count * count));
+    for (int i = 0; i < count && i + app_offset < n; i++) {
+      int id = list[app_offset + i], y = 114 + 62 * i;
+      box(x, y, w, 58, 16, WHITE, 1);
+      icon(id, x + 33, y + 29, 38);
+      txt(x + 68, y + 29, 17, 540, INK, L, w - 158, app_title(id));
+      txt(x + w - 19, y + 29, 15, 610, BLUE, R, 70, "Open");
+      hit(id, x, y, w, 58);
+    }
+    if (app_offset)
+      button(APP_PREV, x, H - 89, 104, 48, WHITE, BLUE, "Previous");
+    if (app_offset + count < n)
+      button(APP_NEXT, x + w - 104, H - 89, 104, 48, WHITE, BLUE, "Next");
+    txt(x + w / 2, H - 65, 15, 500, MUTED, C, w - 218,
+        fmt("%d – %d of %d", app_offset + 1, MIN(n, app_offset + count), n));
+  } else if (section == DEVELOPER) {
+    row(x, 116, w, "Touch SDK", "Lua 5.4", MY_APPS);
+    row(x, 186, w, "Projects", "Files", PROJECT);
+    row(x, 256, w, "Workspace & skills", "Setup", GO_SETUP);
+    row(x, 326, w, "Terminal", "Open", TERMINAL);
+    row(x, 396, w, "Codex", "Build an app", GO_SYSTEM);
+    hint(x, 503, w, "Validated apps appear on Home and in App Library.");
+    hint(x, 540, w, "Personal apps run under the project account.");
+  } else if (section == STORAGE) {
+    struct statvfs fs;
+    if (!statvfs("/", &fs) && fs.f_blocks) {
+      double total = fs.f_blocks * (double)fs.f_frsize / 1e9,
+             free = fs.f_bavail * (double)fs.f_frsize / 1e9;
+      box(x, 118, w, 131, 21, WHITE, 1);
+      txt(x + 22, 157, 23, 650, INK, L, w - 44,
+          fmt("%.2f GB of %.2f GB used", total - free, total));
+      box(x + 22, 196, w - 44, 13, 7, 0xdfdfeb, 1);
+      box(x + 22, 196, (w - 44) * (total - free) / total, 13, 7, 0xff6658, 1);
+      row(x, 272, w, "Available", fmt("%.2f GB", free), 0);
+    }
+    row(x, 348, w, "Files", "Browse", FILES);
+    row(x, 417, w, "Apps", "Manage", STORE);
+    row(x, 486, w, "Photos", "Library", PHOTOS);
+    hint(x, 592, w, "Capacity shows the Linux system partition.");
+  } else if (section == BATTERY) {
+    box(x, 113, w, 147, 24, WHITE, 1);
+    int cx = x + 76, cy = 186;
+    ring(cx, cy, 45, 9, 1, MUTED, .19);
+    if (capacity > 0)
+      ring(cx, cy, 45, 9, 1. * capacity / 100, low_power ? 0xffcc00 : GREEN, 1);
+    icon(BATTERY, cx, cy, 42);
+    txt(x + 154, 164, 42, 650, INK, L, w - 179, pct());
+    txt(x + 155, 216, 17, 510, MUTED, L, w - 164, status);
+    sw(x, 278, w, "Low Power Mode", SAVER, low_power);
+    sw(x, 347, w, "Battery Percentage", SHOW_PERCENT, show_percent);
+    int full = num(BAT "charge_full", 0),
+        design = num(BAT "charge_full_design", 0),
+        cycles = num(BAT "cycle_count", -1);
+    group_row(x, 437, w, 0, "Full charge",
+              full ? fmt("%d mAh", full / 1000) : "Unavailable", 0, 3);
+    group_row(x, 492, w, 0, "Design capacity",
+              design ? fmt("%d mAh", design / 1000) : "Unavailable", 1, 3);
+    group_row(x, 547, w, 0, "Cycle count",
+              cycles < 0 ? "Unavailable" : fmt("%d", cycles), 2, 3);
+    hint(x, 644, w,
+         "Low power dims Home and reduces motion and camera updates.");
+    if (H > 826) {
+      int a = num(BAT "current_now", INT_MIN), v = num(BAT "voltage_now", 0);
+      group_row(x, 696, w, 0, "Battery current",
+                a == INT_MIN ? "Unavailable" : fmt("%+d mA", a / 1000), 0, 2);
+      group_row(x, 751, w, 0, "Voltage",
+                v ? fmt("%.2f V", v / 1000000.) : "Unavailable", 1, 2);
+    }
+  } else if (section == CODEX) {
+    icon(CODEX, x + 45, 168, 81);
+    txt(x + 106, 151, 26, 685, INK, L, w - 120, "Codex");
+    txt(x + 106, 188, 16, 500, MUTED, L, w - 120,
+        !codex_ok   ? "CLI unavailable"
+        : logged_in ? "Local sign-in found"
+                    : "Ready for sign-in");
+    group_row(x, 253, w, OPEN_MODEL, "Model",
+              *models.title ? models.title : "Automatic", 0, 2);
+    group_row(x, 308, w, OPEN_MODEL, "Reasoning effort",
+              *models.effort ? level_title(models.effort) : "Default", 1, 2);
+    row(x, 387, w, "Account", "Sign-in & sessions", OPEN_ACCOUNT);
+    row(x, 457, w, "Setup", "Tools & audio", GO_SETUP);
+    sw(x, 526, w, "Allow voice input", MIC_ACCESS, !mic_disabled);
+    button(CODEX, x, 611, w, 53, BLUE, WHITE, "Open Codex");
+  } else if (section == PADLOCK) {
     box(x, 151, w, 60, 16, WHITE, 1);
     txt(x + 18, 181, 17, 540, INK, L, 85, "Name");
     txt(x + w - 45, 181, 17, 480, MUTED, R, w - 138, owner);
@@ -91,54 +361,23 @@ static void settings(void) {
         mode == 0   ? "Show the battery artwork while charging."
         : mode == 1 ? "Use the Home wallpaper at every wake."
                     : "Always show the battery artwork.");
-  } else if (section == DISPLAY) {
-    const char *modes[] = {"Light", "Dark", "Automatic"};
-    const char *keys[] = {"Match iPad", "Light", "Dark"};
-    txt(x + 4, 166, 16, 620, INK, L, w - 8, "Appearance");
-    txt(x + 4, 254, 16, 620, INK, L, w - 8, "Keyboard");
-    for (int i = 0; i < 3; i++) {
-      segment(MODE_LIGHT + i, x + i * w / 3., 185, w / 3., modes[i],
-              appearance == i);
-      segment(KEYS_FOLLOW + i, x + i * w / 3., 272, w / 3., keys[i],
-              key_theme == i);
-    }
-    brightness(x, 331, w);
-    sw(x, 449, w, "Rotation lock", ROTATE, rot);
-    sw(x, 517, w, "Reduce motion", REDUCED, reduce);
-    button(PREVIEW_MOTION, x, 592, w / 2 - 6, 49, BLUE, WHITE,
-           "Preview motion");
-    button(DARK, x + w / 2 + 6, 592, w / 2 - 6, 49, dim ? BLUE : WHITE,
-           dim ? WHITE : BLUE, "Dim wallpaper");
-  } else if (section == BATTERY) {
-    grad(x, 151, w, 177, 23, 0x113950, 0x134330);
-    power_ring(x + 76, 239, 44);
-    txt(x + 152, 218, 44, 610, WHITE, L, w - 166, pct());
-    txt(x + 153, 269, 19, 510, 0xbaffda, L, w - 160, status);
-    int a = num(BAT "current_now", INT_MIN), v = num(BAT "voltage_now", 0);
-    row(x, 344, w, "Battery current",
-        a == INT_MIN ? "Unavailable" : fmt("%+d mA", a / 1000), 0);
-    row(x, 414, w, "Voltage", v ? fmt("%.2f V", v / 1000000.) : "Unavailable",
-        0);
-    row(x, 484, w, "Auto-lock", fmt("%ds", auto_sec), OPTION + PADLOCK);
-    row(x, 554, w, "Brightness", fmt("%d%%", bright * 100 / blmax),
-        OPTION + DISPLAY);
   } else if (section == APPS) {
     row(x, 151, w, "Next boot", catacomb ? "Catacomb" : "Labwc", 0);
     txt(x + 3, 253, 18, 600, INK, L, w - 5, "Choose a session");
     segment(NORMAL, x, 278, w / 2, "Labwc", !catacomb);
     segment(DESKTOP, x + w / 2, 278, w / 2, "Catacomb", catacomb);
     txt(x + 3, 363, 16, 480, MUTED, L, w - 6,
-        "Mini runs in Labwc. Changes apply at next boot.");
+        "Vela runs in Labwc. Changes apply at next boot.");
     if (pending_desktop >= 0)
       button(CHANGE, x, 403, w, 53, BLUE, WHITE,
              pending_desktop ? "Confirm Catacomb" : "Confirm Labwc");
   } else if (section == INFO) {
     struct statvfs fs;
     row(x, 151, w, "Device", "iPad mini · P105", 0);
-    row(x, 220, w, "Desktop", "Vela 1.1.0", 0);
+    row(x, 220, w, "Desktop", "Vela 1.2", 0);
     row(x, 289, w, "System", "Alpine Linux", 0);
     row(x, 358, w, "Architecture", "ARMv7", 0);
-    row(x, 427, w, "Display", fmt("%d × %d", W, H), 0);
+    row(x, 427, w, "Display", fmt("%d × %d", W, H + 40), 0);
     if (!statvfs("/", &fs))
       row(x, 496, w, "Free space",
           fmt("%.2f GiB",
@@ -147,11 +386,123 @@ static void settings(void) {
     row(x, 565, w, "Power", "Shut Down…", POWER_OFF);
   } else if (section == WIFI || section == BT) {
     network_rows(x, w);
-  } else {
-    icon(CODEX, x + 46, 211, 76);
-    txt(x + 105, 195, 23, 650, INK, L, w - 112, "Codex");
-    txt(x + 105, 227, 16, 520, MUTED, L, w - 112,
-        codex_ok ? "Installed" : "Not installed");
-    button(CODEX, x, 300, w, 56, BLUE, WHITE, "Open Codex");
   }
+}
+static void go(int id);
+static void settings_section(int id) {
+  rail.coasting = 0;
+  rail.only = false;
+  section = id;
+  reveal_section(id);
+  layout_confirm = false;
+  pending_desktop = -1;
+  if (id == WIFI || id == BT)
+    rf_open(id == BT);
+  if (id == SOUNDS)
+    volume = read_volume();
+  if (id == APPLICATIONS) {
+    app_offset = 0;
+    if (catalog_watch < 0 && !offline)
+      catalog_stale = true;
+  }
+  dirty = true;
+}
+static void flip_switch(const char *, bool);
+static bool preference_action(int id) {
+  if (id >= OPTION + GENERAL && id < OPTION + SETTINGS_END) {
+    settings_section(id - OPTION);
+    return true;
+  }
+  if (id == SCROLL_EARLIER || id == SCROLL_LATER) {
+    scroll_settings(settings_offset +
+                    (id == SCROLL_LATER ? 1 : -1) * (H - 260));
+    return true;
+  }
+  if (id == APP_PREV || id == APP_NEXT) {
+    app_offset += (id == APP_PREV ? -1 : 1) * MIN(12, (H - 222) / 62);
+    return true;
+  }
+  if (id == EDIT_LAYOUT || id == OPEN_WIDGETS) {
+    go(HOME);
+    home_cancel();
+    desk.arranging = true;
+    if (id == OPEN_WIDGETS)
+      desk.gallery = ADD_WIDGET;
+    return true;
+  }
+  if (id == RESET_LAYOUT || id == LAYOUT_CANCEL) {
+    layout_confirm = id == RESET_LAYOUT;
+    return true;
+  }
+  if (id == LAYOUT_CONFIRM && layout_confirm) {
+    if (store_layout("")) {
+      apps_mask = -1;
+      desk.position = desk.sheet = 0;
+      message("Home Screen Layout reset.");
+    }
+    layout_confirm = false;
+    return true;
+  }
+  if (id == MUTE_VOLUME) {
+    if (volume > 0) {
+      previous_volume = volume;
+      set_volume(0);
+    } else
+      set_volume(previous_volume);
+    return true;
+  }
+  if (id >= HOLD_QUICK && id <= HOLD_LONG) {
+    if (store("touch-duration", fmt("%d", id - HOLD_QUICK)))
+      prefs();
+    return true;
+  }
+  if (id >= WALL_SILK && id <= WALL_MIST) {
+    if (store("wallpaper", fmt("%d", id - WALL_SILK)))
+      prefs();
+    return true;
+  }
+  if (id >= START_DARK && id <= END_LATER) {
+    bool from = id == START_DARK || id == START_LATER;
+    int value =
+        ((from ? dark_from : dark_until) + (id >= START_LATER ? 1 : 23)) % 24;
+    if (value == (from ? dark_until : dark_from)) {
+      message("Choose two different hours.");
+      return true;
+    }
+    if (store(from ? "dark-from" : "dark-until", fmt("%d", value)))
+      prefs();
+    return true;
+  }
+  const struct flag {
+    int id;
+    const char *key;
+    bool value;
+  } flags[] = {{BOLD_TYPE, "bold-text", bold_type},
+               {LARGE_TYPE, "larger-text", large_type},
+               {CONTRAST, "increase-contrast", contrast},
+               {TRANSPARENCY, "reduce-transparency", opaque_glass},
+               {TIME_FORMAT, "twelve-hour", twelve_hour},
+               {SHOW_DATE, "bar-date", show_date},
+               {SHOW_PERCENT, "battery-percent", show_percent},
+               {STATUS_COMPACT, "compact-bar", compact_bar},
+               {SAVER, "low-power", low_power},
+               {FIRST_WEEKDAY, "monday-start", monday_start},
+               {SEARCH_NOTES, "exclude-notes", private_notes},
+               {SEARCH_APPS, "exclude-apps", hide_apps},
+               {SEARCH_GESTURE, "disable-pull-search", no_search_gesture},
+               {EDGE_GESTURE, "disable-pull-controls", no_edge_gesture},
+               {SHOW_SEARCH, "hide-search", hide_search},
+               {SWITCH_PT, "keyboard-pt", portuguese},
+               {KEY_HINTS, "hide-key-hints", no_hints},
+               {MIC_ACCESS, "mic-disabled", mic_disabled}};
+  for (int i = 0; i < COUNT(flags); i++)
+    if (id == flags[i].id) {
+      flip_switch(flags[i].key, flags[i].value);
+      if (id == TIME_FORMAT)
+        tick_time();
+      if (id == KEY_HINTS)
+        clear_keyboard();
+      return true;
+    }
+  return false;
 }

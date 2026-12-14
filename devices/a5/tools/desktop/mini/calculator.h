@@ -83,14 +83,70 @@ static void digit(int i) {
       g_strlcat(s, labels[i], sizeof calc.entry);
   }
 }
+enum { SCI = 8800 };
+static void scientific(int id) {
+  double v = g_ascii_strtod(calc.entry, NULL);
+  double z = v;
+  switch (id - SCI) {
+  case 0:
+    z = v * v;
+    break;
+  case 1:
+    z = sqrt(v);
+    break;
+  case 2:
+    z = sin(v * M_PI / 180.);
+    break;
+  case 3:
+    z = cos(v * M_PI / 180.);
+    break;
+  case 4:
+    z = fabs(cos(v * M_PI / 180.)) < 1e-12 ? NAN : tan(v * M_PI / 180.);
+    break;
+  case 5:
+    z = M_PI;
+    break;
+  case 6:
+    z = log10(v);
+    break;
+  case 7:
+    z = log(v);
+    break;
+  case 8:
+    z = v == 0 ? NAN : 1. / v;
+    break;
+  case 9:
+    z = exp(v);
+    break;
+  }
+  if (fabs(z) < 1e-14 && id >= SCI + 2 && id <= SCI + 4)
+    z = 0;
+  result(z);
+  if (!calc.err)
+    calc.newnum = false;
+}
 static void calculator(void) {
-  header("Calculator", 0x08090e, WHITE);
+  header("Calculator", 0x000000, WHITE);
   int w = MIN(W - 58, 638), x = (W - w) / 2, top = CLAMP(H * .298, 166, 330),
       step = MIN(112, (H - top - 35) / 5), dx = w / 4;
   txt(x + 5, top - 103, 16, 510, 0xb4bac9, L, w - 85,
       calc.op ? fmt("%.10g %s", calc.a, labels[calc.op]) : calc.history[0]);
   txt(x + w - 10, top - 52, strlen(calc.entry) > 10 ? 51 : 70, 415, WHITE, R,
       w - 16, calc.entry);
+  if (W > 950) {
+    int xx = x + w + 20;
+    int tw = W - xx - 22;
+    txt(xx, top - 25, 15, 570, 0xbbbcc3, L, tw, "Scientific  ·  Deg");
+    for (int j = 0; j < 10; j++) {
+      int cx = xx + (j % 2) * tw / 2, cy = top + j / 2 * step;
+      box(cx, cy, tw / 2 - 8, step - 10, MIN((tw / 2 - 8) / 2, (step - 10) / 2),
+          0x252526, 1);
+      txt(cx + tw / 4 - 4, cy + (step - 10) / 2, 18, 510, WHITE, C, tw / 2 - 12,
+          (const char *[]){"x²", "√x", "sin", "cos", "tan", "π", "log", "ln",
+                           "1/x", "eˣ"}[j]);
+      hit(SCI + j, cx, cy, tw / 2 - 8, step - 10);
+    }
+  }
   if (W > 950 && calc.history[0][0]) {
     txt(21, top + 8, 17, 640, 0xb7bbc7, L, x - 26, "Recent");
     for (int j = 0; j < 4; j++)
@@ -103,8 +159,8 @@ static void calculator(void) {
     box(xx, yy, ww, step - 10, (step - 10) / 2.,
         sel     ? WHITE
         : op    ? 0xff970b
-        : i < 3 ? 0xabb0bb
-                : 0x2a2c35,
+        : i < 3 ? 0xa5a5a6
+                : 0x333333,
         1);
     txt(xx + ww / 2, yy + (step - 10) / 2., i ? 35 : 27, 500,
         sel     ? 0xe78300

@@ -50,10 +50,11 @@ static void close_panel(void) {
   if (!panel)
     return;
   if (panel == SEARCH) {
+    settings_search = notes_search = false;
     if (edit == QUERY)
       cancel_edit();
     if (index_items) {
-      explicit_bzero(index_items, 256 * sizeof *index_items);
+      explicit_bzero(index_items, INDEX_LIMIT * sizeof *index_items);
       g_free(index_items);
       index_items = NULL;
     }
@@ -80,15 +81,16 @@ static void attach_frame(struct wl_surface *dest, struct frame *f, int w,
   // commit and we never modify or reuse an in-flight buffer.
   recycle(f);
 }
+#include "status-bar.h"
 static void overlay_configured(void *d, struct zwlr_layer_surface_v1 *l,
                                uint32_t serial, uint32_t w, uint32_t h) {
   zwlr_layer_surface_v1_ack_configure(l, serial);
   if (!w || !h || w > 4096 || h > 4096)
     return;
   if (l == edge_layer) {
-    struct frame f = {0};
-    if (buffer_create(&f, w, h, true))
-      attach_frame(edge, &f, w, h);
+    bar_width = w;
+    bar_height = h;
+    paint_status(true);
     return;
   }
   if (pop.w == (int)w && pop.h == (int)h)
@@ -127,7 +129,7 @@ static void manage_edge(bool on) {
     return;
   if (on && !edge) {
     edge = wl_compositor_create_surface(compositor);
-    edge_layer = create_layer(edge, "vela-edge", 13, 14, -1, false);
+    edge_layer = create_layer(edge, "vela-edge", 13, STATUS_HEIGHT, -1, false);
   } else if (!on && edge) {
     if (pointed == edge)
       pointed = NULL;
@@ -135,6 +137,7 @@ static void manage_edge(bool on) {
     wl_surface_destroy(edge);
     edge = NULL;
     edge_layer = NULL;
+    bar_width = bar_height = 0;
   }
 }
 static void edge_begin(double x, double y) {
@@ -190,6 +193,7 @@ static void show_panel(int kind, bool drag) {
   // the charge up to date, and the overlay only needs these two now.
   if (kind == CONTROL && !offline) {
     bright = num(BL "brightness", bright);
+    volume = read_volume();
     rot = !access("/run/rotation-lock", F_OK);
   }
   home_cancel();
@@ -198,6 +202,13 @@ static void show_panel(int kind, bool drag) {
     wl_callback_destroy(pending_frame);
     pending_frame = NULL;
   }
+  rail.only = false;
+  rail.coasting = 0;
+  if (audio.recording)
+    sound_stop();
+  if (cam.active)
+    camera_end();
+  photos.playing = false;
   panel = kind;
   pressed = key_focus = -1;
   nh = 0;
@@ -238,24 +249,21 @@ static void panel_down(void) {
   }
   pop.held = true;
   pop.down = ms();
-  if (pressed == BRIGHT) {
-    set_brightness(press_x);
-    dirty = true;
-  }
+  if (pressed == BRIGHT || pressed == VOL_SLIDER)
+    panel_level(pressed, press_y, false);
   pop.move = true;
 }
 static void panel_move(double x, double y) {
   double dx = x - press_x, dy = y - press_y;
   if (edge_pending) {
-    if (dy < 7 || dy < fabs(dx) * .7)
+    if (no_edge_gesture || dy < 7 || dy < fabs(dx) * .7)
       return;
     show_panel(CONTROL, true);
   }
   if (!panel || !pop.held)
     return;
-  if (pressed == BRIGHT) {
-    set_brightness(x);
-    dirty = true;
+  if (pressed == BRIGHT || pressed == VOL_SLIDER) {
+    panel_level(pressed, y, false);
     return;
   }
   if (panel == SYSTEM_KEYS || (pressed >= EDIT && pressed < K_LAST))
@@ -289,6 +297,8 @@ static bool outside_panel(double x, double y) {
 static void panel_end(double x, double y, bool cancel) {
   if (edge_pending) {
     edge_pending = false;
+    if (!cancel && hypot(x - press_x, y - press_y) < 14)
+      tap_status(x);
     return;
   }
   if (!pop.held)
@@ -306,6 +316,13 @@ static void panel_end(double x, double y, bool cancel) {
     }
     pop.opening = pop.drag = false;
     settle_panel(open);
+    return;
+  }
+  if (id == VOL_SLIDER || id == BRIGHT) {
+    if (!cancel)
+      panel_level(id, y, true);
+    else if (id == VOL_SLIDER)
+      volume = read_volume();
     return;
   }
   if (cancel)
@@ -393,7 +410,7 @@ static bool panel_content(void) {
   return true;
 }
 static void panel_feedback(void) {
-  if (pressed >= 0 && pressed != BRIGHT && !pop.drag) {
+  if (pressed >= 0 && pressed != BRIGHT && pressed != VOL_SLIDER && !pop.drag) {
     for (int i = nh - 1; i >= 0; i--) {
       struct Hit a = hits[i];
       if (a.id != pressed || press_x < a.x || press_x >= a.x + a.w ||

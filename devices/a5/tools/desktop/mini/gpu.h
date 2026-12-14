@@ -23,10 +23,10 @@ static struct {
   struct wl_egl_window *native;
   GLuint program;
   GLint solid;
-  struct texture plate, atlas, app, previous;
-  struct vertex triangles[384];
-  int vertices, mask, day, minute, capacity;
-  bool dim, dark, charging, atlas_dark;
+  struct texture plate, atlas, widgets, rail, app, previous;
+  struct vertex triangles[768];
+  int vertices, day, minute, capacity;
+  bool charging;
 } gpu;
 
 static void drop_texture(struct texture *t) {
@@ -39,6 +39,8 @@ static void gpu_suspend(void) {
     return;
   drop_texture(&gpu.plate);
   drop_texture(&gpu.atlas);
+  drop_texture(&gpu.widgets);
+  drop_texture(&gpu.rail);
   drop_texture(&gpu.app);
   drop_texture(&gpu.previous);
   api.eglMakeCurrent(gpu.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -189,65 +191,157 @@ static void full(struct texture t) {
   quad(W * .5, H * .5, W, H, 0, 0, 0, 1, 1);
   flush_batch(t, false);
 }
-// One premultiplied atlas for all icons, labels and chrome. Every tile on
-// both pages, including its shadow and text, fits in one draw call.
-enum {
-  CELL = 144,
-  ROW = 128,
-  ATLAS_W = 5 * CELL,
-  ATLAS_H = 4 * ROW + 104,
-  BAR = 4 * ROW
+// The icon sheet rarely changes. Pack a whole three-page desktop when it
+// fits and slide a window over larger catalogs. Widgets and clock faces are
+// separate so changing the minute never repaints a single static icon.
+enum { ATLAS_W = 1024, BAR = 0, CHROME_Y = 104, FACE = 88, ATLAS_LABEL = 144 };
+static int atlas_h, live_h;
+struct rect {
+  int x, y, w, h, lx, ly;
 };
-static int cells[COUNT(names)];
+static struct rect cells[MAX_SLOTS];
+static int atlas_first, atlas_last, atlas_style, atlas_count, atlas_generation,
+    live_generation, atlas_pages, plate_style;
+static bool atlas_link;
+static unsigned live_dimensions;
+static bool dynamic_face(int id) {
+  return is_widget(id) || id == CALENDAR || id == CLOCK;
+}
+static int image_index(int id) {
+  if (is_widget(id))
+    return COUNT(names) + id - WIDGET;
+  if (id >= EXTERNAL)
+    return COUNT(names) + WIDGET_COUNT + id - EXTERNAL;
+  return id;
+}
+static bool in_atlas(int i) {
+  return i < DOCK ||
+         (slots[i].sheet >= atlas_first && slots[i].sheet <= atlas_last) ||
+         i == desk.held;
+}
 static void create_atlas(void) {
+  atlas_first = slot_count <= 78 ? 0 : MAX(0, desk.sheet - 1);
+  atlas_last = slot_count <= 78 ? MAX_PAGES : desk.sheet + 1;
+  int u = 0, v = CHROME_Y + CHROME_H * 2 + 2;
+  memset(cells, 0, sizeof cells);
+  for (int i = 0; i < slot_count; i++) {
+    struct slot *s = slots + i;
+    if (!in_atlas(i) || dynamic_face(s->id))
+      continue;
+    if (u + FACE + 2 > ATLAS_W) {
+      u = 0;
+      v += FACE + 2;
+    }
+    cells[image_index(s->id)] =
+        (struct rect){.x = u + 1, .y = v, .w = FACE, .h = FACE};
+    u += FACE + 2;
+  }
+  v += FACE + 2;
+  u = 0;
+  if (!big_icons)
+    for (int i = 0; i < slot_count; i++) {
+      struct slot *s = slots + i;
+      if (!in_atlas(i) || dynamic_face(s->id))
+        continue;
+      if (u + ATLAS_LABEL + 2 > ATLAS_W) {
+        u = 0;
+        v += LABEL_H + 2;
+      }
+      struct rect *r = &cells[image_index(s->id)];
+      r->lx = u + 1;
+      r->ly = v;
+      u += ATLAS_LABEL + 2;
+    }
+  atlas_h = v + (big_icons ? 0 : LABEL_H + 1);
   cairo_surface_t *sheet =
-      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ATLAS_W, ATLAS_H);
+      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ATLAS_W, atlas_h);
   draw_start(sheet);
   for (int i = 0; i < slot_count; i++) {
-    int id = slots[i].id;
-    cells[id] = i;
-    int x = i % 5 * CELL + 72, y = i / 5 * ROW;
-    icon(id, x, y + 48, 80);
-    for (int j = -1; j <= 1; j++)
-      txt(x + j, y + 113, 15, 610, 0x151332, C, 138, names[id]);
-    txt(x, y + 112, 15, 610, WHITE, C, 138, names[id]);
+    struct slot *s = slots + i;
+    if (!in_atlas(i) || dynamic_face(s->id))
+      continue;
+    struct rect r = cells[image_index(s->id)];
+    icon(s->id, r.x + FACE / 2, r.y + FACE / 2, 80);
+    if (!big_icons)
+      name_art(i, r.lx + ATLAS_LABEL / 2, r.ly + LABEL_H / 2);
   }
-  int sy = BAR + 26;
-  glass(3, sy - 19, 127, 38, 19, .39);
-  ring(35, sy - 1, 6, 2, 1, WHITE, 1);
-  line(39, sy + 3, 44, sy + 8, 2, WHITE, 1);
-  txt(78, sy, 16, 580, WHITE, C, 90, "Search");
-  box(3, sy + 32, 127, 40, 20, WHITE, 1);
-  txt(66, sy + 52, 16, 620, BLUE, C, 115, "Done");
-  box(143, BAR + 4, 96, 96, 26, WHITE, .46);
+  for (int j = 0; j < 2; j++) {
+    cairo_save(g);
+    cairo_translate(g, (ATLAS_W - W) * .5,
+                    CHROME_Y + CHROME_H * (.5 + j) - (dock_y() - 31));
+    page_chrome(true, j, -1);
+    cairo_restore(g);
+  }
+  remove_art(42, 52);
+  dot(87, 52, 4.1, WHITE, 1);
+  box(143, BAR + 4, 96, 96, 26, 0xf9f9fa, .46);
   box(247, BAR + 4, 96, 96, 26, 0x0c0e31, .34);
-  box(352, BAR + 6, 18, 8, 4, WHITE, 1);
-  dot(362, BAR + 33, 4, WHITE, .46);
-  // Feather the contact around the fingertip. The old stretched tile
-  // resembled a second rectangular button on top of each item.
-  cairo_pattern_t *halo =
-      cairo_pattern_create_radial(440, BAR + 52, 0, 440, BAR + 52, 48);
+  cairo_pattern_t *halo = cairo_pattern_create_radial(440, 52, 0, 440, 52, 48);
   Color feedback = dark ? 0xe3eeff : 0x101c41;
   stop(halo, 0, feedback, .19);
   stop(halo, .68, feedback, .095);
   stop(halo, 1, feedback, 0);
   cairo_set_source(g, halo);
-  cairo_rectangle(g, 392, BAR + 4, 96, 96);
+  cairo_rectangle(g, 392, 4, 96, 96);
   cairo_fill(g);
   cairo_pattern_destroy(halo);
-  box(498, BAR + 4, 96, 96, 12, 0xfdfdfe, .25);
-  box(602, BAR + 4, 96, 96, 12, 0x0d1830, .145);
+  box(498, 4, 96, 96, 12, 0xfdfdfe, .25);
+  box(602, 4, 96, 96, 12, 0x0d1830, .145);
   draw_end();
   upload(&gpu.atlas, sheet);
   cairo_surface_destroy(sheet);
+  atlas_style = home_style();
+  atlas_count = slot_count;
+  atlas_pages = page_count;
+  atlas_generation = catalog_generation;
+}
+static void create_live(void) {
+  int u = 0, v = 1, rh = 0;
+  for (int large = 1; large >= 0; large--) {
+    for (int i = 0; i < slot_count; i++) {
+      struct slot *s = slots + i;
+      if (!dynamic_face(s->id) || wide_slot(s) != large)
+        continue;
+      int w = MAX(s->w + 12, ATLAS_LABEL), h = s->h + 12;
+      if (u + w + 2 > ATLAS_W) {
+        u = 0;
+        v += rh + 2;
+        rh = 0;
+      }
+      cells[image_index(s->id)] =
+          (struct rect){u + 1, v, w, h, u + 1 + (w - ATLAS_LABEL) / 2, v + h};
+      rh = MAX(rh, h + (big_icons ? 0 : LABEL_H));
+      u += w + 2;
+    }
+  }
+  live_h = v + rh + 1;
+  cairo_surface_t *sheet =
+      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ATLAS_W, live_h);
+  draw_start(sheet);
+  for (int i = 0; i < slot_count; i++) {
+    struct slot *s = slots + i;
+    if (!dynamic_face(s->id))
+      continue;
+    struct rect c = cells[image_index(s->id)];
+    face_art(i, c.x + c.w * .5, c.y + c.h * .5);
+    if (!big_icons)
+      name_art(i, c.lx + ATLAS_LABEL / 2, c.ly + LABEL_H / 2);
+  }
+  draw_end();
+  upload(&gpu.widgets, sheet);
+  cairo_surface_destroy(sheet);
+  live_generation = widget_generation;
+  atlas_link = connected;
 }
 static void prepare_home(void) {
   arrange_apps();
   place_tiles();
   int minute = tm.tm_hour * 60 + tm.tm_min;
-  bool clock_change = gpu.minute != minute || gpu.day != tm.tm_yday;
-  if (!gpu.plate.id || clock_change || dark != gpu.dark || dim != gpu.dim ||
-      capacity != gpu.capacity || charging != gpu.charging) {
+  bool changed = atlas_style != home_style();
+  int background =
+      wallpaper * 8 + dark * 4 + opaque_glass * 2 + (dim || low_power);
+  bool repaint = !gpu.plate.id || plate_style != background;
+  if (repaint) {
     cairo_surface_t *metrics =
         cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
     draw_start(metrics);
@@ -256,46 +350,83 @@ static void prepare_home(void) {
     cairo_surface_destroy(metrics);
     upload(&gpu.plate, cache.plate);
     discard(&cache.plate);
-    gpu.dim = dim;
-    gpu.dark = dark;
+    plate_style = background;
+  }
+  bool rebuild = !gpu.atlas.id || changed ||
+                 atlas_generation != catalog_generation ||
+                 atlas_count != slot_count || atlas_pages != page_count ||
+                 atlas_first > MAX(0, desk.sheet - 1) ||
+                 atlas_last < MIN(page_count - 1, desk.sheet + 1);
+  if (!rebuild)
+    for (int i = 0; i < slot_count; i++)
+      if (in_atlas(i) && !cells[image_index(slots[i].id)].w) {
+        rebuild = true;
+        break;
+      }
+  if (rebuild)
+    create_atlas();
+  unsigned dimensions = 0;
+  for (int i = 0; i < slot_count; i++)
+    if (dynamic_face(slots[i].id)) {
+      unsigned key = (unsigned)image_index(slots[i].id);
+      dimensions ^=
+          (key * 2654435761u) ^ (key * slots[i].w * 1729u + slots[i].h);
+    }
+  if (rebuild || dimensions != live_dimensions || !gpu.widgets.id ||
+      live_generation != widget_generation || gpu.minute != minute ||
+      gpu.day != tm.tm_yday || gpu.capacity != capacity ||
+      gpu.charging != charging || atlas_link != connected) {
+    live_dimensions = dimensions;
+    create_live();
     gpu.capacity = capacity;
     gpu.charging = charging;
-  }
-  if (!gpu.atlas.id || gpu.atlas_dark != dark || apps_mask != gpu.mask ||
-      clock_change) {
-    create_atlas();
-    gpu.atlas_dark = dark;
-    gpu.day = tm.tm_yday;
     gpu.minute = minute;
-    gpu.mask = apps_mask;
+    gpu.day = tm.tm_yday;
   }
-  memcpy(hits, cache.widgets, sizeof cache.widgets);
-  nh = COUNT(cache.widgets);
-  int x = W / 2, sy = dock_y() - 49;
-  hit(PAGE_ONE, x - 117, sy - 23, 47, 46);
-  hit(PAGE_TWO, x - 70, sy - 23, 47, 46);
-  hit(desk.arranging ? FINISH_EDIT : SEARCH, x - 10, sy - 24, 127, 48);
+  nh = 0;
   register_slots();
+  page_control(false);
   dirty = refreshing = false;
 }
 static void atlas_quad(double x, double y, double w, double h, double angle,
                        int u, int v, int sw, int sh) {
-  quad(x, y, w, h, angle, u / (float)ATLAS_W, v / (float)ATLAS_H,
-       (u + sw) / (float)ATLAS_W, (v + sh) / (float)ATLAS_H);
+  quad(x, y, w, h, angle, u / (float)ATLAS_W, v / (float)atlas_h,
+       (u + sw) / (float)ATLAS_W, (v + sh) / (float)atlas_h);
+}
+static bool batching_widgets;
+static void switch_sheet(bool widgets) {
+  if (widgets != batching_widgets) {
+    flush_batch(batching_widgets ? gpu.widgets : gpu.atlas, true);
+    batching_widgets = widgets;
+  }
 }
 static void gpu_tile(int i, double x, double y, double angle, double scale,
                      bool held) {
   struct slot s = slots[i];
-  int cell = cells[s.id], u = cell % 5 * CELL, v = cell / 5 * ROW;
+  struct rect r = cells[image_index(s.id)];
+  if (!r.w)
+    return;
+  bool widget = dynamic_face(s.id);
   if (held || i == desk.target) {
-    double a = held ? s.size * 1.14 + 4 : s.size + 14;
-    atlas_quad(x, y + (held ? 8 : 0), a, a, 0, held ? 247 : 143, BAR + 4, 96,
-               96);
+    switch_sheet(false);
+    double w = held ? s.w * 1.14 + 4 : s.w + 14,
+           h = held ? s.h * 1.14 + 4 : s.h + 14;
+    atlas_quad(x, y + (held ? 8 : 0), w, h, 0, held ? 247 : 143, 4, 96, 96);
   }
-  if (i >= DOCK && !held)
-    atlas_quad(x, y + s.size / 2 + 19, 144, 32, 0, u, v + 96, 144, 32);
-  double a = s.size * 1.2 * scale;
-  atlas_quad(x, y, a, a, angle, u + 24, v, 96, 96);
+  switch_sheet(widget);
+  float th = widget ? live_h : atlas_h;
+  if (i >= DOCK && !held && !big_icons)
+    quad(x, y + s.h / 2 + 16, ATLAS_LABEL, LABEL_H, 0, r.lx / (float)ATLAS_W,
+         r.ly / th, (r.lx + ATLAS_LABEL) / (float)ATLAS_W,
+         (r.ly + LABEL_H) / th);
+  if (!widget)
+    scale *= s.size / 80.;
+  quad(x, y, r.w * scale, r.h * scale, angle, r.x / (float)ATLAS_W, r.y / th,
+       (r.x + r.w) / (float)ATLAS_W, (r.y + r.h) / th);
+  if (is_widget(s.id) && desk.arranging && !held) {
+    switch_sheet(false);
+    atlas_quad(x - s.w * .5 + 5, y - s.h * .5 + 6, 32, 32, 0, 26, 36, 32, 32);
+  }
 }
 static void highlight_press(void) {
   for (int i = nh - 1; i >= 0; i--) {
@@ -317,14 +448,15 @@ static void highlight_press(void) {
 }
 static void gpu_home(int64_t now) {
   full(gpu.plate);
-  int x = W / 2, sy = dock_y() - 49;
-  atlas_quad(x - 91, sy, 14, 14, 0, 355, BAR + 26, 14, 14);
-  atlas_quad(x - 49, sy, 14, 14, 0, 355, BAR + 26, 14, 14);
-  atlas_quad(x - 91 + 42 * CLAMP(desk.position, 0., 1.), sy, 24, 16, 0, 349,
-             BAR + 2, 24, 16);
-  atlas_quad(x + 54, sy, 132, 52, 0, 0, BAR + (desk.arranging ? 52 : 0), 132,
-             52);
+  int n = MIN(7, page_count), first = CLAMP(desk.sheet - 3, 0, page_count - n);
+  double px = desk.arranging || hide_search ? W * .5 : W * .5 - 62;
+  double step = MIN(29., (W - 400.) / n);
+  atlas_quad(W * .5, dock_y() - 31, ATLAS_W, CHROME_H, 0, 0,
+             CHROME_Y + desk.arranging * CHROME_H, ATLAS_W, CHROME_H);
+  atlas_quad(px + (desk.position - first - (n - 1) * .5) * step, dock_y() - 31,
+             14, 14, 0, 80, 45, 14, 14);
   tile_positions(now, gpu_tile);
+  switch_sheet(false);
   if (page == HOME && pressed >= 0 && desk.held < 0)
     highlight_press();
   flush_batch(gpu.atlas, true);
@@ -375,6 +507,28 @@ static void gpu_panel(double t) {
   flush_batch(gpu.app, false);
   api.glDisable(GL_SCISSOR_TEST);
 }
+static int rail_revision;
+static void gpu_menu(void) {
+  if (!gpu.rail.id || rail_revision != rail.revision) {
+    upload(&gpu.rail, rail.image);
+    rail_revision = rail.revision;
+  }
+  int height = H - RAIL_TOP - RAIL_FOOT, base = rail_height();
+  int y = RAIL_TOP + selected_position() - settings_offset;
+  float h = rail.h, w = rail.w;
+  api.glEnable(GL_SCISSOR_TEST);
+  api.glScissor(RAIL_LEFT, RAIL_FOOT, rail.w, height);
+  quad(RAIL_LEFT + w / 2, RAIL_TOP + height * .5, w, height, 0, 0,
+       settings_offset / h, 1, (settings_offset + height) / h);
+  if (y + 52 > RAIL_TOP && y < H - RAIL_FOOT)
+    quad(RAIL_LEFT + w / 2, y + 26, w, 52, 0, 0, (base + 2) / h, 1,
+         (base + 54) / h);
+  if (sidebar_bottom())
+    quad(RAIL_LEFT + w - 3.5, thumb_top() + rail_thumb() * .5, 3, rail_thumb(),
+         0, (w - 5) / w, (base + 58) / h, (w - 2) / w, (base + 178) / h);
+  flush_batch(gpu.rail, true);
+  api.glDisable(GL_SCISSOR_TEST);
+}
 static void upload_view(void) {
   cairo_surface_t *view = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);
   draw(view);
@@ -384,10 +538,18 @@ static void upload_view(void) {
 static bool gpu_render(int64_t now) {
   enum transition kind = choose_transition(current_scene());
   bool home = page == HOME && H >= 680 && !edit;
-  bool overlay = home && (key_focus >= 0 || (*notice && ms() < toast_until));
+  bool menu = page == SETTINGS && !edit && H >= 680 && !clock_app.ringing;
+  bool moving_menu =
+      menu && !kind && !entering && rail.only && rail.image && gpu.app.id;
+  rail.only = false;
+  if (!menu)
+    drop_texture(&gpu.rail);
+  bool overlay = home && (clock_app.ringing || desk.gallery || key_focus >= 0 ||
+                          (*notice && ms() < toast_until));
   // A tap highlights the cached view. Don't lay out the same app twice
   // before the user releases the button.
-  bool press = pressed >= 0 && pressed != TOUCH && pressed != BRIGHT &&
+  bool press = pressed >= 0 && !menu_choice(pressed) && pressed != VOL_SLIDER &&
+               pressed != TOUCH && pressed != STROKE && pressed != BRIGHT &&
                !entering && !home && !kind && gpu.app.id && gpu.atlas.id;
   if (dirty || entering || kind != STILL) {
     if (animation.kind)
@@ -402,7 +564,10 @@ static bool gpu_render(int64_t now) {
     }
     if (home)
       prepare_home();
-    if (press)
+    if (moving_menu) {
+      retarget_rail();
+      dirty = false;
+    } else if (press)
       dirty = false;
     else if (!home || overlay)
       upload_view();
@@ -445,8 +610,12 @@ static bool gpu_render(int64_t now) {
   else if (home && !overlay) {
     gpu_home(now);
     drop_texture(&gpu.app);
+    discard(&cache.plate);
+    discard_art();
   } else {
     full(gpu.app);
+    if (menu && rail.image && key_focus < 0)
+      gpu_menu();
     if (press) {
       highlight_press();
       flush_batch(gpu.atlas, true);
@@ -454,8 +623,9 @@ static bool gpu_render(int64_t now) {
   }
   if (api.glGetError() != GL_NO_ERROR)
     return false;
-  bool animated = animation.kind || home_moving();
-  if (animated || desk.swipe || (desk.tracking && desk.moved)) {
+  bool animated = animation.kind || home_moving() || rail.coasting;
+  if (animated || settings_drag || desk.swipe ||
+      (desk.tracking && desk.moved)) {
     pending_frame = wl_surface_frame(surface);
     wl_callback_add_listener(pending_frame, &on_frame, NULL);
   }

@@ -1,10 +1,16 @@
-* { font-family: "DejaVu Sans", "Font Awesome 7 Free", "Font Awesome 7 Brands", "Font Awesome 6 Free"; font-size: 15px; min-height: 0; border: none; }
-window#waybar { background: rgba(16,19,43,0.94); color: #fff; }
+/* Fallback and external-window strip. Native views paint the same 40 px
+   work-area inset themselves. Keep the window switcher over Linux apps. */
+* { font-family: "Inter", "DejaVu Sans", "Font Awesome 7 Free", "Font Awesome 6 Free"; font-size: 14px; min-height: 0; border: none; }
+window#waybar { background: rgba(12,12,14,0.98); color: #fff; }
 button { padding: 0 9px; color: #fff; background: transparent; }
-#custom-home,#custom-search,#custom-kbd,#custom-center,#network,#bluetooth { padding: 0 14px; font-size: 17px; }
-#battery,#clock { padding: 0 10px; font-weight: bold; }
-#battery.charging { color:#8affca; }
-#network.disconnected,#network.disabled,#bluetooth.off,#bluetooth.disabled { color:#9399b0; }
-#custom-codex { background:#215cda; border-radius:17px; margin:4px; padding:0 13px; font-weight:bold; }
-#taskbar button.active { background:rgba(255,255,255,0.18); border-radius:12px; }
-#custom-search, #custom-codex, #clock { font-size: 15px; font-family: "DejaVu Sans"; }
+#clock { padding: 0 15px 0 18px; font-weight: 600; }
+#custom-home, #custom-search, #custom-kbd, #custom-center, #network, #bluetooth {
+  padding: 0 12px; font-size: 16px;
+}
+#battery { padding: 0 14px 0 4px; font-weight: 600; }
+#battery.charging { color: #59e386; }
+#network.disconnected,#network.disabled,#bluetooth.off,#bluetooth.disabled { color: #96969c; }
+#custom-codex { margin: 5px 4px; border-radius: 16px; padding: 0 14px; background: rgba(255,255,255,0.13); font-weight: 600; }
+#taskbar button { margin: 4px 1px; padding: 0 9px; border-radius: 14px; }
+#taskbar button.active { background: rgba(255,255,255,0.20); }
+#taskbar button:hover, #custom-codex:hover { background: rgba(255,255,255,0.24); }

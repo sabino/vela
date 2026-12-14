@@ -1,15 +1,89 @@
 {
-  "layer":"top","position":"top","height":40,"spacing":0,
-  "modules-left":["custom/home","custom/search","wlr/taskbar"],
-  "modules-right":["custom/codex","custom/kbd","network","bluetooth","battery","clock","custom/center"],
-  "custom/home":{"format":"","tooltip":false,"on-click":"cascadia-mini home || fuzzel"},
-  "custom/search":{"format":"Search","tooltip":false,"on-click":"cascadia-mini search || fuzzel"},
-  "wlr/taskbar":{"format":"{icon}","icon-size":22,"tooltip":true,"tooltip-format":"{title}","on-click":"activate","on-click-middle":"close"},
-  "custom/codex":{"format":"Codex","tooltip":false,"on-click":"cascadia-mini codex"},
-  "custom/kbd":{"format":"","tooltip":false,"on-click":"cascadia-mini keyboard || kbd-toggle"},
-  "network":{"interface":"wlan0","format":"","format-wifi":"","format-disabled":"","format-disconnected":"","on-click":"cascadia-mini wifi || wifi-menu","tooltip":false},
-  "bluetooth":{"format":"","format-off":"","format-disabled":"","tooltip":false,"on-click":"cascadia-mini bluetooth || bt-menu"},
-  "battery":{"bat":"battery","interval":30,"format":"{capacity}%  {icon}","format-charging":" {capacity}%  {icon}","format-icons":["","","","",""],"on-click":"cascadia-mini settings","tooltip":false},
-  "clock":{"format":"{:%H:%M}","tooltip":false,"on-click":"cascadia-mini clock"},
-  "custom/center":{"format":"","on-click":"cascadia-mini controls","tooltip":false}
+  "layer": "top",
+  "position": "top",
+  "height": 40,
+  "spacing": 0,
+  "modules-left": [
+    "clock",
+    "custom/home",
+    "custom/search",
+    "wlr/taskbar"
+  ],
+  "modules-right": [
+    "custom/codex",
+    "custom/kbd",
+    "bluetooth",
+    "network",
+    "battery",
+    "custom/center"
+  ],
+  "custom/home": {
+    "format": "",
+    "tooltip": false,
+    "on-click": "cascadia-mini home || fuzzel"
+  },
+  "custom/search": {
+    "format": "",
+    "tooltip": false,
+    "on-click": "cascadia-mini search || fuzzel"
+  },
+  "wlr/taskbar": {
+    "format": "{icon}",
+    "icon-size": 21,
+    "tooltip": true,
+    "tooltip-format": "{title}",
+    "on-click": "activate",
+    "on-click-middle": "close"
+  },
+  "custom/codex": {
+    "format": "Codex",
+    "tooltip": false,
+    "on-click": "cascadia-mini codex"
+  },
+  "custom/kbd": {
+    "format": "",
+    "tooltip": false,
+    "on-click": "cascadia-mini keyboard || kbd-toggle"
+  },
+  "network": {
+    "interface": "wlan0",
+    "format": "",
+    "format-wifi": "",
+    "format-disabled": "",
+    "format-disconnected": "",
+    "on-click": "cascadia-mini wifi || wifi-menu",
+    "tooltip": false
+  },
+  "bluetooth": {
+    "format": "",
+    "format-off": "",
+    "format-disabled": "",
+    "tooltip": false,
+    "on-click": "cascadia-mini bluetooth || bt-menu"
+  },
+  "battery": {
+    "bat": "battery",
+    "interval": 30,
+    "format": "{capacity}%  {icon}",
+    "format-charging": " {capacity}%  {icon}",
+    "format-icons": [
+      "",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "on-click": "cascadia-mini settings",
+    "tooltip": false
+  },
+  "clock": {
+    "format": "{:%H:%M   %a  %b %e}",
+    "tooltip": false,
+    "on-click": "cascadia-mini clock"
+  },
+  "custom/center": {
+    "format": "",
+    "on-click": "cascadia-mini controls",
+    "tooltip": false
+  }
 }

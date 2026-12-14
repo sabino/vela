@@ -1,66 +1,343 @@
-// Five dock slots followed by two pages. The file contains one app name per
-// line. Ignore duplicates, removed apps, and unknown entries on every reload.
-enum { DOCK = 5, FIRST_PAGE = 6, PAGE_ONE = 1300, PAGE_TWO, FINISH_EDIT };
-static const int defaults[] = {FILES,    TERMINAL, CODEX, SETTINGS, LIBRARY,
-                               CALENDAR, CLOCK,    NOTES, CALC,     STORE,
-                               WEB,      CONTROL,  WIFI,  BT,       CONVERT,
-                               SKETCH,   FOCUS,    PAIRS, GLOW,     TRIO};
-struct slot {
-  int id, x, y, size, sheet;
+// Each page has six groups of four cells. A group stays together through
+// rotation, so a widget can trade places with a group without losing apps.
+enum {
+  DOCK = 5,
+  FIRST_PAGE = 6,
+  PER_PAGE = 24,
+  PAGE_ONE = 1300,
+  PAGE_TWO,
+  FINISH_EDIT,
+  ADD_WIDGET,
+  CUSTOMIZE_HOME,
+  CLOSE_GALLERY,
+  NEXT_SHEET = 1320,
+  WIDGET = 3600,
+  W_CLOCK = WIDGET,
+  W_BATTERY,
+  W_CODEX,
+  W_CALENDAR,
+  W_NOTES,
+  W_STORAGE,
+  W_NETWORK,
+  W_WEATHER,
+  WIDGET_END,
+  WIDGET_COUNT = WIDGET_END - WIDGET,
+  WIDGET_ADD = 3620,
+  WIDGET_REMOVE = 3640,
+  WIDGET_SIZE = 3660,
+  WIDGET_EDIT = 3680,
+  MAX_SLOTS = MAX_EXTERNAL + 80,
+  MAX_PAGES = MAX_SLOTS / PER_PAGE + 4
 };
-static struct slot slots[COUNT(defaults)];
-static int slot_count, apps_mask = -1;
+static const char *const widget_names[] = {"Clock",    "Batteries", "Codex",
+                                           "Calendar", "Notes",     "Storage",
+                                           "Wi-Fi",    "Weather"};
+static const char *const widget_keys[] = {"clock",    "battery", "codex",
+                                          "calendar", "notes",   "storage",
+                                          "network",  "weather"};
+static const int widget_dest[] = {CLOCK, BATTERY, CODEX, CALENDAR,
+                                  NOTES, INFO,    WIFI,  WEATHER};
+static const int defaults[] = {
+    FILES,   TERMINAL,  CODEX,     SETTINGS, LIBRARY, CALENDAR,  CLOCK,
+    NOTES,   CALC,      STORE,     WEB,      CONTROL, WIFI,      BT,
+    CONVERT, SKETCH,    FOCUS,     PAIRS,    GLOW,    TRIO,      CAMERA,
+    PHOTOS,  MAGNIFIER, REMINDERS, CONTACTS, JOURNAL, MUSIC,     MEMOS,
+    BOOKS,   WEATHER,   FREEFORM,  GAMES,    TIPS,    SHORTCUTS, MAPS};
+struct slot {
+  int id, x, y, size, sheet, cell, w, h;
+  bool small;
+};
+static struct slot slots[MAX_SLOTS];
+static int slot_count, apps_mask = -1, page_count = 2, layout_catalog;
 static struct {
-  int sheet, held, target, landing, exchanged, launching;
+  int sheet, held, target, landing, exchanged, launching, edge_dir, gallery;
   bool tracking, arranging, swipe, moved, compressing;
   double x, y, position, from, start_x, start_y;
   int64_t down, hold, edge, settle, drop, entrance, pulse;
 } desk = {.held = -1, .target = -1, .landing = -1, .exchanged = -1};
-
+static bool is_widget(int id) { return id >= WIDGET && id < WIDGET_END; }
+static bool wide_slot(const struct slot *s) {
+  return is_widget(s->id) && !s->small;
+}
+static int find_slot(int id) {
+  for (int i = 0; i < slot_count; i++)
+    if (slots[i].id == id)
+      return i;
+  return -1;
+}
+static int occupied(int cell) {
+  for (int i = 0; i < slot_count; i++) {
+    struct slot *s = slots + i;
+    if (s->cell == cell ||
+        (cell >= 0 && wide_slot(s) && cell / 4 == s->cell / 4))
+      return i;
+  }
+  return -1;
+}
+static int cell_for(int j, int cols) {
+  int r = j / cols, c = j % cols;
+  return (r / 2 * (cols / 2) + c / 2) * 4 + (r % 2) * 2 + c % 2;
+}
+static int free_cell(int start, bool wide) {
+  for (int j = start; j < MAX_PAGES * PER_PAGE; j += wide ? 4 : 1) {
+    int cell = wide ? j : j / PER_PAGE * PER_PAGE + cell_for(j % PER_PAGE, 6);
+    if (occupied(cell) >= 0)
+      continue;
+    if (wide && (occupied(cell + 1) >= 0 || occupied(cell + 2) >= 0 ||
+                 occupied(cell + 3) >= 0))
+      continue;
+    return cell;
+  }
+  return -1;
+}
+static bool available(int id) {
+  return id > 0 && (id < CONVERT || id > TRIO || installed[id - CONVERT]);
+}
+static const char *identity(int id) {
+  if (is_widget(id))
+    return fmt("widget/%s", widget_keys[id - WIDGET]);
+  if (id >= EXTERNAL && id < EXTERNAL + catalog_count)
+    return catalog[id - EXTERNAL].key;
+  return app_title(id);
+}
+static int item_id(const char *key) {
+  for (int j = 0; j < COUNT(defaults); j++)
+    if (available(defaults[j]) && !strcmp(names[defaults[j]], key))
+      return defaults[j];
+  if (g_str_has_prefix(key, "widget/"))
+    for (int j = 0; j < WIDGET_COUNT; j++)
+      if (!strcmp(key + 7, widget_keys[j]))
+        return WIDGET + j;
+  return catalog_id(key);
+}
+static void update_pages(void) {
+  page_count = 2;
+  for (int i = 0; i < slot_count; i++) {
+    struct slot *s = slots + i;
+    s->sheet = i < DOCK ? -1 : s->cell / PER_PAGE;
+    page_count = MAX(page_count, s->sheet + 1);
+  }
+  if (desk.sheet >= page_count)
+    desk.position = desk.sheet = page_count - 1;
+  ++layout_generation;
+  dirty = true;
+}
+#include "layout-store.h"
+static bool save_layout(void) {
+  GString *lines = g_string_new("Vela 2");
+  for (int i = 0; i < slot_count; i++)
+    g_string_append_printf(lines, "\n%d %d %s", slots[i].cell, slots[i].small,
+                           identity(slots[i].id));
+  bool ok = store_layout(lines->str);
+  g_string_free(lines, true);
+  if (ok)
+    update_pages();
+  else
+    apps_mask = -1;
+  return ok;
+}
+static void append_app(int id, int start) {
+  if (!available(id) || find_slot(id) >= 0 || slot_count >= MAX_SLOTS)
+    return;
+  int cell = slot_count < DOCK ? slot_count - DOCK : free_cell(start, false);
+  if (cell < 0 && slot_count >= DOCK)
+    cell = free_cell(0, false);
+  if (cell >= 0 || slot_count < DOCK)
+    slots[slot_count++] = (struct slot){.id = id, .cell = cell};
+}
 static void arrange_apps(void) {
+  if (!desk.tracking && !desk.arranging)
+    refresh_catalog();
   int mask = 0;
-  for (int i = 0; i < 6; ++i)
+  for (int i = 0; i < 6; i++)
     if (installed[i])
       mask |= 1 << i;
-  if (mask == apps_mask)
+  if (mask == apps_mask && layout_catalog == catalog_generation)
     return;
   apps_mask = mask;
-  bool want[COUNT(names)] = {0};
-  for (int i = 0; i < COUNT(defaults); i++) {
-    int id = defaults[i];
-    want[id] = id < CONVERT || id > TRIO || installed[id - CONVERT];
-  }
-  char saved[512], *cursor;
-  load(pref("home-order"), saved, sizeof saved, "");
+  layout_catalog = catalog_generation;
+  char *saved = g_malloc0(MAX_SLOTS * 220), *cursor;
+  load_layout(saved, MAX_SLOTS * 220);
+  bool modern = g_str_has_prefix(saved, "Vela 2\n");
   slot_count = 0;
-  for (char *name = strtok_r(saved, "\n", &cursor); name;
-       name = strtok_r(NULL, "\n", &cursor))
-    for (int id = 0; id < COUNT(names); id++)
-      if (want[id] && !strcmp(name, names[id])) {
-        slots[slot_count++].id = id;
-        want[id] = false;
-      }
+  if (modern) {
+    // Collect by position, including holes. Resolve missing dock entries
+    // before laying out the grid. A removed package can never change IDs.
+    struct slot *tmp = g_new0(struct slot, MAX_SLOTS);
+    int count = 0;
+    for (char *line = strtok_r(saved + 7, "\n", &cursor);
+         line && count < MAX_SLOTS; line = strtok_r(NULL, "\n", &cursor)) {
+      int cell, small, n = 0;
+      if (sscanf(line, "%6d %1d %n", &cell, &small, &n) != 2 || !n ||
+          cell < -DOCK || cell >= MAX_PAGES * PER_PAGE ||
+          (small != 0 && small != 1))
+        continue;
+      int id = item_id(line + n);
+      if (id <= 0 || (is_widget(id) && (cell < 0 || (!small && cell % 4))))
+        continue;
+      tmp[count++] = (struct slot){
+          .id = id, .cell = cell, .small = is_widget(id) && small};
+    }
+    for (int c = -DOCK; c < 0; c++) {
+      int id = -1;
+      for (int i = 0; i < count; i++)
+        if (tmp[i].cell == c && find_slot(tmp[i].id) < 0) {
+          id = tmp[i].id;
+          break;
+        }
+      if (id < 0)
+        for (int j = 0; j < COUNT(defaults); j++) {
+          int a = defaults[j];
+          if (!available(a) || find_slot(a) >= 0)
+            continue;
+          bool reserved = false;
+          for (int i = 0; i < count; i++)
+            if (tmp[i].cell < 0 && tmp[i].id == a)
+              reserved = true;
+          if (!reserved) {
+            id = a;
+            break;
+          }
+        }
+      if (id > 0)
+        append_app(id, 0);
+    }
+    for (int i = 0; i < count && slot_count < MAX_SLOTS; i++) {
+      struct slot s = tmp[i];
+      if (s.cell < 0 || occupied(s.cell) >= 0 || find_slot(s.id) >= 0)
+        continue;
+      if (wide_slot(&s) &&
+          (occupied(s.cell + 1) >= 0 || occupied(s.cell + 2) >= 0 ||
+           occupied(s.cell + 3) >= 0))
+        continue;
+      slots[slot_count++] = s;
+    }
+    g_free(tmp);
+  } else {
+    bool legacy = *saved != 0;
+    int order[COUNT(defaults)], n = 0;
+    for (char *line = strtok_r(saved, "\n", &cursor); line && n < COUNT(order);
+         line = strtok_r(NULL, "\n", &cursor)) {
+      int id = item_id(line);
+      if (id <= 0 || id >= EXTERNAL)
+        continue;
+      bool dup = false;
+      for (int k = 0; k < n; k++)
+        dup |= order[k] == id;
+      if (!dup)
+        order[n++] = id;
+    }
+    for (int k = 0; k < COUNT(defaults); k++) {
+      int id = defaults[k];
+      if (!available(id))
+        continue;
+      bool dup = false;
+      for (int j = 0; j < n; j++)
+        dup |= order[j] == id;
+      if (!dup)
+        order[n++] = id;
+    }
+    for (int i = 0; i < DOCK; i++)
+      append_app(order[i], 0);
+    for (int i = DOCK; i < n; i++) {
+      int cell = i < DOCK + FIRST_PAGE
+                     ? 12 + cell_for(i - DOCK, 6)
+                     : PER_PAGE + cell_for(i - DOCK - FIRST_PAGE, 6);
+      if (!legacy && (order[i] == CAMERA || order[i] == PHOTOS))
+        continue;
+      slots[slot_count++] = (struct slot){.id = order[i], .cell = cell};
+    }
+    for (int i = 0; i < 3; i++)
+      slots[slot_count++] = (struct slot){.id = WIDGET + i, .cell = i * 4};
+  }
+  g_free(saved);
   for (int i = 0; i < COUNT(defaults); i++)
-    if (want[defaults[i]])
-      slots[slot_count++].id = defaults[i];
+    if (defaults[i] != CAMERA && defaults[i] != PHOTOS)
+      append_app(defaults[i], 0);
+  // Fill the first free row with installed touch games and personal apps.
+  const char *games[] = {"desktop/supertux-screenpad.desktop",
+                         "desktop/neverball.desktop",
+                         "desktop/numptyphysics.desktop"};
+  for (int i = 0; i < COUNT(games); i++)
+    append_app(catalog_id(games[i]), 0);
+  append_app(CAMERA, 0);
+  append_app(PHOTOS, 0);
+  for (int i = 0; i < catalog_count; i++)
+    if (catalog[i].project)
+      append_app(EXTERNAL + i, 0);
+  for (int i = 0; i < catalog_count; i++)
+    if (!catalog[i].alternate)
+      append_app(EXTERNAL + i, 0);
+  update_pages();
 }
 static bool swap_icons(int a, int z) {
-  int id = slots[a].id;
-  slots[a].id = slots[z].id;
-  slots[z].id = id;
-  GString *line = g_string_new(NULL);
-  for (int i = 0; i < slot_count; i++) {
-    if (i)
-      g_string_append_c(line, '\n');
-    g_string_append(line, names[slots[i].id]);
+  if (a == z || a < 0 || z < 0 || a >= slot_count || z >= slot_count ||
+      (a < DOCK && is_widget(slots[z].id)) ||
+      (z < DOCK && is_widget(slots[a].id)))
+    return false;
+  if (wide_slot(slots + a) || wide_slot(slots + z)) {
+    if (a < DOCK || z < DOCK)
+      return false;
+    int g1 = slots[a].cell / 4, g2 = slots[z].cell / 4;
+    for (int i = DOCK; i < slot_count; i++) {
+      int cell = slots[i].cell;
+      if (cell / 4 == g1)
+        slots[i].cell = g2 * 4 + cell % 4;
+      if (cell / 4 == g2)
+        slots[i].cell = g1 * 4 + cell % 4;
+    }
+  } else {
+    int id = slots[a].id;
+    bool sm = slots[a].small;
+    slots[a].id = slots[z].id;
+    slots[a].small = slots[z].small;
+    slots[z].id = id;
+    slots[z].small = sm;
   }
-  bool ok = store("home-order", line->str);
-  g_string_free(line, true);
-  if (!ok) {
-    slots[z].id = slots[a].id;
-    slots[a].id = id;
-  }
-  return ok;
+  return save_layout();
+}
+static void modify_widget(int id, int op) {
+  int i = find_slot(id);
+  if (op == WIDGET_REMOVE && i >= DOCK) {
+    memmove(slots + i, slots + i + 1, (slot_count - i - 1) * sizeof *slots);
+    slot_count--;
+  } else if (op == WIDGET_ADD && i < 0 && slot_count < MAX_SLOTS) {
+    int c = free_cell(desk.sheet * PER_PAGE, true);
+    if (c < 0)
+      c = free_cell(0, true);
+    if (c < 0) {
+      message("Make space for a widget first.");
+      return;
+    }
+    slots[slot_count++] = (struct slot){.id = id, .cell = c};
+    desk.position = desk.sheet = c / PER_PAGE;
+  } else if (op == WIDGET_SIZE && i >= DOCK) {
+    struct slot *s = &slots[i];
+    if (s->small) {
+      int origin = s->cell;
+      s->cell = -100;
+      int c = origin / 4 * 4;
+      for (int j = 0; j < 4; j++)
+        if (occupied(c + j) >= 0) {
+          c = free_cell(desk.sheet * PER_PAGE, true);
+          break;
+        }
+      if (c < 0)
+        c = free_cell(0, true);
+      if (c < 0) {
+        s->cell = origin;
+        message("Make space for this size first.");
+        return;
+      }
+      s->cell = c;
+      desk.position = desk.sheet = c / PER_PAGE;
+    }
+    s->small = !s->small;
+  } else
+    return;
+  desk.gallery = 0;
+  desk.drop = 0;
+  save_layout();
 }
 static int slot_at(double x, double y, bool drop) {
   int best = -1;
@@ -70,6 +347,11 @@ static int slot_at(double x, double y, bool drop) {
     if (s.sheet >= 0 && s.sheet != desk.sheet)
       continue;
     double dx = fabs(x - s.x), dy = y - s.y;
+    if (wide_slot(&s)) {
+      if (dx <= s.w * .5 + 3 && fabs(dy) <= s.h * .5 + 3)
+        return i;
+      continue;
+    }
     if (dx > (drop ? (i < DOCK ? 53 : 85) : s.size * .68) ||
         dy < -(drop ? 62 : s.size * .5 + 8) ||
         dy > (i < DOCK ? 46 : s.size * .5 + 34))
@@ -83,6 +365,7 @@ static int slot_at(double x, double y, bool drop) {
   return best;
 }
 static void home_cancel(void) {
+  desk.gallery = 0;
   desk.tracking = desk.swipe = desk.arranging = desk.moved = desk.compressing =
       false;
   desk.hold = desk.edge = desk.drop = desk.entrance = desk.settle = desk.pulse =
@@ -92,7 +375,7 @@ static void home_cancel(void) {
 }
 static void turn_page(int sheet, int64_t now) {
   desk.from = desk.position;
-  desk.sheet = CLAMP(sheet, 0, 1);
+  desk.sheet = CLAMP(sheet, 0, page_count - 1);
   desk.settle = reduce || fabs(desk.position - desk.sheet) < .001 ? 0 : now;
   if (!desk.settle)
     desk.position = desk.sheet;
@@ -110,7 +393,9 @@ static void home_down(double x, double y, int64_t now) {
   desk.held = slot_at(x, y, false);
   desk.target = -1;
   desk.compressing = desk.held >= 0 && !desk.arranging && !reduce;
-  desk.hold = desk.held >= 0 && !desk.arranging ? now + 430 : 0;
+  desk.hold = !desk.arranging && (desk.held >= 0 || pressed < 0)
+                  ? now + (int[]){260, 430, 730}[hold_speed]
+                  : 0;
 }
 static void home_due(int64_t now) {
   if (desk.tracking && desk.hold && now >= desk.hold) {
@@ -121,7 +406,7 @@ static void home_due(int64_t now) {
   }
   if (desk.edge && now >= desk.edge) {
     desk.edge = 0;
-    turn_page(1 - desk.sheet, now);
+    turn_page(desk.sheet + desk.edge_dir, now);
   }
 }
 static void home_move(double x, double y, int64_t now) {
@@ -136,7 +421,8 @@ static void home_move(double x, double y, int64_t now) {
   pressed = -1;
   if (desk.arranging && desk.held >= 0) {
     desk.target = slot_at(x, y, true);
-    if ((x < 32 && desk.sheet) || (x > W - 32 && !desk.sheet)) {
+    if ((x < 32 && desk.sheet) || (x > W - 32 && desk.sheet + 1 < page_count)) {
+      desk.edge_dir = x < 32 ? -1 : 1;
       if (!desk.edge)
         desk.edge = now + 370;
     } else
@@ -147,11 +433,16 @@ static void home_move(double x, double y, int64_t now) {
       desk.swipe = true;
     if (desk.swipe && !reduce) {
       double p = desk.sheet - dx / W;
-      desk.position = p < 0 ? p * .16 : p > 1 ? 1 + (p - 1) * .16 : p;
+      desk.position = p < 0 ? p * .16
+                      : p > page_count - 1
+                          ? page_count - 1 + (p - page_count + 1) * .16
+                          : p;
     }
   }
   dirty = true;
 }
+static int drop_cell(double x, double y, bool wide);
+static void place_tiles(void);
 static bool home_up(double x, double y, bool cancel, int64_t now) {
   if (!desk.tracking)
     return false;
@@ -178,10 +469,27 @@ static bool home_up(double x, double y, bool cancel, int64_t now) {
   if (desk.arranging && i >= 0) {
     int dest = slot_at(x, y, true);
     desk.exchanged = -1;
-    if (desk.moved && dest >= 0 && dest != i && swap_icons(i, dest)) {
-      desk.exchanged = i;
-      i = dest;
+    bool large = wide_slot(&slots[i]);
+    int cell = drop_cell(x, y, large);
+    if (desk.moved && cell >= 0 && occupied(cell) < 0 && i >= DOCK) {
+      if (large) {
+        int src = slots[i].cell / 4, dst = cell / 4;
+        for (int j = DOCK; j < slot_count; j++)
+          if (slots[j].cell / 4 == dst)
+            slots[j].cell = src * 4 + slots[j].cell % 4;
+      }
+      slots[i].cell = cell;
+      save_layout();
+    } else if (desk.moved && dest >= 0 && dest != i) {
+      bool group = large || wide_slot(&slots[dest]);
+      if (swap_icons(i, dest) && !group) {
+        desk.exchanged = i;
+        i = dest;
+      }
+    } else if (!desk.moved && is_widget(slots[i].id) && now - desk.down < 350) {
+      desk.gallery = slots[i].id;
     }
+    place_tiles();
     desk.landing = i;
     desk.start_x = desk.moved ? x : slots[i].x;
     desk.start_y = (desk.moved ? y : slots[i].y) - 18;
@@ -191,7 +499,7 @@ static bool home_up(double x, double y, bool cancel, int64_t now) {
   if (desk.moved)
     return true;
   int id = at(x, y);
-  if (desk.arranging && id != PAGE_ONE && id != PAGE_TWO) {
+  if (desk.arranging && id < 0 && now - desk.down < 250) {
     home_cancel();
     return true;
   }
@@ -218,7 +526,8 @@ static void home_advance(int64_t now) {
     desk.drop = 0;
 }
 static bool home_moving(void) {
-  return page == HOME && H >= 680 && !covered && !locked && !reduce &&
+  return page == HOME && !desk.gallery && H >= 680 && !covered && !locked &&
+         !reduce &&
          (desk.compressing || desk.arranging || desk.entrance || desk.drop ||
           desk.settle || desk.pulse);
 }

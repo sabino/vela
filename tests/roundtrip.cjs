@@ -19,6 +19,7 @@ const api=http.createServer((req,res)=>{
     const tools=JSON.stringify(packet.tools)
     assert(tools.includes('vela_device') && tools.includes('vela_app'))
     turns++
+    if(turns===1){assert.equal(packet.model,'gpt-5.2');assert.equal(packet.reasoning?.effort,'low');stdout('PASS selected model and effort reached Responses')}
     if(turns===2)assert(body.includes('Open IDs') && body.includes('calculator'))
     if(turns===3)assert(body.includes('Opening Calculator'))
     if(turns===4)assert(body.includes('Check tablet battery'))

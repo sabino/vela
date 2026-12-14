@@ -39,8 +39,8 @@ static void backdrop(cairo_t *cr, int w, int h, int kind) {
       cairo_pattern_t *p =
           cairo_pattern_create_radial(s.x, s.y + H - cache.height, 0, s.x,
                                       s.y + H - cache.height, s.size * .9);
-      stop(p, 0, colors[s.id], .62);
-      stop(p, 1, colors[s.id], 0);
+      stop(p, 0, (s.id < COUNT(colors) ? colors[s.id] : 0x77aaff), .62);
+      stop(p, 1, (s.id < COUNT(colors) ? colors[s.id] : 0x77aaff), 0);
       cairo_set_source(cr, p);
       cairo_rectangle(cr, s.x - s.size, s.y + H - cache.height - s.size,
                       2 * s.size, 2 * s.size);

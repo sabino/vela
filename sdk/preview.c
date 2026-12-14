@@ -15,6 +15,10 @@ int main(int argc, char **argv) {
   assert(W >= 768 && H >= 700 && W <= 2048 && H <= 2048);
   inter();
   tick();
+  if (getenv("VELA_DARK")) {
+    appearance = atoi(getenv("VELA_DARK")) == 1;
+    update_colors();
+  }
   page = CONVERT;
   installed[0] = true;
   names[CONVERT] = argv[5];

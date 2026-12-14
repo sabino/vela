@@ -1,15 +1,15 @@
 title = "Week"
-local ink, muted, paper = 0x142241, 0x61728c, 0xf2f5fb
+local ink, muted, paper = ui.label, ui.secondary, ui.background
 local habits = {"Walk", "Read", "Stretch"}
-local colors = {0x007e72, 0x315fec, 0xbe4a60}
+local colors = ui.dark and {0x4ce0be,0x76aaff,0xff829a} or {0x008e70,0x276be2,0xe74767}
 local days = {"M", "T", "W", "T", "F", "S", "S"}
 local marks = state:match("^[01]+$") and #state==21 and state or string.rep("0",21)
 
 function icon()
-  rect(0,0,80,80,0,0x087769)
+  rect(0,0,80,80,0,ui.dark and 0x16231e or 0x087769)
   for i=0,2 do
-    rect(16,17+i*18,48,10,5,0x45b2a0)
-    rect(16,17+i*18,48-i*12,10,5,0xe7fff5)
+    rect(16,17+i*18,48,10,5,ui.dark and 0x26483c or 0x45b2a0)
+    rect(16,17+i*18,48-i*12,10,5,ui.dark and 0x59e9af or 0xe7fff5)
   end
 end
 
@@ -29,9 +29,9 @@ function draw(w,h)
   local left=(w-width)/2
   local count=select(2,marks:gsub("1",""))
   rect(0,0,w,h,0,paper)
-  rect(left,h/2-252,width,504,34,0xffffff)
+  ui.card(left,h/2-252,width,504)
   text("My week",left+111,h/2-181,34,ink,750)
-  rect(w-left-226,h/2-206,184,50,25,0xe0f6f1)
+  rect(w-left-226,h/2-206,184,50,25,ui.dark and 0x10392d or 0xe0f6f1)
   text(count.." of 21 done",w-left-134,h/2-181,18,colors[1],660)
   for d=1,7 do
     local x=position(w,h,1,d)
@@ -43,10 +43,10 @@ function draw(w,h)
     for d=1,7 do
       local x=position(w,h,r,d)
       local on=checked(r,d)
-      circle(x,y,25,on and colors[r] or paper)
+      circle(x,y,25,on and colors[r] or ui.background)
       if on then
-        line(x-10,y,x-3,y+7,4,0xffffff)
-        line(x-3,y+7,x+11,y-8,4,0xffffff)
+        line(x-10,y,x-3,y+7,4,ui.dark and ui.background or 0xffffff)
+        line(x-3,y+7,x+11,y-8,4,ui.dark and ui.background or 0xffffff)
       end
     end
   end

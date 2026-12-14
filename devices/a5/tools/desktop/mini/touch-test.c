@@ -107,6 +107,7 @@ static void fixture(void) {
   bright = 1360;
   blmax = 2047;
   capacity = 83;
+  volume = 42;
 }
 static void check_size(int w, int h) {
   W = w;
@@ -155,7 +156,8 @@ static void check_size(int w, int h) {
   add("keyboard");
   preview("");
   press_key(EDIT + 34, 0);
-  assert(!panel && page == SETTINGS && section == DISPLAY);
+  assert(!panel && page == SETTINGS && section == KEYBOARD);
+  action(OPTION + DISPLAY);
   action(MODE_DARK);
   action(KEYS_FOLLOW);
   assert(dark && dark_keys());
@@ -187,6 +189,15 @@ static void check_size(int w, int h) {
   assert(panel == CONTROL && pop.drag);
   end(W - 20, 161, false);
   preview("center");
+  for (int i = 0; i < nh; i++)
+    if (hits[i].id == VOL_SLIDER) {
+      struct Hit v = hits[i];
+      begin(v.x + 40, v.y + 190);
+      motion(v.x + 40, v.y + 56);
+      end(v.x + 40, v.y + 55, false);
+      assert(volume == 80 && panel == CONTROL);
+      break;
+    }
   press_key(EXPAND_WIFI, 0);
   preview("nearby");
   // An in-flight scan must not disable the connected and saved entries.
@@ -249,9 +260,16 @@ static void check_size(int w, int h) {
   preview("");
   action(CONTROL);
   preview("center-light");
-  begin(420, 435);
-  motion(431, 261);
-  end(431, 261, false);
+  int start = control_top() + 537, handle = control_x() + 204;
+  // A vertical slider owns its drag. Pull the handle to dismiss.
+  int slider = control_x() + 54;
+  begin(slider, start - 52);
+  motion(slider, start - 205);
+  end(slider, start - 205, false);
+  assert(panel == CONTROL && bright > blmax / 2);
+  begin(handle, start);
+  motion(handle + 3, start - 170);
+  end(handle + 3, start - 170, false);
   assert(!panel);
   action(SEARCH);
   add("wiFi");

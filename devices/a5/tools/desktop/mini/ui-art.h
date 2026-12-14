@@ -5,7 +5,11 @@
 static bool generating_ui;
 static bool draw_plate(const char *name, int state, int x, int y, int w,
                        int h) {
-  if (generating_ui || G_BYTE_ORDER != G_LITTLE_ENDIAN)
+  if (generating_ui ||
+      (strcmp(name, "keys") &&
+       ((icon_mode && strcmp(name, "sidebar")) || bold_type || large_type ||
+        contrast || opaque_glass)) ||
+      G_BYTE_ORDER != G_LITTLE_ENDIAN)
     return false;
   char path[512];
   snprintf(path, sizeof path, "%s/ui1-%s-%d.argbz", artdir(), name, state);

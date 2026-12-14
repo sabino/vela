@@ -1,6 +1,12 @@
 // Search is local. Keep a short-lived list of titles, never network requests,
 // history or an index of the user's files. Revalidate projects on launch.
-enum { FIND_PROJECT = 1900, FIND_DESKTOP, FIND_MATH, FIND_NOTE };
+enum {
+  INDEX_LIMIT = MAX_EXTERNAL + 144,
+  FIND_PROJECT = 1900,
+  FIND_DESKTOP,
+  FIND_MATH,
+  FIND_NOTE
+};
 struct match {
   int action, icon, score;
   char title[124], detail[72], address[192];
@@ -11,7 +17,7 @@ static struct match displayed[10];
 static char last_query[sizeof input];
 static void index_item(int target, int art, const char *name,
                        const char *detail, const char *addr) {
-  if (index_count == 256 || !name || !valid_label(name) ||
+  if (index_count == INDEX_LIMIT || !name || !valid_label(name) ||
       strlen(addr) >= sizeof index_items[0].address)
     return;
   struct match *m = &index_items[index_count++];
@@ -22,8 +28,10 @@ static void index_item(int target, int art, const char *name,
   g_strlcpy(m->address, addr, sizeof m->address);
 }
 static void build_index(void) {
+  if (index_items)
+    g_free(index_items);
   index_count = 0;
-  index_items = g_new0(struct match, 256);
+  index_items = g_new0(struct match, INDEX_LIMIT);
   const char *aliases[] = {"",
                            "",
                            "timer stopwatch",
@@ -46,23 +54,51 @@ static void build_index(void) {
                            "web internet",
                            "wifi network wireless",
                            "devices headphones pair",
+                           "photo video selfie",
+                           "images library gallery",
+                           "zoom lens",
+                           "tasks checklist",
+                           "people address book",
+                           "diary",
+                           "songs mp3 audio wav player",
+                           "recording microphone audio recorder",
+                           "read library ebooks text markdown",
+                           "city forecast rain temperature climate",
+                           "draw board pencil sketch whiteboard",
+                           "play arcade SuperTux Neverball",
+                           "guide help gestures",
+                           "quick actions favorites",
+                           "directions map places openstreetmap",
                            "charge",
                            "brightness dark light theme keyboard appearance",
                            "auto lock sleep password",
                            "version",
                            "desktop"};
-  for (int i = 1; i <= APPS; i++) {
-    if (i == SEARCH || (i >= CONVERT && i <= TRIO && !installed[i - CONVERT]))
-      continue;
-    index_item(i, i,
-               i == APPS      ? "Desktop"
-               : i == CONTROL ? "Control Center"
-                              : names[i],
-               i >= WIFI ? "Settings" : "App", aliases[i]);
+  if (!notes_search) {
+    if (settings_search) {
+      for (int j = 0; j < COUNT(topics); j++)
+        index_item(OPTION + topics[j].id, topics[j].art, topics[j].title,
+                   "Settings", topics[j].keywords);
+      return;
+    }
+    for (int i = 1; i <= APPS; i++) {
+      if (i == SEARCH || (i >= CONVERT && i <= TRIO && !installed[i - CONVERT]))
+        continue;
+      index_item(i, i,
+                 i == APPS      ? "Desktop"
+                 : i == CONTROL ? "Control Center"
+                                : names[i],
+                 (i == WIFI || i == BT || i >= BATTERY) ? "Settings" : "App",
+                 aliases[i]);
+    }
+    for (int j = 0; j < COUNT(topics); j++)
+      if (topics[j].id >= GENERAL)
+        index_item(OPTION + topics[j].id, topics[j].art, topics[j].title,
+                   "Settings", topics[j].keywords);
+    index_item(MY_APPS, LIBRARY, "My apps", "App Library", "projects");
   }
-  index_item(MY_APPS, LIBRARY, "My apps", "App Library", "projects");
-  for (int i = 0; i < 5; i++) {
-    if (!*notes[i])
+  for (int i = 0; i < COUNT(notes); i++) {
+    if ((!notes_search && private_notes) || note_in_bin(i) || !*notes[i])
       continue;
     char *line =
         g_utf8_substring(notes[i], 0, MIN(26, g_utf8_strlen(notes[i], -1)));
@@ -70,56 +106,30 @@ static void build_index(void) {
     index_item(FIND_NOTE + i, NOTES, *line ? line : "Untitled", "Notes", "");
     g_free(line);
   }
-  int fd = app_dir();
-  DIR *d = fd < 0 ? NULL : fdopendir(fd);
-  struct dirent *e;
-  if (d) {
-    VelaTile *tile = g_new(VelaTile, 1);
-    while (index_count < 256 && (e = readdir(d))) {
-      size_t n = strlen(e->d_name);
-      if (n < 6 || n > 37 || !g_str_has_suffix(e->d_name, ".vela"))
-        continue;
-      char id[33];
-      g_strlcpy(id, e->d_name, n - 4);
-      if (vela_read(fd, id, tile, NULL) > 0)
-        index_item(FIND_PROJECT, APPS, tile->title, "My apps", id);
-    }
-    closedir(d);
-    g_free(tile);
-  } else if (fd >= 0)
-    close(fd);
-  if (offline)
+  if (hide_apps || notes_search)
     return;
-  d = opendir("/usr/share/applications");
-  if (!d)
-    return;
-  while (index_count < 256 && (e = readdir(d))) {
-    if (!g_str_has_suffix(e->d_name, ".desktop") || e->d_name[0] == '-' ||
-        e->d_name[0] == '.')
-      continue;
-    char *file = g_build_filename("/usr/share/applications", e->d_name, NULL);
-    GKeyFile *k = g_key_file_new();
-    const char *grp = "Desktop Entry";
-    if (g_key_file_load_from_file(k, file, G_KEY_FILE_NONE, NULL) &&
-        !g_key_file_get_boolean(k, grp, "Hidden", NULL) &&
-        !g_key_file_get_boolean(k, grp, "NoDisplay", NULL) &&
-        g_key_file_has_key(k, grp, "Exec", NULL)) {
-      char *name = g_key_file_get_locale_string(k, grp, "Name", NULL, NULL);
-      char *type = g_key_file_get_string(k, grp, "Type", NULL);
-      if (!g_strcmp0(type, "Application"))
-        index_item(FIND_DESKTOP, APPS, name, "Linux app", e->d_name);
-      g_free(name);
-      g_free(type);
-    }
-    g_key_file_free(k);
-    g_free(file);
+  refresh_catalog();
+  for (int i = 0; i < catalog_count; i++) {
+    const struct entry *e = catalog + i;
+    index_item(e->project ? FIND_PROJECT : FIND_DESKTOP, EXTERNAL + i, e->title,
+               e->project ? "My apps" : "Linux app", e->key);
   }
-  closedir(d);
 }
 static int result_rows(void) { return H > W ? 7 : 3; }
 static int score_match(const struct match *m, const char *text) {
+  if (notes_search && m->action >= FIND_NOTE &&
+      m->action < FIND_NOTE + COUNT(notes)) {
+    char *body = g_utf8_casefold(notes[m->action - FIND_NOTE], -1);
+    bool found = strstr(body, text) != NULL;
+    g_free(body);
+    if (found)
+      return 5;
+  }
   char *s = g_utf8_casefold(m->title, -1);
-  int score = !strcmp(s, text)                             ? 6
+  int score = ((!strcmp(text, "super tux") || !strcmp(text, "super tux 2")) &&
+               !strcmp(s, "supertux"))
+                  ? 7
+              : !strcmp(s, text)                           ? 6
               : g_str_has_prefix(s, text)                  ? 5
               : g_str_match_string(text, s, true)          ? 4
               : g_str_match_string(text, m->address, true) ? 3
@@ -168,7 +178,7 @@ static int find_matches(void) {
   }
   for (int i = 0; i < index_count; i++)
     index_items[i].score = *text ? score_match(index_items + i, text) : 0;
-  for (int j = 6; j >= 2; j--)
+  for (int j = 7; j >= 2; j--)
     for (int i = 0; i < index_count; i++) {
       struct match *m = index_items + i;
       if (m->score == j && found++ >= first_result && shown_results < rows)
@@ -183,23 +193,23 @@ static void choose_result(int row) {
   struct match m = displayed[row];
   close_panel();
   int id = m.action;
-  if (id == FIND_PROJECT) {
-    if (local_installed(m.address))
-      launch("vela-open", m.address);
-    else
-      message("This app has been removed.");
-  } else if (id == FIND_DESKTOP)
-    launch("gtk-launch", m.address);
-  else if (id >= FIND_NOTE && id < FIND_NOTE + 5) {
-    book = id - FIND_NOTE;
+  if ((id >= OPTION && id <= OPTION + APPS) ||
+      (id >= OPTION + GENERAL && id < OPTION + SETTINGS_END)) {
+    open_target(SETTINGS);
+    settings_section(id - OPTION);
+  } else if (id == FIND_PROJECT || id == FIND_DESKTOP)
+    launch_entry(m.address);
+  else if (id >= FIND_NOTE && id < FIND_NOTE + COUNT(notes)) {
+    note.filter = 0;
+    select_note(id - FIND_NOTE);
     open_target(NOTES);
   } else if (id == FIND_MATH) {
     digit(0);
     result(g_ascii_strtod(m.title, NULL));
     open_target(CALC);
   } else if (id >= BATTERY && id <= APPS) {
-    section = id;
     open_target(SETTINGS);
+    settings_section(id);
   } else
     open_target(id);
   explicit_bzero(&m, sizeof m);
@@ -217,7 +227,7 @@ static int search_bottom(void) {
 }
 static void spotlight(void) {
   int w = search_width(), x = (W - w) / 2, y = search_y();
-  bool cached = !*input && w == 644 &&
+  bool cached = !notes_search && !settings_search && !*input && w == 644 &&
                 draw_plate("search", dark, x - 9, y - 9, w + 18, 341);
   if (!cached) {
     frosted(x, y, w, 70, 35);
@@ -226,7 +236,10 @@ static void spotlight(void) {
     int len = g_utf8_strlen(input, -1), limit = MAX(22, (w - 126) / 15);
     const char *q = g_utf8_offset_to_pointer(input, MAX(0, len - limit));
     txt(x + 64, y + 35, 23, 490, *input ? INK : MUTED, L, w - 129,
-        *input ? q : "Search");
+        *input            ? q
+        : notes_search    ? "Search Notes"
+        : settings_search ? "Search Settings"
+                          : "Search");
     int cursor;
     pango_layout_get_pixel_size(layout, &cursor, NULL);
     box(x + 61 + (*input ? cursor + 5 : 0), y + 21, 2.5, 29, 1, BLUE, 1);
@@ -238,6 +251,37 @@ static void spotlight(void) {
   }
   int total = find_matches();
   y += 85;
+  if (!*input && notes_search) {
+    frosted(x, y, w, 233, 29);
+    txt(x + 23, y + 30, 17, 665, INK, L, w - 48, "Notes");
+    for (int i = 0; i < MIN(3, index_count); i++) {
+      int ty = y + 53 + i * 56;
+      displayed[i] = index_items[i];
+      icon(NOTES, x + 39, ty + 25, 33);
+      txt(x + 72, ty + 25, 17, 550, INK, L, w - 120, displayed[i].title);
+      hit(RESULT + i, x + 12, ty, w - 24, 52);
+    }
+    shown_results = MIN(3, index_count);
+    if (!shown_results)
+      txt(x + w / 2, y + 111, 18, 510, MUTED, C, w - 40, "No saved notes");
+    return;
+  }
+  if (!*input && settings_search) {
+    frosted(x, y, w, 233, 29);
+    txt(x + 23, y + 30, 17, 665, INK, L, w - 48, "Settings");
+    int indices[] = {3, 4, 5};
+    for (int i = 0; i < 3; i++) {
+      const struct section_entry *e = topics + indices[i];
+      int ty = y + 53 + i * 56;
+      icon(e->art, x + 39, ty + 25, 33);
+      txt(x + 72, ty + 25, 17, 550, INK, L, w - 120, e->title);
+      chevron(x + w - 28, ty + 25, 1, lettering(MUTED));
+      displayed[i].action = OPTION + e->id;
+      hit(RESULT + i, x + 12, ty, w - 24, 52);
+    }
+    shown_results = 3;
+    return;
+  }
   if (!*input) {
     if (!cached) {
       frosted(x, y, w, 233, 29);

@@ -37,7 +37,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang llvm lld qemu-user-static \
-            wayland-protocols libwayland-dev libwayland-bin libpango1.0-dev libxkbcommon-dev \
+            wayland-protocols libwayland-dev libwayland-bin libsndfile1 libjpeg-dev libpango1.0-dev libxkbcommon-dev \
             libfontconfig-dev libcurl4-openssl-dev libjson-c-dev python3-gi python3-cairo \
             gir1.2-gtk-3.0 node-ws protobuf-compiler cpio
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0

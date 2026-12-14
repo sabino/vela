@@ -56,3 +56,29 @@ static int vela_read(int dir, const char *id, VelaTile *header, char *code) {
   close(fd);
   return len;
 }
+
+// Optional alternate artwork. A fixed-size sidecar leaves VELA01 packages
+// usable by older shells. It must correspond to the installed light tile.
+typedef struct {
+  uint32_t light[VELA_TILE * VELA_TILE], dark[VELA_TILE * VELA_TILE];
+} VelaArtwork;
+static inline bool vela_read_dark(int dir, const char *id, VelaTile *header) {
+  if (dir < 0 || !vela_id(id))
+    return false;
+  char name[48];
+  snprintf(name, sizeof name, "%s.night", id);
+  int fd = openat(dir, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0)
+    return false;
+  struct stat st;
+  VelaArtwork *art = g_new(VelaArtwork, 1);
+  bool ok = !fstat(fd, &st) && S_ISREG(st.st_mode) &&
+            st.st_size == sizeof *art &&
+            read(fd, art, sizeof *art) == sizeof *art &&
+            !memcmp(art->light, header->pixels, sizeof art->light);
+  close(fd);
+  if (ok)
+    memcpy(header->pixels, art->dark, sizeof art->dark);
+  g_free(art);
+  return ok;
+}

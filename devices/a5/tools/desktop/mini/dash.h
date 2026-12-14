@@ -17,7 +17,7 @@ enum {
   QUICK_PEER = 1670,
   RESULT = 1700
 };
-static int panel, expanded, first_result;
+static int expanded, first_result;
 static bool edge_pending, hide_keys;
 static void show_panel(int kind, bool drag);
 static void close_panel(void);
@@ -99,6 +99,69 @@ static void radio_card(int x, int top, int bt, bool on) {
   txt(x + 79, top + 24, 18, 670, INK, L, w - 131, bt ? "Bluetooth" : "Wi-Fi");
   chevron(x + w - 24, top + 37, 1, on ? lettering(BLUE) : lettering(MUTED));
 }
+static void panel_slider(int id, int x, int y, double ratio) {
+  bool speaker = id == VOL_SLIDER;
+  int w = 82, h = 275;
+  double amount = CLAMP(ratio, 0., 1.);
+  Color track = dark ? 0x35363d : 0x728298;
+  box(x, y, w, h, 41, track, .90);
+  cairo_save(g);
+  path(x, y, w, h, 41);
+  cairo_clip(g);
+  box(x, y + h * (1 - amount), w, h * amount, 0, 0xfefeff, 1);
+  cairo_restore(g);
+  int cx = x + 41, cy = y + h - 43;
+  Color ink = amount > .17 ? 0x29292e : 0xfdfdff;
+  if (!speaker) {
+    dot(cx, cy, 9, ink, .93);
+    for (int i = 0; i < 8; i++) {
+      double dx = sin(i * M_PI / 4), dy = cos(i * M_PI / 4);
+      line(cx + dx * 13, cy + dy * 13, cx + dx * 17, cy + dy * 17, 2.6, ink, 1);
+    }
+  } else {
+    cairo_move_to(g, cx - 16, cy - 6);
+    cairo_line_to(g, cx - 10, cy - 6);
+    cairo_line_to(g, cx - 2, cy - 13);
+    cairo_line_to(g, cx - 2, cy + 13);
+    cairo_line_to(g, cx - 10, cy + 6);
+    cairo_line_to(g, cx - 16, cy + 6);
+    cairo_close_path(g);
+    src(ink, 1);
+    cairo_fill(g);
+    for (int j = 0; j < (ratio > 0 ? 1 + (ratio > .4) + (ratio > .7) : 0);
+         j++) {
+      cairo_new_sub_path(g);
+      cairo_arc(g, cx, cy, 6 + 5 * j, -.72, .72);
+      cairo_set_line_width(g, 2.3);
+      src(ink, 1);
+      cairo_stroke(g);
+    }
+    if (ratio <= 0) {
+      line(cx + 5, cy - 5, cx + 15, cy + 5, 2.1, ink, 1);
+      line(cx + 5, cy + 5, cx + 15, cy - 5, 2.1, ink, 1);
+    }
+  }
+  bool fixed = fixed_art;
+  fixed_art = true;
+  txt(cx, y + 38, 15, 650, amount > .86 ? 0x29292e : 0xfdfdff, C, 70,
+      ratio < 0 ? "—" : fmt("%.0f%%", 100 * amount));
+  fixed_art = fixed;
+  if (ratio >= 0)
+    hit(id, x, y, w, h);
+}
+static void panel_level(int id, double y, bool commit) {
+  for (int i = 0; i < nh; i++)
+    if (hits[i].id == id) {
+      double v = CLAMP(1. - (y - hits[i].y) / hits[i].h, 0., 1.);
+      double px = hits[i].x + hits[i].w * v;
+      if (id == BRIGHT)
+        set_brightness(px);
+      else
+        volume_at(px, commit);
+      dirty = true;
+      return;
+    }
+}
 static void control(void) {
   int x = control_x(), y = control_top(), w = 408;
   bool cached =
@@ -163,20 +226,8 @@ static void control(void) {
             radio_label(i));
         hit(i ? EXPAND_BT : EXPAND_WIFI, x, top, w, 75);
       }
-      double v = CLAMP(bright / (double)MAX(blmax, 1), 0., 1.);
-      int t = y + 249;
-      box(x, t, w, 62, 31, dark ? 0x464f63 : 0xb7c6dc, .83);
-      box(x, t, MAX(62., w * v), 62, 31, dark ? 0x698dd2 : 0xfefeff, .97);
-      Color sun = lettering(INK);
-      ring(x + 32, t + 31, 7, 2, 1, sun, 1);
-      for (int i = 0; i < 8; i++) {
-        double dx = sin(i * M_PI / 4), dy = cos(i * M_PI / 4);
-        line(x + 32 + dx * 11, t + 31 + dy * 11, x + 32 + dx * 14,
-             t + 31 + dy * 14, 2, sun, 1);
-      }
-      txt(x + 58, t + 31, 16, 615, INK, L, 170, "Brightness");
-      txt(x + w - 21, t + 31, 16, 600, INK, R, 68, fmt("%.0f%%", v * 100));
-      hit(BRIGHT, x, t, w, 62);
+      panel_slider(BRIGHT, x, y + 248, bright / (double)MAX(blmax, 1));
+      panel_slider(VOL_SLIDER, x + 92, y + 248, volume / 100.);
     }
     const int actions[] = {CHANGE_MODE, ROTATE, KBD, SETTINGS, LOCK_NOW, CODEX};
     const char *titles[] = {dark ? "Dark" : "Light",
@@ -186,37 +237,37 @@ static void control(void) {
                             "Lock",
                             "Codex"};
     for (int i = 0; i < 6; i++) {
-      int u = x + (i % 3) * 128, vv = y + 324 + (i / 3) * 99;
+      int u = x + 185 + (i % 2) * 98, vv = y + 248 + (i / 2) * 94;
       if (!cached) {
-        box(u, vv, 120, 91, 24, WHITE, .76);
+        box(u, vv, 91, 87, 30, WHITE, .86);
         if (i == 0) {
-          dot(u + 60, vv + 32, 16, lettering(INK), 1);
-          cairo_arc(g, u + 60, vv + 32, 13, -M_PI_2, M_PI_2);
+          dot(u + 45, vv + 32, 16, lettering(INK), 1);
+          cairo_arc(g, u + 45, vv + 32, 13, -M_PI_2, M_PI_2);
           src(paper(WHITE), 1);
           cairo_fill(g);
         } else if (i == 1) {
-          cairo_arc(g, u + 60, vv + 32, 15, -M_PI_2, M_PI * 1.33);
+          cairo_arc(g, u + 45, vv + 32, 15, -M_PI_2, M_PI * 1.33);
           src(rot ? 0xf05265 : lettering(BLUE), 1);
           cairo_set_line_width(g, 2.6);
           cairo_stroke(g);
-          line(u + 60, vv + 17, u + 66, vv + 13, 2.6,
+          line(u + 45, vv + 17, u + 51, vv + 13, 2.6,
                rot ? 0xf05265 : lettering(BLUE), 1);
-          line(u + 60, vv + 17, u + 65, vv + 22, 2.6,
+          line(u + 45, vv + 17, u + 50, vv + 22, 2.6,
                rot ? 0xf05265 : lettering(BLUE), 1);
-          path(u + 55, vv + 24, 10, 16, 2);
+          path(u + 40, vv + 24, 10, 16, 2);
           src(lettering(INK), 1);
           cairo_set_line_width(g, 1.8);
           cairo_stroke(g);
         } else if (i == 2)
-          key_art(K_HIDE, u + 60, vv + 32, lettering(INK));
+          key_art(K_HIDE, u + 45, vv + 32, lettering(INK));
         else
           icon(i == 3   ? SETTINGS
                : i == 4 ? PADLOCK
                         : CODEX,
-               u + 60, vv + 32, 36);
-        txt(u + 60, vv + 67, 15, 580, INK, C, 106, titles[i]);
+               u + 45, vv + 32, 36);
+        txt(u + 45, vv + 65, 13, 565, INK, C, 86, titles[i]);
       }
-      hit(actions[i], u, vv, 120, 91);
+      hit(actions[i], u, vv, 91, 87);
     }
   }
   if (!cached)

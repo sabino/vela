@@ -1,7 +1,7 @@
 /* Overlay a quiet clock and the live battery on the shared wallpaper. */
 static void glass_plate(cairo_t *cr, struct screen *s, const char *percentage) {
   double w = s->width, h = s->height, cx = w / 2;
-  silk(cr, w, h, s->dim ? .48 : .23);
+  wallpaper_paint(cr, w, h, s->wall, s->night, s->dim);
   cairo_pattern_t *veil = cairo_pattern_create_linear(0, 0, 0, h);
   cairo_pattern_add_color_stop_rgba(veil, 0, .015, .024, .105, .35);
   cairo_pattern_add_color_stop_rgba(veil, .48, .04, .018, .12, 0);

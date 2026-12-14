@@ -60,6 +60,8 @@ static void shelf(void) {
       if (vela_read(fd, id, tile, NULL) <= 0)
         continue;
       g_strlcpy(on_shelf[i], id, sizeof on_shelf[i]);
+      if (icon_dark())
+        vela_read_dark(fd, id, tile);
       double x = 42 + (i % cols + .5) * (W - 84.) / cols,
              y = 92 + (i / cols + .5) * (H - 194.) / (12 / cols) - 16;
       cairo_surface_t *image = cairo_image_surface_create_for_data(

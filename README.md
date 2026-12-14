@@ -10,17 +10,25 @@ A native touch desktop and app platform for the first Wi-Fi iPad mini running Ca
 
 The target is P105, Alpine ARMv7 hard-float and a working Cascadia labwc session. Existing iOS installations, partitioning, boot firmware and kernel deployment are outside the installer. Vela 1.1.0 and the subsequent motion and touch builds ran on a physical P105. See the [test record](VERIFICATION.md#physical-ipad-mini). Treat the slide lock as a gesture guard. It has no passcode.
 
-## Home and motion
+## The 1.2 source preview
 
-The current source adds two Home pages and a movable dock. Swipe sideways, or tap either page dot. Hold for just under half a second and drag an icon onto another to trade places. Pause at the edge to cross pages. Tap **Done** to finish. Settings → Display includes **Preview motion** and **Reduce motion**.
+This revision runs on the original Wi-Fi mini under Cascadia. The downloadable 1.1.0 release predates this interface. Build from [the source](devices/a5/tools/desktop/mini/README.md) or use a verified preview bundle.
 
-On the iPad the launcher uses OpenGL ES 2 on the PowerVR SGX543MP2. The [replay](https://sabino.pro/vela/images/motion.mp4) uses the same layout and timing with sample data on the software renderer. The [illustrated guide](https://sabino.pro/vela/guide.html#motion) covers both. The fixed v1.1.0 archive predates these changes. See [build instructions](devices/a5/tools/desktop/mini/README.md) for the source preview.
+* **Home and the status bar.** Swipe across pages, drag and swap icons, or tap the clock and battery. The first five positions belong to the dock. App Library and Search share the same catalog as Home. It includes trusted Linux desktop entries, installed store modules and validated personal apps. When both SuperTux launchers are available, Home uses touch controls. The separate keyboard version remains in App Library.
+* **Widgets.** Hold an icon or empty space and tap Add Widget. Clock, Batteries, Codex, Calendar, Notes, Storage, Wi-Fi and Weather use the same gesture system. Move, resize or remove a widget in edit mode. Layout changes go through an ordered save queue.
+* **Settings.** Swipe the sidebar or use its search field. Choose an appearance schedule, wallpaper, app icon style, text weight, keyboard settings, gestures and media permissions. Vertical speaker and brightness controls are in Control Center.
+* **Apps.** Camera uses the two P105 V4L2 devices. Shots use the preview dimensions. Video is silent MJPEG, up to 60 seconds. Photos has favorites and a recoverable bin. Notes supports checklists, pinning and 32 local entries. Files, Books, Music, Voice Memos, Journal, Contacts, Reminders, Freeform, Games, Shortcuts and Tips share the native shell. Maps opens OpenStreetMap in Vela Web. Weather sends a city query and selected coordinates to [Open-Meteo](https://open-meteo.com/) on request. Review the provider’s [noncommercial terms](https://open-meteo.com/en/terms) before distribution.
+* **Codex.** Tap the title in chat to choose a model and one of its supported effort levels. The menu comes from the [local app server](https://developers.openai.com/codex/app-server/). Tap the two lines for recent chats, the pencil for a new one and + for project tools. Replies render in a scrollable conversation. The app builder checks the app and icon in both appearances.
+
+![Widget gallery with local previews](docs/images/widgets.png)
+
+Vela is an independent Linux desktop. Apple-only apps and services such as iMessage, FaceTime, iCloud sync and the Apple App Store are unavailable. This [verification record](VERIFICATION.md) distinguishes physical checks from isolated tests, including the current kernel limitations.
 
 ## Search, Control Center and the keyboard
 
 Pull down in the middle of Home for [Search](https://sabino.pro/vela/guide.html#search). Type a few letters or a calculation. Pull down from the top edge for [Control Center](https://sabino.pro/vela/guide.html#controls), even over another app. Tap Wi-Fi or Bluetooth to see nearby connections. Tap an entry for details in Settings. Swipe up or tap outside to dismiss either panel.
 
-In **Settings → Display**, choose Light, Dark or Automatic and set the keyboard separately. Flick down on a letter to type its small upper symbol. The globe switches between number and punctuation hints and Portuguese alternatives. Vela uses a native Linux keyboard. The microphone shortcut opens Codex Voice and waits for your input.
+In **Settings → Display &amp; Brightness**, choose Light, Dark or Automatic and set the keyboard separately. Flick down on a letter to type its small upper symbol. The globe switches between number and punctuation hints and Portuguese alternatives. Vela uses a native Linux keyboard. The microphone shortcut opens Codex Voice and waits for your input.
 
 ![Search over Home, landscape with a dark keyboard and sample data](docs/images/search-home.png)
 
@@ -28,11 +36,11 @@ In **Settings → Display**, choose Light, Dark or Automatic and set the keyboar
 
 Open **Codex → Account → Setup** to check the four skills and microphone card. Tap **Test workspace** to check shell permissions offline. See the [kernel notes](kernel/BUILD.md) if your current system lacks user namespaces.
 
-In a new chat try “Build a weekly habit tracker, give it an icon, test it and install it here.” The [touch SDK](sdk/touch/) checks the drawings and app tests, then installs into App Library → My apps. See [Week](sdk/touch/week.lua), the [four skills](skills/) and the [walkthrough](https://sabino.pro/vela/guide.html#build).
+In a new chat try “Build a weekly habit tracker, give it an icon, test it and install it here.” The [touch SDK](sdk/touch/) checks the drawings and app tests, then installs on Home and in App Library → My apps. See [Week](sdk/touch/week.lua), the [four skills](skills/) and the [walkthrough](https://sabino.pro/vela/guide.html#build).
 
 Use Voice to choose experimental live audio or dictation with review. System status and built-in launches use local tool calls. A root command requires an unlocked, foreground review of that exact command. Its output is shared with the model. A swipe lock cannot authenticate the owner.
 
-## One script
+## Install the pinned 1.1.0 release
 
 From a Windows, macOS or Linux host, download [install.py](https://sabino.pro/vela/install.py). Run it with Python 3 and OpenSSH, replacing IPAD_ADDRESS with a known iPad address or alias.
 
@@ -42,7 +50,7 @@ python3 install.py IPAD_ADDRESS
 
 Use `--check` to run only the device preflight or `--verify-only` to check the download locally. Supply `-i PATH` to select an SSH key. Confirm the iPad’s host key. On the tablet itself, download [install.sh](https://sabino.pro/vela/install.sh) and run `sh install.sh` as root. Both installers check the pinned release digest. The next normal labwc session picks up the desktop. Save the recovery command printed during installation.
 
-## What ships
+## What ships in 1.1.0
 
 | Component | Runtime behavior |
 | --- | --- |

@@ -1,28 +1,4 @@
-static void chat_body(int x, int y, int w, int h, const char *s) {
-  PangoLayout *p = pango_cairo_create_layout(g);
-  pango_font_description_set_absolute_size(font, 18 * PANGO_SCALE);
-  pango_font_description_set_weight(font, PANGO_WEIGHT_NORMAL);
-  pango_layout_set_font_description(p, font);
-  pango_layout_set_width(p, (w - 68) * PANGO_SCALE);
-  pango_layout_set_wrap(p, PANGO_WRAP_WORD_CHAR);
-  pango_layout_set_spacing(p, 5 * PANGO_SCALE);
-  pango_layout_set_text(p, s, -1);
-  int height;
-  pango_layout_get_pixel_size(p, NULL, &height);
-  chat.offset = CLAMP(chat.offset, 0, MAX(0, height - h));
-  cairo_save(g);
-  cairo_rectangle(g, x, y, w - 66, h);
-  cairo_clip(g);
-  cairo_move_to(g, x, y - chat.offset);
-  src(lettering(INK), 1);
-  pango_cairo_show_layout(g, p);
-  cairo_restore(g);
-  g_object_unref(p);
-  if (height > h && h >= 96) {
-    button(RESULT_UP, x + w - 52, y, 50, 44, BG, BLUE, "Up");
-    button(RESULT_DOWN, x + w - 52, y + h - 44, 50, 44, BG, BLUE, "Dn");
-  }
-}
+#include "chat-ui.h"
 static void setup_view(void) {
   header("Codex setup", BG, INK);
   int w = MIN(W - 80, 688), x = (W - w) / 2, y = MAX(85, (H - 548) / 2);
@@ -58,17 +34,18 @@ static void setup_view(void) {
     txt(W / 2, y + 509, 18, 610, BLUE, C, w, "Checking…");
 }
 static void chat_view(void) {
-  if (chat.view == SHOW_SETUP) {
+  if (chat.view == SHOW_SETUP && !device.key) {
     setup_view();
     return;
   }
-  if (chat.view == SHOW_ACCOUNT) {
+  if (chat.view == SHOW_ACCOUNT && !device.key) {
     codex_view();
     button(SHOW_CHAT, W - 149, 15, 124, 48, WHITE, BLUE, "Chat");
     return;
   }
   bool composing = edit == CODEX;
-  header("Codex", WHITE, INK);
+  if ((device.key && !device.project) || chat.view == RECORD_INFO)
+    header("Codex", WHITE, INK);
   if (device.key && !device.project) {
     int x = MAX(35, (W - 724) / 2), w = W - 2 * x, y = MAX(88, (H - 460) / 2);
     box(x, y, w, 444, 31, BG, 1);
@@ -104,10 +81,10 @@ static void chat_view(void) {
              0xc62b48, WHITE, "Allow once");
     return;
   }
-  if (!composing && !chat.task && chat.view != RECORD_INFO) {
-    button(NEW_CHAT, W - 135, 15, 113, 48, BG, BLUE, "New chat");
-  } else if (composing)
-    button(SAVE, W - 141, 15, 120, 48, BG, BLUE, "Done");
+  if (chat.view == MODEL_MENU) {
+    model_view();
+    return;
+  }
   int w = MIN(W - 80, 760), x = (W - w) / 2;
   if (chat.view == RECORD_INFO) {
     button(SHOW_CHAT, x, 94, 110, 47, BG, BLUE, "‹  Chat");
@@ -164,85 +141,33 @@ static void chat_view(void) {
     return;
   }
   if (chat.view == SHOW_RECENT) {
-    button(SHOW_CHAT, x, 97, 110, 47, BG, BLUE, "‹  Chat");
-    txt(x, 207, 33, 680, INK, L, w, "Recent conversations");
-    txt(x, 250, 17, 520, MUTED, L, w, chat.state);
-    for (int i = 0; i < chat.count; i++)
-      row(x, 291 + 69 * i, w, chat.names[i], "", PICK_CHAT + i);
+    history_view(x, w);
     return;
   }
-  int cy = H - (composing ? keyboard_height()+96 : 160);
-  bool empty = !*chat.question && !*chat.reply;
-  if (!composing) {
-    const int shortcuts[] = {SHOW_RECENT, PROJECT, SHOW_MY_APPS, PREVIEW,
-                             SHOW_ACCOUNT};
-    const char *labels[] = {"History", "Files", "My apps", "Preview site",
-                            "Account"};
-    for (int i = 0; i < 5; i++)
-      button(shortcuts[i], x + i * w / 5, 87, w / 5 - 7, 46, BG, 0x30436d,
-             labels[i]);
-    if (empty) {
-      int y = 178 + (H - 728) / 3;
-      for (int i = 3; i; i--)
-        dot(W / 2, y + 44, 47 + 10 * i, 0x446bff, .035);
-      icon(CODEX, W / 2, y + 44, 78);
-      txt(W / 2, y + 145, 36, 665, INK, C, w, "What should we make?");
-      txt(W / 2, y + 186, 17, 480, MUTED, C, w,
-          "Your workspace is on this iPad. Codex runs when you ask.");
-      const char *titles[] = {"Make an app", "Explore files", "Check my iPad"};
-      const char *captions[] = {"A habit tracker", "See my projects",
-                                "Battery and storage"};
-      for (int i = 0; i < 3; i++) {
-        int xx = x + i * w / 3, yy = y + 239;
-        box(xx, yy, w / 3 - 9, 102, 22,
-            (Color[]){0xeaf3ff, 0xeff8f5, 0xf5f0ff}[i], 1);
-        txt(xx + 17, yy + 35, 18, 665,
-            (Color[]){0x105ac1, 0x007c6d, 0x7045c9}[i], L, w / 3 - 39,
-            titles[i]);
-        txt(xx + 17, yy + 68, 15, 480, MUTED, L, w / 3 - 38, captions[i]);
-        hit(START_BUILD + i, xx, yy, w / 3 - 9, 102);
-      }
-    }
-  }
-  if (!empty) {
-    int top = composing ? 80 : 155;
-    box(x + w * .13, top, w * .87, 58, 23, 0xe9f1ff, 1);
-    txt(x + w - 22, top + 29, 17, 550, INK, R, w * .87 - 42, chat.question);
-    icon(CODEX, x + 15, top + 97, 30);
-    txt(x + 42, top + 97, 16, 665, INK, L, w - 60, "Codex");
-    chat_body(x, top + 130, w, cy - top - 143,
-              *chat.reply ? chat.reply : chat.state);
-  } else if (composing) {
-    txt(W / 2, cy - 110, 25, 620, INK, C, w,
-        "Describe what you want to build.");
-    txt(W / 2, cy - 68, 17, 470, MUTED, C, w,
-        "Leave passwords and private files out of your prompt.");
-  }
-  box(x, cy, w, 80, 30, 0xf0f3f9, 1);
-  const char *s = composing ? input : draft;
-  if (*s || composing) {
-    char *value = g_strconcat(s, composing ? "|" : "", NULL);
-    paragraph(x + 23, cy + 14, w - 248, 52, value, 18);
-    g_free(value);
-  } else
-    txt(x + 24, cy + 40, 19, 480, MUTED, L, w - 226, "Ask Codex");
-  hit(WRITE_CHAT, x, cy, w - 212, 80);
-  if (chat.task)
-    button(STOP_CHAT, x + w - 132, cy + 12, 118, 56, 0xca3350, WHITE, "Stop");
-  else {
-    button(RECORD_INFO, x + w - 211, cy + 12, 87, 56, WHITE, BLUE, "Voice");
-    button(SEND_CHAT, x + w - 113, cy + 12, 100, 56, BLUE, WHITE, "Send");
-  }
-  if (composing)
-    keypad();
-  else
-    txt(W / 2, cy + 111, 15, 510, MUTED, C, w,
-        *chat.state ? chat.state
-        : logged_in ? "Projects  ·  Workspace access  ·  Online service"
-                    : "Open Account to sign in. Messages are sent to OpenAI.");
+  conversation(composing);
+}
+static void copy_text(const char *text) {
+  if (offline || !*text)
+    return;
+  GError *err = NULL;
+  GSubprocess *p = g_subprocess_new(
+      G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, &err,
+      "/usr/bin/wl-copy", "--type", "text/plain;charset=utf-8", NULL);
+  bool ok = p &&
+            g_subprocess_communicate_utf8(p, text, NULL, NULL, NULL, &err) &&
+            g_subprocess_get_successful(p);
+  if (p)
+    g_object_unref(p);
+  g_clear_error(&err);
+  message(ok ? "Copied" : "Clipboard unavailable.");
 }
 static void chat_action(int id) {
+  if (id == CHAT_BOTTOM) {
+    chat.follow = true;
+    return;
+  }
   if (id == RESULT_UP || id == RESULT_DOWN) {
+    chat.follow = false;
     chat.offset += id == RESULT_UP ? -82 : 82;
     return;
   }
@@ -268,16 +193,45 @@ static void chat_action(int id) {
     stop_turn();
     return;
   }
+  if (id == CHAT_COPY) {
+    copy_text(chat.reply);
+    return;
+  }
+  if (id == CHAT_EDIT) {
+    safe_text(draft, sizeof draft, chat.question);
+    id = WRITE_CHAT;
+  }
   if (id == DISCARD || id == SHOW_CHAT) {
+    if (chat.task == HISTORY || chat.task == MODEL_LIST)
+      stop_turn();
     interrupt_audio();
     chat.view = 0;
     return;
   }
-  if (chat.task) {
+  if (chat.task && !(chat.task == ASK && id == WRITE_CHAT)) {
     message("Wait for the current task or tap Stop.");
     return;
   }
+  if (model_action(id))
+    return;
+  if (id == CHAT_TOOLS) {
+    chat.view = CHAT_TOOLS;
+    return;
+  }
+  if (id == HISTORY_OLDER || id == HISTORY_NEWER) {
+    int n = chat.history_page + (id == HISTORY_OLDER ? 1 : -1);
+    if (n >= 0 && n < COUNT(chat.history_cursor) &&
+        (!n || *chat.history_cursor[n])) {
+      chat.history_page = n;
+      chat.count = 0;
+      begin_chat(HISTORY);
+    }
+    return;
+  }
   if (id == NEW_CHAT) {
+    clear_exchanges();
+    clear_metrics();
+    chat.max_offset = 0;
     interrupt_audio();
     chat.view = 0;
     chat.offset = 0;
@@ -289,7 +243,8 @@ static void chat_action(int id) {
     return;
   }
   if (id == SHOW_SETUP || id == SHOW_ACCOUNT) {
-    prefs();
+    if (!offline)
+      refresh_account();
     chat.view = id;
     return;
   }
@@ -318,13 +273,23 @@ static void chat_action(int id) {
               sizeof input);
     return;
   }
+  if (id == DICTATE_NOW) {
+    if (mic_disabled) {
+      message("Allow voice input in Privacy & Security.");
+      return;
+    }
+    chat.view = RECORD_INFO;
+    begin_chat(CAPTURE);
+    return;
+  }
   if (id == RECORD_INFO) {
     chat.view = id;
     *chat.state = 0;
     return;
   }
   if (id == LIVE_START && chat.view == RECORD_INFO && !chat.wav) {
-    tick();
+    if (!offline)
+      refresh_account();
     if (!logged_in && !offline) {
       chat.view = SHOW_ACCOUNT;
       message("Sign in to use live voice.");
@@ -333,7 +298,7 @@ static void chat_action(int id) {
     begin_chat(LIVE_VOICE);
     return;
   }
-  if (id == RECORD) {
+  if (id == RECORD && chat.view == RECORD_INFO) {
     begin_chat(CAPTURE);
     return;
   }
@@ -342,13 +307,15 @@ static void chat_action(int id) {
     return;
   }
   if (id == SHOW_RECENT) {
+    chat.history_page = 0;
     chat.view = id;
     chat.count = 0;
     begin_chat(HISTORY);
     return;
   }
   if (id >= PICK_CHAT && id < PICK_CHAT + chat.count) {
-    safe_text(chat.thread, sizeof chat.thread, chat.ids[id - PICK_CHAT]);
+    safe_text(chat.pending_thread, sizeof chat.pending_thread,
+              chat.ids[id - PICK_CHAT]);
     chat.offset = 0;
     begin_chat(REOPEN);
     return;
@@ -358,7 +325,8 @@ static void chat_action(int id) {
       message("Enter a message first.");
       return;
     }
-    prefs();
+    if (!offline)
+      refresh_account();
     if (!logged_in && !offline) {
       chat.view = SHOW_ACCOUNT;
       message("Your draft is saved. Sign in to send.");
@@ -368,6 +336,8 @@ static void chat_action(int id) {
       message("The preview cannot send messages.");
       return;
     }
+    archive_exchange();
+    chat.follow = true;
     safe_text(chat.question, sizeof chat.question, draft);
     chat.offset = 0;
     *chat.reply = 0;

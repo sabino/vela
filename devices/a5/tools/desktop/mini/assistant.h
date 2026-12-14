@@ -41,14 +41,18 @@ enum {
   CAPTURE,
   TRANSCRIBE,
   LIVE_VOICE,
-  SELF_CHECK
+  SELF_CHECK,
+  MODEL_LIST
 };
 static int shell_check;
 static struct {
   int view, task, in, out, offset, pidfd;
-  int64_t since, deadline;
-  bool quit, initialized;
-  char thread[120], turn[120], question[4097], reply[24577], state[115];
+  int64_t since, deadline, redraw, last_paint;
+  bool quit, initialized, follow, repair_history;
+  int max_offset, history_page;
+  char history_cursor[16][512];
+  char thread[120], pending_thread[120], turn[120], question[4097],
+      reply[24577], state[115];
   char names[5][181], ids[5][120];
   int count;
   GString *rx, *tx, *wav;
@@ -69,8 +73,21 @@ static void safe_text(char *dest, size_t size, const char *value) {
     dest[end - dest] = 0;
 }
 static void status_line(const char *s) {
+  bool changed = strcmp(chat.state, s) != 0;
   safe_text(chat.state, sizeof chat.state, s);
-  dirty = true;
+  if (changed && page == CODEX && !panel)
+    dirty = true;
+}
+static void stream_paint(bool final) {
+  if (page != CODEX || panel || locked || covered)
+    return;
+  int64_t now = ms();
+  if (final || now - chat.last_paint >= 75) {
+    chat.last_paint = now;
+    chat.redraw = 0;
+    dirty = true;
+  } else
+    chat.redraw = chat.last_paint + 75;
 }
 static void clear_sound(void) {
   if (chat.wav) {
@@ -104,6 +121,10 @@ static void disconnect_chat(const char *s) {
   if (chat.rx)
     g_string_free(chat.rx, TRUE);
   chat.rx = chat.tx = NULL;
+  if (chat.task == ASK && s && *s && !*chat.reply && !*draft && !chat.quit)
+    safe_text(draft, sizeof draft, chat.question);
+  *chat.pending_thread = 0;
+  chat.redraw = 0;
   chat.task = IDLE;
   chat.quit = false;
   chat.initialized = false;
@@ -139,33 +160,67 @@ static void request(int id, const char *method, J *params) {
   json_object_object_add(o, "params", params);
   emit_json(o);
 }
+#include "models.h"
 #include "device.h"
 #include "realtime.h"
 static void server_hello(void) {
   J *p = obj(), *client = obj();
   put_s(client, "name", "vela");
   put_s(client, "title", "Vela");
-  put_s(client, "version", "1.1.0");
+  put_s(client, "version", "1.2.0");
   J *caps = obj();
   json_object_object_add(caps, "experimentalApi",
                          json_object_new_boolean(true));
+  const char *skip[] = {
+      "item/commandExecution/outputDelta", "item/fileChange/outputDelta",
+      "item/fileChange/patchUpdated",      "turn/diff/updated",
+      "item/reasoning/textDelta",          "item/reasoning/summaryTextDelta",
+      "item/reasoning/summaryPartAdded"};
+  J *opt = json_object_new_array();
+  for (int i = 0; i < COUNT(skip); i++)
+    json_object_array_add(opt, json_object_new_string(skip[i]));
+  json_object_object_add(caps, "optOutNotificationMethods", opt);
   json_object_object_add(p, "capabilities", caps);
   json_object_object_add(p, "clientInfo", client);
   request(1, "initialize", p);
 }
 static void start_request(void) {
+  if (chat.task == MODEL_LIST ||
+      (chat.task == ASK && *models.id && !models.confirmed)) {
+    reset_models();
+    request_models("");
+    return;
+  }
   J *p = obj();
   if (chat.task == HISTORY) {
     json_object_object_add(p, "limit", json_object_new_int(5));
     put_s(p, "cwd", "/home/mini/Projects");
+    if (chat.history_page)
+      put_s(p, "cursor", chat.history_cursor[chat.history_page]);
+    if (!chat.repair_history)
+      json_object_object_add(p, "useStateDbOnly",
+                             json_object_new_boolean(true));
     request(2, "thread/list", p);
   } else {
     put_s(p, "cwd", "/home/mini/Projects");
     put_s(p, "approvalPolicy", "on-request");
     put_s(p, "sandbox", "workspace-write");
-    if (*chat.thread)
-      put_s(p, "threadId", chat.thread);
-    else {
+    if (chat.task == ASK && models.confirmed && *models.id)
+      put_s(p, "model", models.id);
+    const char *thread = chat.task == REOPEN && *chat.pending_thread
+                             ? chat.pending_thread
+                             : chat.thread;
+    if (*thread) {
+      put_s(p, "threadId", thread);
+      json_object_object_add(p, "excludeTurns", json_object_new_boolean(true));
+      if (chat.task == REOPEN) {
+        J *first = obj();
+        put_s(first, "sortDirection", "desc");
+        put_s(first, "itemsView", "summary");
+        json_object_object_add(first, "limit", json_object_new_int(8));
+        json_object_object_add(p, "initialTurnsPage", first);
+      }
+    } else {
       json_object_object_add(p, "dynamicTools", device_tools());
       put_s(p, "developerInstructions",
             "This is Vela on iPad mini. Use vela-device for device operations, "
@@ -175,7 +230,7 @@ static void start_request(void) {
             "and create to build, test and install. Then use vela_device open "
             "my/ID.");
     }
-    request(3, *chat.thread ? "thread/resume" : "thread/start", p);
+    request(3, *thread ? "thread/resume" : "thread/start", p);
   }
 }
 static void ask_server(void) {
@@ -185,6 +240,11 @@ static void ask_server(void) {
   put_s(m, "text", chat.question);
   json_object_array_add(a, m);
   json_object_object_add(p, "input", a);
+  if (models.confirmed && *models.id) {
+    put_s(p, "model", models.id);
+    if (*models.effort)
+      put_s(p, "effort", models.effort);
+  }
   request(4, "turn/start", p);
   status_line("Working in Projects…");
 }
@@ -211,24 +271,84 @@ static int arrlen(J *o) {
              ? (int)json_object_array_length(o)
              : 0;
 }
-static void restore_conversation(J *thread) {
-  J *turns = field(thread, "turns");
-  *chat.reply = *chat.question = 0;
-  if (!arrlen(turns))
+// Retain recent text only while the shell is alive. Use the server's
+// bounded history pages on resume, never persist local copies of chat.
+struct exchange {
+  char *question, *reply;
+};
+static struct exchange exchanges[15];
+static int exchange_count;
+static void clear_exchanges(void) {
+  while (exchange_count) {
+    struct exchange *e = exchanges + --exchange_count;
+    g_free(e->question);
+    g_free(e->reply);
+    *e = (struct exchange){0};
+  }
+  chat.follow = true;
+}
+static void archive_exchange(void) {
+  if (!*chat.question && !*chat.reply)
     return;
-  J *items =
-      field(json_object_array_get_idx(turns, arrlen(turns) - 1), "items");
-  for (int j = 0; j < arrlen(items); j++) {
-    J *m = json_object_array_get_idx(items, j);
-    if (!strcmp(str(m, "type"), "agentMessage"))
-      safe_text(chat.reply, sizeof chat.reply, str(m, "text"));
-    if (!strcmp(str(m, "type"), "userMessage")) {
-      J *content = field(m, "content");
-      if (arrlen(content))
-        safe_text(chat.question, sizeof chat.question,
-                  str(json_object_array_get_idx(content, 0), "text"));
+  if (exchange_count == COUNT(exchanges)) {
+    g_free(exchanges[0].question);
+    g_free(exchanges[0].reply);
+    memmove(exchanges, exchanges + 1, (--exchange_count) * sizeof *exchanges);
+  }
+  exchanges[exchange_count++] =
+      (struct exchange){g_strdup(chat.question), g_strdup(chat.reply)};
+}
+static void restore_conversation(J *thread) {
+  J *turns = field(thread, "data");
+  bool reverse = turns != NULL;
+  if (!turns)
+    turns = field(thread, "turns");
+  clear_exchanges();
+  *chat.question = *chat.reply = 0;
+  int n = MIN(16, arrlen(turns));
+  for (int i = 0; i < n; i++) {
+    J *turn = json_object_array_get_idx(turns, reverse ? n - i - 1
+                                                       : arrlen(turns) - n + i);
+    J *items = field(turn, "items");
+    bool started = false;
+    for (int j = 0; j < arrlen(items); j++) {
+      J *m = json_object_array_get_idx(items, j);
+      bool agent = !strcmp(str(m, "type"), "agentMessage"),
+           user = !strcmp(str(m, "type"), "userMessage");
+      if (!agent && !user)
+        continue;
+      if (!started) {
+        archive_exchange();
+        *chat.question = *chat.reply = 0;
+        started = true;
+      }
+      if (agent)
+        safe_text(chat.reply, sizeof chat.reply, str(m, "text"));
+      if (user) {
+        J *content = field(m, "content");
+        for (int k = 0; k < arrlen(content); k++) {
+          const char *q = str(json_object_array_get_idx(content, k), "text");
+          if (*q) {
+            safe_text(chat.question, sizeof chat.question, q);
+            break;
+          }
+        }
+      }
     }
   }
+}
+static void completed_history(J *t) {
+  if (!json_object_is_type(field(t, "turns") ?: field(t, "data"),
+                           json_type_array)) {
+    disconnect_chat("Could not load messages. Try again.");
+    return;
+  }
+  if (*chat.pending_thread)
+    safe_text(chat.thread, sizeof chat.thread, chat.pending_thread);
+  restore_conversation(t);
+  chat.view = 0;
+  disconnect_chat(
+      *chat.reply || *chat.question ? "" : "No messages in this conversation.");
 }
 static void handle_json(J *o) {
   J *params = field(o, "params"), *res = field(o, "result"),
@@ -256,6 +376,12 @@ static void handle_json(J *o) {
     return;
   }
   if (field(o, "error")) {
+    if (chat.task == ASK && !*chat.reply && !*draft)
+      safe_text(draft, sizeof draft, chat.question);
+    if (chat.task == MODEL_LIST) {
+      disconnect_chat("Cannot list models. Check sign-in and try again.");
+      return;
+    }
     disconnect_chat(
         chat.task == LIVE_VOICE
             ? "Live voice unavailable. Try dictation or check your account."
@@ -272,34 +398,86 @@ static void handle_json(J *o) {
     case 2: {
       J *a = field(res, "data");
       chat.count = MIN(5, arrlen(a));
+      if (!chat.count && !chat.history_page && !chat.repair_history) {
+        chat.repair_history = true;
+        start_request();
+        break;
+      }
       for (int i = 0; i < chat.count; i++) {
         J *m = json_object_array_get_idx(a, i);
         safe_text(chat.ids[i], 120, str(m, "id"));
-        const char *s = str(m, "preview");
+        const char *s = *str(m, "name") ? str(m, "name") : str(m, "preview");
         safe_text(chat.names[i], 181, *s ? s : "Untitled session");
         g_strdelimit(chat.names[i], "\n\r\t", ' ');
       }
+      if (chat.history_page + 1 < COUNT(chat.history_cursor))
+        safe_text(chat.history_cursor[chat.history_page + 1],
+                  sizeof chat.history_cursor[0], str(res, "nextCursor"));
       disconnect_chat(chat.count ? "Choose a session."
                                  : "No saved conversations yet.");
       break;
     }
     case 3: {
       J *t = field(res, "thread");
-      safe_text(chat.thread, sizeof chat.thread, str(t, "id"));
-      if (!*chat.thread) {
+      const char *received = str(t, "id");
+      if (!*received || strlen(received) >= sizeof chat.thread ||
+          (chat.task == REOPEN && *chat.pending_thread &&
+           strcmp(chat.pending_thread, received))) {
         disconnect_chat("Could not open this conversation.");
         return;
       }
       if (chat.task == REOPEN) {
-        restore_conversation(t);
-        chat.view = 0;
-        disconnect_chat("Last exchange restored.");
-      } else if (chat.task == LIVE_VOICE)
-        realtime_start();
-      else
-        ask_server();
+        safe_text(chat.pending_thread, sizeof chat.pending_thread, received);
+        J *first = field(res, "initialTurnsPage");
+        bool messages = false;
+        J *turns = field(first, "data");
+        for (int i = 0; i < arrlen(turns) && !messages; i++) {
+          J *items = field(json_object_array_get_idx(turns, i), "items");
+          for (int j = 0; j < arrlen(items); j++) {
+            J *item = json_object_array_get_idx(items, j);
+            if (!strcmp(str(item, "type"), "agentMessage") &&
+                *str(item, "text"))
+              messages = true;
+          }
+        }
+        if (messages)
+          completed_history(first);
+        else if (arrlen(field(t, "turns")))
+          completed_history(t);
+        else {
+          J *q = obj();
+          put_s(q, "threadId", chat.pending_thread);
+          put_s(q, "itemsView", "full");
+          put_s(q, "sortDirection", "desc");
+          json_object_object_add(q, "limit", json_object_new_int(4));
+          request(7, "thread/turns/list", q);
+        }
+      } else {
+        safe_text(chat.thread, sizeof chat.thread, received);
+        if (chat.task == LIVE_VOICE)
+          realtime_start();
+        else
+          ask_server();
+      }
       break;
     }
+    case 8:
+      if (!parse_models(res))
+        break;
+      if (chat.task == ASK) {
+        if (!models.confirmed) {
+          safe_text(draft, sizeof draft, chat.question);
+          chat.view = MODEL_MENU;
+          disconnect_chat("Choose an available model and reasoning level.");
+        } else
+          start_request();
+      } else
+        disconnect_chat(
+            models.loaded ? "" : "No models available. Check your account.");
+      break;
+    case 7:
+      completed_history(res);
+      break;
     case 4:
       safe_text(chat.turn, sizeof chat.turn, str(field(res, "turn"), "id"));
       break;
@@ -308,6 +486,11 @@ static void handle_json(J *o) {
   }
   if (strcmp(str(params, "threadId"), chat.thread))
     return;
+  if (!chat.quit && *chat.thread &&
+      (chat.task == ASK || chat.task == LIVE_VOICE) &&
+      (g_str_has_prefix(method, "turn/") || g_str_has_prefix(method, "item/") ||
+       g_str_has_prefix(method, "thread/realtime/")))
+    chat.deadline = ms() + 600000;
   if (chat.task == LIVE_VOICE && g_str_has_prefix(method, "thread/realtime/")) {
     realtime_event(method, params);
     return;
@@ -317,15 +500,17 @@ static void handle_json(J *o) {
   } else if (!strcmp(method, "item/agentMessage/delta")) {
     size_t n = strlen(chat.reply);
     safe_text(chat.reply + n, sizeof chat.reply - n, str(params, "delta"));
-    dirty = true;
+    stream_paint(false);
   } else if (!strcmp(method, "item/completed") ||
              !strcmp(method, "item/started")) {
     J *item = field(params, "item");
     const char *type = str(item, "type");
     if (!strcmp(type, "agentMessage") && *str(item, "text")) {
       safe_text(chat.reply, sizeof chat.reply, str(item, "text"));
-      dirty = true;
+      stream_paint(true);
     }
+    if (!strcmp(type, "reasoning") && !strcmp(method, "item/started"))
+      status_line("Thinking…");
     if (!strcmp(type, "commandExecution"))
       status_line("Running a workspace command…");
     if (!strcmp(type, "fileChange"))
@@ -336,8 +521,7 @@ static void handle_json(J *o) {
       return;
     }
     const char *s = str(field(params, "turn"), "status");
-    disconnect_chat(!strcmp(s, "completed")
-                        ? "Done. Open Files to see your work."
+    disconnect_chat(!strcmp(s, "completed") ? ""
                     : !strcmp(s, "interrupted")
                         ? "Stopped."
                         : "Task failed. Check the account and connection.");
@@ -391,7 +575,18 @@ static void chat_io(short read_flags, short write_flags) {
         J *response = json_tokener_parse(chat.rx->str);
         const char *words = str(response, "text");
         if (*words) {
-          safe_text(draft, sizeof draft, words);
+          if (*draft) {
+            size_t n = strlen(draft);
+            if (n + 1 + strlen(words) < sizeof draft) {
+              draft[n] = ' ';
+              safe_text(draft + n + 1, sizeof draft - n - 1, words);
+            } else {
+              disconnect_chat("Draft is full. Dictation was not added.");
+              json_object_put(response);
+              return;
+            }
+          } else
+            safe_text(draft, sizeof draft, words);
           chat.view = 0;
           disconnect_chat("Review the transcript before sending.");
         } else
@@ -402,6 +597,7 @@ static void chat_io(short read_flags, short write_flags) {
         disconnect_chat("Codex stopped. Check sign-in or open Terminal.");
       return;
     }
+    gsize scan = chat.rx->len, consumed = 0;
     g_string_append_len(chat.rx, buf, n);
     if (chat.rx->len > 2 * 1024 * 1024) {
       disconnect_chat("Response too large. Open Terminal.");
@@ -410,22 +606,29 @@ static void chat_io(short read_flags, short write_flags) {
     if (chat.task == CAPTURE || chat.task == TRANSCRIBE ||
         chat.task == SELF_CHECK)
       continue;
-    while (chat.rx) {
-      char *nl = memchr(chat.rx->str, '\n', chat.rx->len);
+    // The prefix was already examined for a newline. Scan the new bytes
+    // once, then retire all complete records in a single move.
+    while (chat.rx && scan < chat.rx->len) {
+      char *nl = memchr(chat.rx->str + scan, '\n', chat.rx->len - scan);
       if (!nl)
         break;
-      int len = (int)(nl - chat.rx->str);
+      scan = (gsize)(nl - chat.rx->str) + 1;
       *nl = 0;
-      consume_line(chat.rx->str);
-      if (chat.rx)
-        g_string_erase(chat.rx, 0, len + 1);
+      consume_line(chat.rx->str + consumed);
+      consumed = scan;
     }
+    if (chat.rx && consumed)
+      g_string_erase(chat.rx, 0, consumed);
   }
 }
 #ifndef VELA_SU
 #define VELA_SU "/bin/su"
 #endif
 static void begin_chat(int task) {
+  if ((task == CAPTURE || task == LIVE_VOICE) && mic_disabled) {
+    message("Enable voice input in Privacy & Security.");
+    return;
+  }
   if (chat.task)
     return;
   if (offline) {
@@ -473,11 +676,14 @@ static void begin_chat(int task) {
   fcntl(chat.out, F_SETFL, O_NONBLOCK);
   chat.rx = g_string_new(NULL);
   chat.tx = g_string_new(NULL);
+  chat.redraw = chat.last_paint = 0;
   chat.task = task;
   chat.since = ms();
   chat.deadline = ms() + (task == CAPTURE                       ? 12000
                           : (task == ASK || task == LIVE_VOICE) ? 600000
                                                                 : 60000);
+  if (task == HISTORY && !chat.history_page)
+    chat.repair_history = false;
   if (task == SELF_CHECK) {
     // A local probe as codexmini. No account or chat data is passed to it.
     shell_check = 0;

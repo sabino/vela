@@ -58,6 +58,8 @@ struct screen {
     int width, height, capacity, touch_id, visible_ms;
     unsigned int seat_id;
     bool resident, preview, powered, live, dragging, tracking, touch_active;
+    int wall;
+    bool night;
     bool glass, dim, reduce, charging, dirty, slider_dirty, painted, reported;
     double first_x, first_y, x, y, travel, return_from;
     int64_t return_at;
@@ -236,7 +238,9 @@ static void refresh(struct screen *s, int64_t now)
     time_t wall = time(NULL);
     struct tm local;
     localtime_r(&wall, &local);
-    strftime(clock, sizeof(clock), "%H:%M", &local);
+    read_text("/etc/cascadia/twelve-hour",raw,sizeof(raw));
+    strftime(clock, sizeof(clock), raw[0]=='1'?"%I:%M":"%H:%M", &local);
+    if(raw[0]=='1' && *clock=='0') memmove(clock,clock+1,strlen(clock));
     strftime(date, sizeof(date), "%A, %d %B", &local);
     read_text(NAME, name, sizeof(name));
     if (!name[0])
@@ -253,14 +257,24 @@ static void refresh(struct screen *s, int64_t now)
     read_text("/etc/cascadia/dim-wallpaper",raw,sizeof(raw));
     bool dim=raw[0]=='1';
     read_text("/etc/cascadia/appearance",raw,sizeof(raw));
-    dim |= raw[0]=='1' || (raw[0]=='2' && (local.tm_hour>=19 || local.tm_hour<7));
-    if (!s->plate || glass!=s->glass || dim!=s->dim || reduce!=s->reduce || capacity != s->capacity || charging != s->charging ||
+    int appearance=atoi(raw);
+    read_text("/etc/cascadia/dark-from",raw,sizeof(raw));
+    int start=*raw?atoi(raw):19;
+    read_text("/etc/cascadia/dark-until",raw,sizeof(raw));
+    int end=*raw?atoi(raw):7;
+    bool night=appearance==1 || (appearance==2 && (start>end ? local.tm_hour>=start || local.tm_hour<end : local.tm_hour>=start && local.tm_hour<end));
+    read_text("/etc/cascadia/wallpaper",raw,sizeof(raw));
+    int wall_id=*raw?atoi(raw):1;
+    read_text("/etc/cascadia/low-power",raw,sizeof(raw));
+    if(raw[0]=='1')dim=reduce=true;
+    if (!s->plate || night!=s->night || wall_id!=s->wall || glass!=s->glass || dim!=s->dim || reduce!=s->reduce || capacity != s->capacity || charging != s->charging ||
         strcmp(name, s->name) || strcmp(clock, s->clock) || strcmp(date, s->date)) {
         strcpy(s->name, name);
         strcpy(s->clock, clock);
         strcpy(s->date, date);
         s->capacity = capacity;
         s->charging = charging;
+        s->wall=wall_id; s->night=night;
         s->glass=glass; s->dim=dim; s->reduce=reduce;
         if (s->width && s->height)
             render_plate(s);

@@ -33,6 +33,7 @@ static bool session_lock(void) { return !access(LOCK, F_OK); }
 static struct wl_subcompositor *sub;
 static struct wl_surface *edge, *overlay, *pointed;
 static void manage_edge(bool on);
+static void paint_status(bool force);
 static void paint_panel(int64_t now);
 static void edge_begin(double x, double y);
 #include "virtual-keys.h"
@@ -67,11 +68,19 @@ static void visibility(void) {
   if (!v && covered) {
     if (panel == SYSTEM_KEYS)
       close_panel();
-    tick();
+    tick_time();
+    refresh_account();
+    if (catalog_watch < 0)
+      catalog_stale = true;
     dirty = true;
   }
-  if (v && !covered)
+  if (v && !covered) {
+    if (audio.recording)
+      sound_stop();
+    camera_end();
+    photos.playing = false;
     interrupt_audio();
+  }
   if (v != covered)
     reset_motion();
   covered = v;
@@ -224,6 +233,9 @@ static const struct wl_callback_listener on_frame = {.done = frame_ready};
 static int finger = -1;
 static void reset_motion(void) {
   stop_tour();
+  finish_stroke(false);
+  drop_rail();
+  clear_metrics();
   if (pending_frame)
     wl_callback_destroy(pending_frame);
   pending_frame = NULL;
@@ -244,6 +256,10 @@ static void reset_motion(void) {
 static void lock_changed(bool state) {
   locked = state;
   if (locked) {
+    if (audio.recording)
+      sound_stop();
+    camera_end();
+    photos.playing = false;
     interrupt_audio();
     close_panel();
     manage_edge(false);
@@ -257,6 +273,7 @@ static void paint(void) {
   if (!W || !H || locked)
     return;
   manage_edge(true);
+  paint_status(false);
   int64_t now = ms();
   if (panel) {
     paint_panel(now);
@@ -268,6 +285,7 @@ static void paint(void) {
   home_due(now);
   if (pending_frame)
     return;
+  advance_rail(now);
   preview_step(now);
   if (!dirty && !animation.kind && (!home_moving() || now < next_wiggle))
     return;
@@ -294,8 +312,8 @@ static void paint(void) {
       }
     } else
       wl_surface_damage(surface, 0, 0, W, H);
-    if (animation.kind || home_moving() || desk.swipe ||
-        (desk.tracking && desk.moved)) {
+    if (rail.coasting || settings_drag || animation.kind || home_moving() ||
+        desk.swipe || (desk.tracking && desk.moved)) {
       pending_frame = wl_surface_frame(surface);
       wl_callback_add_listener(pending_frame, &on_frame, NULL);
       if (desk.arranging && !desk.tracking && !desk.settle && !desk.drop)
@@ -329,6 +347,8 @@ static void resize(void *d, struct zwlr_layer_surface_v1 *l, uint32_t serial,
       close_panel();
     if (edge && W != (int)width)
       manage_edge(false);
+    if (movie.fd >= 0)
+      finish_clip();
     reset_motion();
     W = width;
     H = height;
@@ -400,7 +420,8 @@ static void move_pointer(void *d, struct wl_pointer *p, uint32_t tm,
                          wl_fixed_t x, wl_fixed_t y) {
   px = wl_fixed_to_double(x);
   py = wl_fixed_to_double(y);
-  if (finger < 0)
+  if (finger < 0 && (pressed >= 0 || desk.tracking || edge_pending ||
+                     chat_scrolling || settings_drag || note.dragging))
     motion(px, py);
 }
 static void click(void *d, struct wl_pointer *p, uint32_t s, uint32_t time,
@@ -419,7 +440,20 @@ static void click(void *d, struct wl_pointer *p, uint32_t s, uint32_t time,
     end(px, py, false);
 }
 static void axis(void *d, struct wl_pointer *p, uint32_t time, uint32_t ax,
-                 wl_fixed_t v) {}
+                 wl_fixed_t v) {
+  if (locked || panel || pointed != surface || ax || !v)
+    return;
+  if (page == SETTINGS && !edit && px < side_width()) {
+    rail.coasting = 0;
+    scroll_settings(settings_offset + wl_fixed_to_double(v) * 4);
+    rail.only = true;
+  }
+  if (page == CODEX && !chat.view) {
+    chat.offset += wl_fixed_to_double(v) * 4;
+    chat.follow = chat.offset >= chat.max_offset;
+    dirty = true;
+  }
+}
 static const struct wl_pointer_listener plist = {.enter = enter,
                                                  .leave = leave,
                                                  .motion = move_pointer,
@@ -558,6 +592,8 @@ static int session(void) {
     close(infd);
     infd = -1;
   }
+  catalog_watch = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+  watch_apps();
   locked = session_lock();
   int64_t next = 0;
   struct pollfd f[] = {{wl_display_get_fd(display), POLLIN, 0},
@@ -567,11 +603,14 @@ static int session(void) {
                        {-1, POLLOUT, 0},
                        {-1, POLLIN, 0},
                        {-1, POLLOUT, 0},
-                       {-1, POLLIN, 0}};
+                       {-1, POLLIN, 0},
+                       {catalog_watch, POLLIN, 0}};
   while (live) {
     if (wl_display_dispatch_pending(display) < 0)
       break;
     int64_t now = ms();
+    poll_layout_write();
+    finish_weather();
     if (transfer >= 0 && g_atomic_int_get(&download_ready))
       finish_get();
     if (infd < 0 && session_lock() != locked) {
@@ -583,9 +622,15 @@ static int session(void) {
       dirty = true;
     }
     if (!locked && now >= next) {
+      bool before = dark;
       tick();
+      if (before != dark && (!covered || panel)) {
+        dirty = true;
+        rail.only = false;
+        clear_keyboard();
+      }
       next = now + 1000 * (60 - tm.tm_sec);
-      if (!covered && page == CLOCK && watch_at)
+      if (!covered && page == CLOCK && (watch_at || clock_app.deadline))
         next = now + 1000;
       if (!covered && (refreshing || (page == SETTINGS && section == BATTERY) ||
                        page == CONTROL))
@@ -594,21 +639,30 @@ static int session(void) {
                        page == CONTROL || refreshing))
         dirty = true;
     }
+    if (chat.redraw && now >= chat.redraw) {
+      chat.redraw = 0;
+      stream_paint(true);
+    }
     if (chat.task && now >= chat.deadline)
       disconnect_chat("Request timed out. Open History to check.");
     device_poll();
     if (!animation.kind || panel || covered || locked)
       rf_poll();
+    clock_update(now);
+    sound_tick(now);
+    camera_pump(now);
+    movie_pump(now);
     repeat_erase(now);
     paint();
-    if (!covered && ((watch_at && page == CLOCK) || refreshing))
+    if (!covered &&
+        (((watch_at || clock_app.deadline) && page == CLOCK) || refreshing))
       next = MIN(next, now + 1000);
     int timeout = locked ? -1 : MAX(1, next - now);
     if (!locked && *notice)
       timeout = MIN(timeout, MAX(1, toast_until - now));
     if (infd < 0 && (timeout < 0 || timeout > 2000))
       timeout = 2000;
-    if (transfer >= 0 && !locked)
+    if ((transfer >= 0 || weather_job) && !locked)
       timeout = MIN(timeout, 150);
     if (job && !locked)
       timeout = MIN(timeout, 110);
@@ -618,6 +672,16 @@ static int session(void) {
         break;
       f[0].events |= POLLOUT;
     }
+    if (home_write.data)
+      timeout = timeout < 0 ? 100 : MIN(timeout, 100);
+    if (audio.pid)
+      timeout = timeout < 0 ? 950 : MIN(timeout, 500);
+    if (cam.active && !locked)
+      timeout = MIN(timeout, MAX(1, cam.at - ms()));
+    if (photos.playing && !locked)
+      timeout = MIN(timeout, MAX(1, photos.next - ms()));
+    if (chat.redraw)
+      timeout = timeout < 0 ? 75 : MIN(timeout, MAX(1, chat.redraw - ms()));
     if (chat.task)
       timeout = timeout < 0 ? 1000 : MIN(1000, timeout);
     f[3].fd = chat.out;
@@ -625,12 +689,14 @@ static int session(void) {
     f[5].fd = voice.mic;
     f[6].fd = voice.sound && voice.sound->len ? voice.speaker : -1;
     f[7].fd = device.fd;
-    timeout = motion_timeout(timeout, ms());
+    timeout = clock_timeout(motion_timeout(timeout, ms()), ms());
     if (poll(f, COUNT(f), timeout) < 0) {
       if (errno == EINTR)
         continue;
       break;
     }
+    if (f[8].revents & POLLIN)
+      catalog_changed();
     if (f[2].revents & POLLIN) {
       char e[4096];
       while (read(infd, e, sizeof e) > 0) {
@@ -655,6 +721,15 @@ static int session(void) {
         handle_request(id);
     }
   }
+  while (home_write.data) {
+    poll_layout_write();
+    g_usleep(2000);
+  }
+  if (catalog_watch >= 0)
+    close(catalog_watch);
+  sound_stop();
+  release_tracks();
+  leave_media();
   unlink(u.sun_path);
   return 0;
 }

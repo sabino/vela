@@ -45,6 +45,7 @@ int main(void) {
   tick();
   assert(auto_sec == 30 && sleep_sec == 10 && dtw);
   press(SETTINGS);
+  press(OPTION + PADLOCK);
   press(AUTO + 2);
   press(SLEEP + 4);
   press(DOUBLETAP);
@@ -110,7 +111,8 @@ int main(void) {
   press(HOME);
   press(STORE);
   for (int i = 0; i < 6; i++) {
-    if(i==3)press(GAMETAB);
+    if (i == 3)
+      press(GAMETAB);
     press(PRICE + i);
     assert(installed[i]);
     press(PRICE + i);
@@ -123,8 +125,9 @@ int main(void) {
   for (int k = 0; k < 2; k++) {
     W = k ? 768 : 1024;
     H = k ? 984 : 728;
-    int pages[] = {HOME,  SETTINGS, CALENDAR, CLOCK,  NOTES, CONTROL, LIBRARY,
-                   STORE, CODEX,    CALC,     SKETCH, FOCUS, CONVERT, PAIRS, GLOW, TRIO};
+    int pages[] = {HOME,    SETTINGS, CALENDAR, CLOCK, NOTES,  CONTROL,
+                   LIBRARY, STORE,    CODEX,    CALC,  SKETCH, FOCUS,
+                   CONVERT, PAIRS,    GLOW,     TRIO};
     for (int j = 0; j < COUNT(pages); j++) {
       go(pages[j]);
       render();
@@ -154,9 +157,11 @@ int main(void) {
     render();
     press(CANCEL);
   }
-  go(STORE); game_tab=false;
+  go(STORE);
+  game_tab = false;
   for (int i = 0; i < 6; i++) {
-    if(i==3)press(GAMETAB);
+    if (i == 3)
+      press(GAMETAB);
     press(REMOVE + i);
     assert(installed[i]);
     press(REMOVE + i);

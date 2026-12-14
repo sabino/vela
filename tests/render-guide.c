@@ -1,0 +1,229 @@
+// The guide uses an empty scratch profile. All artwork and UI are rendered
+// by the tablet code. No real account, photographs or connection data.
+#define main desktop_entry
+#include "../devices/a5/tools/desktop/mini/mini.c"
+#undef main
+#include <assert.h>
+static void save(const char *name) {
+  char *file = g_strdup_printf("%s/%s.png", getenv("GUIDE_OUT"), name);
+  bool overlay = panel != 0;
+  int old_height = H;
+  if (overlay)
+    H += 40;
+  toast_until = 0;
+  bool bar = !overlay;
+  cairo_surface_t *screen =
+      cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);
+  cairo_surface_t *dest =
+      cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H + 40 * bar);
+  draw(screen);
+  draw_start(dest);
+  if (bar)
+    status_paint(W, 40);
+  cairo_set_source_surface(g, screen, 0, 40 * bar);
+  cairo_rectangle(g, 0, 40 * bar, W, H);
+  cairo_fill(g);
+  draw_end();
+  assert(!cairo_surface_write_to_png(dest, file));
+  cairo_surface_destroy(dest);
+  cairo_surface_destroy(screen);
+  g_free(file);
+  H = old_height;
+}
+static void shot(int id, const char *file) {
+  go(id);
+  save(file);
+}
+static void sample_time(void) {
+  tm = (struct tm){
+      .tm_year = 126, .tm_mon = 11, .tm_mday = 14, .tm_hour = 9, .tm_min = 41};
+  mktime(&tm);
+  strcpy(when, "09:41");
+  strcpy(day, "Monday");
+  strcpy(mon, "December");
+  capacity = 83;
+  charging = false;
+  strcpy(status, "Discharging");
+  bright = 1350;
+  blmax = 2047;
+  codex_ok = true;
+  connected = true;
+  logged_in = false;
+  g_strlcpy(owner, "Alex", sizeof owner);
+}
+static void radios(void) {
+  struct radios *r = wireless;
+  r->online = r->automatic = true;
+  strcpy(r->ip, "192.0.2.8");
+  char link[] = "Connected to 02:00:00:00:00:10 (on wlan0)\n SSID: Atelier\n "
+                "freq: 2412\n signal: -43 dBm";
+  wifi_link(r, link);
+  char scan[] = " -43 dBm 2412 MHz WPA2 Atelier\n -65 dBm 5180 MHz WPA2 Guest "
+                "Wi-Fi\n -71 dBm 2462 MHz open Library\n";
+  wifi_list(r, scan);
+  r->list[0].known = true;
+  peer_entry(r, "Studio", NULL)->known = true;
+  r = wireless + 1;
+  r->online = true;
+  strcpy(r->linked, "Studio headphones");
+  strcpy(r->adapter, "iPad mini");
+  struct peer *p = peer_entry(r, r->linked, "02:00:00:00:00:13");
+  p->connected = p->known = true;
+  p->signal = -42;
+  peer_entry(r, "Keyboard", "02:00:00:00:00:14")->known = true;
+  peer_entry(r, "Living room", "02:00:00:00:00:15");
+  volume = 54;
+}
+int main(void) {
+  char scratch[] = "./guide-XXXXXX";
+  config = mkdtemp(scratch);
+  assert(config && getenv("GUIDE_OUT") && getenv("MINI_ART"));
+  offline = true;
+  unsetenv("VELA_DEMO_ROOT");
+  W = 1024;
+  H = 728;
+  inter();
+  prefs();
+  sample_time();
+  for (int i = 0; i < 6; i++)
+    installed[i] = true;
+  radios();
+  strcpy(notes[0],
+         "Ideas for a long weekend\n\n☐ Visit the botanical garden\n☑ Book the "
+         "train\n☐ Pack a picnic\n\nReturn on Sunday afternoon.");
+  strcpy(notes[1], "Reading list\nField guides, essays and cookbooks");
+  strcpy(notes[2], "A new app\nTry a travel planner in Codex.");
+  save("home");
+  W = 768;
+  H = 984;
+  forget_home();
+  save("portrait");
+  dark = true;
+  forget_home();
+  save("dark-home");
+  dark = false;
+  W = 1024;
+  H = 728;
+  forget_home();
+  save("home");
+  desk.arranging = true;
+  save("rearrange");
+  action(ADD_WIDGET);
+  save("widgets");
+  action(CUSTOMIZE_HOME);
+  save("customize");
+  action(FINISH_EDIT);
+  shot(LIBRARY, "library");
+  shot(NOTES, "notes");
+  shot(CALENDAR, "calendar");
+  shot(CLOCK, "clock");
+  action(COUNTDOWN_TAB);
+  save("timers");
+  shot(CALC, "calculator");
+  shot(GAMES, "collection");
+  shot(SHORTCUTS, "shortcuts");
+  go(REMINDERS);
+  records.which = 0;
+  strcpy(records.text[0], "Pack a picnic\nFor the train");
+  strcpy(records.text[1], "Charge the iPad");
+  records.done[1] = true;
+  strcpy(records.text[2], "Download a map");
+  save("reminders");
+  shot(SETTINGS, "general");
+  settings_section(PADLOCK);
+  save("settings");
+  settings_section(HOME_SETTINGS);
+  save("home-options");
+  settings_section(ACCESSIBILITY);
+  save("accessibility");
+  settings_section(WIFI);
+  save("settings-wifi");
+  chosen = 0;
+  save("wifi-details");
+  chosen = -1;
+  settings_section(BT);
+  save("settings-bluetooth");
+  dark = true;
+  appearance = 1;
+  settings_section(DISPLAY);
+  save("appearance");
+  settings_section(GENERAL);
+  save("settings-dark");
+  settings_section(INFO);
+  save("about");
+  dark = false;
+  appearance = 0;
+  key_theme = 2;
+  go(HOME);
+  action(SEARCH);
+  save("search-home");
+  add("keyboard");
+  save("search-results");
+  close_panel();
+  key_theme = 1;
+  action(SEARCH);
+  save("keyboard-light");
+  close_panel();
+  action(CONTROL);
+  save("control-overlay");
+  action(EXPAND_WIFI);
+  save("control-wifi");
+  close_panel();
+  shot(STORE, "store");
+  action(GAMETAB);
+  save("games");
+  shot(CODEX, "codex");
+  chat_action(SHOW_ACCOUNT);
+  save("account");
+  chat_action(SHOW_CHAT);
+  chat_action(START_BUILD);
+  save("composer");
+  action(SAVE);
+  chat_action(NEW_CHAT);
+  chat_action(RECORD_INFO);
+  save("voice");
+  chat_action(SHOW_CHAT);
+  W = 768;
+  H = 984;
+  save("portrait-codex");
+  W = 1024;
+  H = 728;
+  J *data = json_tokener_parse(
+      "{\"data\":[{\"model\":\"fast\",\"displayName\":\"Sample "
+      "Fast\",\"supportedReasoningEfforts\":[{\"reasoningEffort\":\"low\"},{"
+      "\"reasoningEffort\":\"medium\"}]},{\"model\":\"standard\","
+      "\"displayName\":\"Sample "
+      "Standard\",\"isDefault\":true,\"defaultReasoningEffort\":\"medium\","
+      "\"supportedReasoningEfforts\":[{\"reasoningEffort\":\"low\"},{"
+      "\"reasoningEffort\":\"medium\",\"description\":\"Balance reasoning time "
+      "and "
+      "speed.\"},{\"reasoningEffort\":\"high\"},{\"reasoningEffort\":\"xhigh\"}"
+      "]}]}");
+  assert(parse_models(data));
+  json_object_put(data);
+  chat_action(MODEL_MENU);
+  save("model-picker");
+  chat_action(SHOW_CHAT);
+  strcpy(chat.question, "Which apps can I open from Home?");
+  strcpy(chat.reply, "Open **Camera**, **Photos**, **Notes** and your "
+                     "installed games directly from Home.");
+  archive_exchange();
+  strcpy(chat.question, "How do I add a widget?");
+  strcpy(chat.reply, "Hold an empty spot on Home and tap **Add Widget**. "
+                     "Choose a widget, drag it into place, then tap **Done**.");
+  save("conversation");
+  chat_action(NEW_CHAT);
+  go(CAMERA);
+  cam.dev.w = 640;
+  cam.dev.h = 480;
+  cam.dev.frames = 1;
+  cam.dev.buf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 640, 480);
+  cairo_t *cr = cairo_create(cam.dev.buf);
+  wallpaper_paint(cr, 640, 480, 2, 0, 0);
+  cairo_destroy(cr);
+  cam.grid = true;
+  save("camera");
+  go(HOME);
+  puts("PASS guide captures with sample data");
+  return 0;
+}

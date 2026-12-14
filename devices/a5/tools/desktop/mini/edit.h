@@ -20,7 +20,24 @@ static void paragraph(double x, double y, int w, int h, const char *s,
   cairo_restore(g);
   g_object_unref(p);
 }
+#include "notebook.h"
 static void editor(void) {
+  if (writing_text()) {
+    writer();
+    return;
+  }
+  if (edit == LOCATION) {
+    header("Find a city", BG, INK);
+    button(CANCEL, W - 213, 16, 96, 46, WHITE, INK, "Cancel");
+    button(SAVE, W - 106, 16, 91, 46, BLUE, WHITE, "Find");
+    box(52, 106, W - 104, 74, 25, WHITE, 1);
+    txt(77, 143, 23, 490, *input ? INK : MUTED, L, W - 141,
+        *input ? input : "City or town");
+    txt(59, 222, 16, 470, MUTED, L, W - 119,
+        "Open-Meteo receives your search. Vela doesn’t request GPS access.");
+    keypad();
+    return;
+  }
   header(edit == NAME          ? "Lock Screen Name"
          : edit == NOTES       ? "Edit Note"
          : edit == CUSTOM_AUTO ? "Auto-lock"
@@ -42,37 +59,11 @@ static void editor(void) {
                             : "Enter 3 to 300 seconds.");
   keypad();
 }
-static void notes_view(void) {
-  header("Notes", 0xfffcf4, INK);
-  int side = MIN(294, W * .33);
-  box(16, 81, side - 20, H - 120, 22, 0xf5f1e7, 1);
-  txt(36, 121, 27, 680, INK, L, side - 56, "My notes");
-  for (int i = 0; i < 5; i++) {
-    int y = 158 + i * 83;
-    if (book == i)
-      box(26, y, side - 40, 73, 16, 0xffdd73, 1);
-    char *s = g_strdup(notes[i]);
-    char *p = strchr(s, '\n');
-    if (p)
-      *p = 0;
-    txt(41, y + 25, 17, 630, INK, L, side - 74, *s ? s : "Empty note");
-    g_free(s);
-    txt(41, y + 50, 14, 480, MUTED, L, side - 76, fmt("Note %d", i + 1));
-    hit(BROWSE + i, 26, y, side - 40, 73);
-  }
-  int x = side + 27;
-  txt(x, 116, 18, 620, GOLD, L, 170, fmt("Note %d", book + 1));
-  button(NAME, W - 139, 94, 110, 47, 0xffdc74, INK, "Edit");
-  if (*notes[book])
-    paragraph(x, 177, W - x - 37, H - 238, notes[book], 21);
-  else
-    txt(x, 194, 20, 465, MUTED, L, W - x - 30, "Tap to start writing.");
-  hit(NAME, x, 160, W - x - 24, H - 207);
-}
 static void start_edit(void) {
   edit = page == NOTES ? NOTES : NAME;
   reset_keys();
   g_strlcpy(input, edit == NAME ? owner : notes[book], sizeof input);
+  note.cursor = strlen(input);
 }
 static void join_password(void);
 static void finish_query(void);
@@ -83,8 +74,21 @@ static void cancel_edit(void) {
   edit = 0;
 }
 static bool commit_edit(void) {
+  if (edit == LOCATION) {
+    if (!weather_search_name(g_strstrip(input)))
+      return false;
+    cancel_edit();
+    return true;
+  }
   if (edit == PASSWORD || edit == QUERY) {
     cancel_edit();
+    return true;
+  }
+  if (edit == RECORD_EDIT || edit == DAY_EVENT) {
+    if (!commit_record())
+      return false;
+    cancel_edit();
+    message("Saved");
     return true;
   }
   if (edit == CODEX) {
@@ -126,8 +130,11 @@ static bool commit_edit(void) {
   g_free(s);
   if (!ok)
     return false;
+  if (edit == NOTES)
+    notes_stale = true;
   edit = 0;
   prefs();
+  note.scroll = 0;
   message("Saved");
   return true;
 }
@@ -143,7 +150,15 @@ static void add(const char *s) {
     message("No more space in this field.");
     return;
   }
-  g_strlcat(input, s, sizeof input);
+  if (writing_text()) {
+    size_t n = strlen(s), old = strlen(input);
+    note.cursor = CLAMP(note.cursor, 0, (int)old);
+    memmove(input + note.cursor + n, input + note.cursor,
+            old - note.cursor + 1);
+    memcpy(input + note.cursor, s, n);
+    note.cursor += n;
+  } else
+    g_strlcat(input, s, sizeof input);
   if (!symbol)
     shift = false;
 }
@@ -187,7 +202,14 @@ static void edit_key(int i) {
   } else if (i == 31) {
     if (*input) {
       remember_key();
-      *g_utf8_prev_char(input + strlen(input)) = 0;
+      if (writing_text()) {
+        if (note.cursor > 0) {
+          char *p = g_utf8_prev_char(input + note.cursor);
+          memmove(p, input + note.cursor, strlen(input + note.cursor) + 1);
+          note.cursor = p - input;
+        }
+      } else
+        *g_utf8_prev_char(input + strlen(input)) = 0;
     }
   } else if (i == 32) {
     symbol = !symbol;
@@ -197,7 +219,7 @@ static void edit_key(int i) {
       finish_query();
     else if (edit == PASSWORD)
       join_password();
-    else if (edit != NOTES)
+    else if (!writing_text() && edit != CODEX)
       commit_edit();
     else {
       remember_key();
@@ -206,11 +228,13 @@ static void edit_key(int i) {
   } else if (i == K_UNDO - EDIT && can_undo) {
     g_strlcpy(redo_text, input, sizeof redo_text);
     g_strlcpy(input, undo_text, sizeof input);
+    note.cursor = strlen(input);
     can_redo = true;
     can_undo = false;
   } else if (i == K_REDO - EDIT && can_redo) {
     g_strlcpy(undo_text, input, sizeof undo_text);
     g_strlcpy(input, redo_text, sizeof input);
+    note.cursor = strlen(input);
     can_undo = true;
     can_redo = false;
   } else if (i == K_PASTE - EDIT)

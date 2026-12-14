@@ -31,10 +31,10 @@ int main(int argc, char **argv) {
   SDL_SetMainReady();
   SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
   check(SDL_Init(SDL_INIT_VIDEO) == 0);
-  SDL_Window *window =
-      SDL_CreateWindow("Vela SDK   •   R  Rotate     S  Save     Esc  Exit",
-                       SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 896, 637,
-                       SDL_WINDOW_RESIZABLE);
+  SDL_Window *window = SDL_CreateWindow(
+      "Vela SDK   •   R  Rotate     D  Theme     S  Save     Esc  Exit",
+      SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 896, 637,
+      SDL_WINDOW_RESIZABLE);
   check(window != NULL);
   SDL_Renderer *renderer =
       SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
@@ -97,6 +97,11 @@ int main(int argc, char **argv) {
           active = false;
         if (e.key.keysym.sym == SDLK_r)
           portrait = !portrait;
+        if (e.key.keysym.sym == SDLK_d) {
+          appearance = !dark;
+          update_colors();
+          repaint = true;
+        }
         if (e.key.keysym.sym == SDLK_s) {
           char *path = g_build_filename(
               argv[2], portrait ? "portrait.png" : "preview.png", NULL);

@@ -30,6 +30,7 @@ Categories=Network;WebBrowser;
 EOF
 cp integration/foot.ini "$B/arm/share/"* "$dst/share/cascadia-mini/"
 cp "$B"/host/ui1-*.argbz "$dst/share/cascadia-mini/"
+for f in "$B"/host/wall-*.jpg; do [ ! -s "$f" ] || cp "$f" "$dst/share/cascadia-mini/"; done
 cp "$B/arm/cascadia-mini" "$B/arm/cascadia-lockscreen" "$dst/bin/"
 mkdir -p "$dst/share/cascadia-lockscreen" "$dst/sbin"
 cp "$B"/../lockscreen-native/*.rgb "$dst/share/cascadia-lockscreen/"
@@ -44,7 +45,12 @@ if [ -f "$B/arm/codex" ]; then
 fi
 cp integration/waybar.jsonc "$D/files/etc/xdg/waybar-cascadia/config.jsonc"
 cp integration/waybar.css "$D/files/etc/xdg/waybar-cascadia/style.css"
-for s in 'home|Home|user-home' 'controls|Control Center|preferences-system' 'notes|Notes|accessories-text-editor' 'calculator|Calculator|accessories-calculator' 'clock|Clock|preferences-system-time' 'calendar|Calendar|x-office-calendar' 'store|App Store|system-software-install' 'codex|Codex|utilities-terminal' 'library|App Library|view-grid'; do
+for s in 'home|Home|user-home' 'controls|Control Center|preferences-system' 'notes|Notes|accessories-text-editor' 'calculator|Calculator|accessories-calculator' 'clock|Clock|preferences-system-time' 'calendar|Calendar|x-office-calendar' 'store|App Store|system-software-install' 'codex|Codex|utilities-terminal' 'library|App Library|view-grid' \
+    'camera|Camera|camera-photo' 'photos|Photos|folder-pictures' 'magnifier|Magnifier|zoom-in' \
+    'contacts|Contacts|address-book-new' 'reminders|Reminders|view-list' 'journal|Journal|accessories-text-editor' \
+    'music|Music|folder-music' 'memos|Voice Memos|audio-input-microphone' 'books|Books|accessories-dictionary' \
+    'weather|Weather|weather-clear' 'freeform|Freeform|applications-graphics' 'games|Games|applications-games' \
+    'shortcuts|Shortcuts|preferences-system' 'tips|Tips|help-browser' 'maps|Maps|mark-location'; do
     id=${s%%|*}; line=${s#*|}; name=${line%|*}
     printf '[Desktop Entry]\nType=Application\nName=%s\nExec=/usr/local/bin/cascadia-mini %s\nIcon=%s\nTerminal=false\nCategories=Utility;\n' "$name" "$id" "${line##*|}" >"$dst/share/applications/mini-$id.desktop"
 done

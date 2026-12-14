@@ -1,5 +1,4 @@
-// Keep original art and game colors. Only the surrounding interface follows
-// the user's chosen palette. Automatic uses the local clock offline.
+// Resolved once at the minute boundary or when preferences change.
 enum {
   MODE_LIGHT = 1400,
   MODE_DARK,
@@ -20,27 +19,91 @@ enum {
   PASSWORD,
   SYSTEM_KEYS
 };
-static int appearance, key_theme;
+enum {
+  ICON_AUTO = 2000,
+  ICON_LIGHT,
+  ICON_DARK,
+  ICON_CLEAR,
+  ICON_TINT,
+  ICON_SIZE,
+  TINT_COLOR,
+  WALL_SILK,
+  WALL_SURF,
+  WALL_DUSK,
+  WALL_MIST,
+  BOLD_TYPE,
+  CONTRAST,
+  TRANSPARENCY,
+  TIME_FORMAT,
+  SHOW_PERCENT,
+  SHOW_DATE,
+  SEARCH_NOTES,
+  SEARCH_APPS,
+  SEARCH_GESTURE,
+  EDGE_GESTURE,
+  SHOW_SEARCH,
+  HOLD_QUICK,
+  HOLD_NORMAL,
+  HOLD_LONG,
+  FIRST_WEEKDAY,
+  LARGE_TYPE,
+  SAVER,
+  KEY_HINTS,
+  SWITCH_PT,
+  RESET_LAYOUT,
+  EDIT_LAYOUT,
+  OPEN_WIDGETS,
+  SET_SEARCH,
+  VOL_SLIDER,
+  MUTE_VOLUME,
+  CTRL_STEPS,
+  CTRL_STEPS_END = CTRL_STEPS + 5,
+  START_DARK,
+  END_DARK,
+  START_LATER,
+  END_LATER,
+  STATUS_COMPACT,
+  TOGGLE_TINT,
+  CHOOSE_TINT,
+  CHOOSE_TINT_END = CHOOSE_TINT + 7
+};
+static int appearance, key_theme, icon_mode, tint_index, wallpaper, hold_speed,
+    dark_from = 19, dark_until = 7;
+static bool big_icons, bold_type, contrast, opaque_glass, twelve_hour,
+    show_percent = true, show_date = true, private_notes, hide_apps,
+    no_search_gesture, no_edge_gesture, hide_search, monday_start, large_type,
+    low_power, no_hints, compact_bar;
+static Color tint_palette[] = {0x6ab9ff, 0x94eff2, 0x92eab0, 0xffdb72,
+                               0xff9357, 0xfb84b0, 0xc4a0ff, 0xe8ecfa};
 static bool layer_paint, dark, fixed_art, key_paint, portuguese;
+static bool icon_dark(void) {
+  return icon_mode == 2 || (icon_mode != 1 && dark);
+}
 static bool dark_keys(void) { return key_theme == 0 ? dark : key_theme == 2; }
 static void update_colors(void) {
   dark = appearance == 1 ||
-         (appearance == 2 && (tm.tm_hour >= 19 || tm.tm_hour < 7));
+         (appearance == 2 &&
+          (dark_from > dark_until
+               ? tm.tm_hour >= dark_from || tm.tm_hour < dark_until
+               : tm.tm_hour >= dark_from && tm.tm_hour < dark_until));
 }
 static Color paper(Color c) {
   if (!dark || fixed_art || key_paint || (page == CALC && !layer_paint))
     return c;
   switch (c) {
   case BG:
-    return 0x10121b;
+    return 0x000000;
   case WHITE:
-    return 0x222633;
+    return 0x1c1c1e;
   case 0xe9ebf4:
   case 0xf0f3f9:
   case 0xf5f1e7:
-    return 0x181c29;
+    return 0x111113;
   case 0xfffcf4:
     return 0x14141a;
+  case 0xe0e8ff:
+  case 0xe1e6ff:
+  case 0xe6f0fd:
   case 0xeaf2ff:
   case 0xeaf3ff:
   case 0xe9f1ff:
@@ -67,13 +130,29 @@ static Color paper(Color c) {
   }
 }
 static Color lettering(Color c) {
+  if (contrast && !fixed_art && !key_paint && c == MUTED)
+    return dark ? 0xd8d8df : 0x404048;
   if (!dark || fixed_art || key_paint || (page == CALC && !layer_paint))
     return c;
   switch (c) {
+  case 0x151628:
+  case 0x171730:
+  case 0x293252:
+  case 0x272853:
+  case 0x354668:
+  case 0x162550:
+  case 0x1b2840:
+  case 0x596174:
+  case 0x565d72:
   case INK:
-    return 0xf5f6fe;
+    return 0xf8f8fa;
   case MUTED:
-    return 0xbbbfd3;
+    return 0xaeafb5;
+  case 0x704dde:
+  case 0x9850de:
+  case 0x2141bd:
+  case 0x293fcc:
+  case 0x0968f0:
   case 0x2642ad:
   case BLUE:
   case 0x055ac9:
