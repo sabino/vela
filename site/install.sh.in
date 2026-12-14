@@ -20,7 +20,7 @@ tr '\000' '\n' < /proc/device-tree/compatible | grep -qx 'apple,p105ap' ||
 work=$(mktemp -d "$stage/vela-stage.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 cd "$work"
-url=https://github.com/sabino/vela/releases/download/v1.3.1/$name
+url=https://github.com/sabino/vela/releases/download/v1.3.1-r1/$name
 python3 - "$url" <<'PYTHON'
 import shutil, sys, urllib.request
 with urllib.request.urlopen(sys.argv[1], timeout=60) as response, open('bundle','wb') as out:

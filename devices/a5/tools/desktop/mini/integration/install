@@ -91,9 +91,23 @@ put(){
     mv -f "/$f.mini-$$" "/$f"
 }
 trap 'rc=$?; trap - EXIT; rm -rf "$work"; if [ "$rc" != 0 ]; then sh "$backup/restore"; fi; exit "$rc"' EXIT
+# Preserve only a distinct, pre-Vela Settings executable. An older
+# reinstall could put Vela's own forwarder at the path it execs.
 fallback=usr/local/libexec/cascadia-settings-legacy
-if [ ! -e "/$fallback" ] && [ -x /usr/local/bin/cascadia-desktop-settings ]; then
-    put /usr/local/bin/cascadia-desktop-settings "$fallback" 755
+settings=usr/local/bin/cascadia-desktop-settings
+if [ ! -L "/$fallback" ]; then
+    redirect=false
+    if [ -f "/$fallback" ] && cmp -s "/$fallback" "files/$settings"; then
+        redirect=true
+    fi
+    if [ ! -e "/$fallback" ] || [ "$redirect" = true ]; then
+        if [ -f "/$settings" ] && [ -x "/$settings" ] && ! cmp -s "/$settings" "files/$settings"; then
+            put "/$settings" "$fallback" 755
+        elif [ "$redirect" = true ]; then
+            backup_file "$fallback"
+            rm "/$fallback"
+        fi
+    fi
 fi
 (cd files && find . -type f | sort) > "$work/sources"
 while IFS= read -r rel; do

@@ -33,4 +33,5 @@ tests/connections.sh
 scripts/companion-build.sh
 scripts/touch-build.sh
 tests/integration.sh
+tests/reinstall.sh
 tests/audio.sh

@@ -2,7 +2,7 @@
 
 A native touch desktop and app platform for the first Wi-Fi iPad mini running Cascadia Linux. Vela keeps labwc and adds a Wayland home screen, a resident gesture lock, Settings, a small app store and a Codex workspace. This independent project builds on [Project Cascadia](https://github.com/rzxvx/Project-Cascadia).
 
-[Install](https://sabino.pro/vela/install.html) · [App Store](https://sabino.pro/vela/store.html) · [Illustrated guide](https://sabino.pro/vela/guide.html) · [PDF](https://sabino.pro/vela/Vela-Guide.pdf) · [SDK](https://sabino.pro/vela/sdk.html) · [Release](https://github.com/sabino/vela/releases/tag/v1.3.1)
+[Install](https://sabino.pro/vela/install.html) · [App Store](https://sabino.pro/vela/store.html) · [Illustrated guide](https://sabino.pro/vela/guide.html) · [PDF](https://sabino.pro/vela/Vela-Guide.pdf) · [SDK](https://sabino.pro/vela/sdk.html) · [Release](https://github.com/sabino/vela/releases/tag/v1.3.1-r1)
 
 ![Landscape Home, ARM test capture](docs/images/home.png)
 
@@ -12,7 +12,7 @@ The target is P105, Alpine ARMv7 hard-float and a working Cascadia labwc session
 
 ## Vela 1.3.1
 
-Download the [ARMv7 release](https://github.com/sabino/vela/releases/tag/v1.3.1) or [build from source](devices/a5/tools/desktop/mini/README.md). The compact upgrade reuses a matching Codex executable.
+Download the [ARMv7 release](https://github.com/sabino/vela/releases/tag/v1.3.1-r1) or [build from source](devices/a5/tools/desktop/mini/README.md). The compact upgrade reuses a matching Codex executable.
 
 * **Home and the status bar.** Swipe across pages, drag and swap icons, or tap the clock and battery. The first five positions belong to the dock. App Library and Search share the same catalog as Home. It includes trusted Linux desktop entries, installed store modules and validated personal apps. When both SuperTux launchers are available, Home uses touch controls. The separate keyboard version remains in App Library.
 * **Widgets.** Hold an icon or empty space and tap Add Widget. Clock, Batteries, Codex, Calendar, Notes, Storage, Wi-Fi and Weather use the same gesture system. Move, resize or remove a widget in edit mode. Layout changes go through an ordered save queue.
@@ -43,6 +43,8 @@ In a new chat try “Build a weekly habit tracker, give it an icon, test it and 
 Use Voice to choose experimental live audio or dictation with review. System status and built-in launches use local tool calls. A root command requires an unlocked, foreground review of that exact command. Its output is shared with the model. A swipe lock cannot authenticate the owner.
 
 ## Install Vela 1.3.1
+
+Installer revision 1 fixes repeat installs on systems without a previous Settings app. It retains an original Settings executable and repairs a duplicate Vela shortcut if found. All deployed system files are identical to the initial 1.3.1 release.
 
 From a Windows, macOS or Linux host, download [install.py](https://sabino.pro/vela/install.py). Run it with Python 3 and OpenSSH, replacing IPAD_ADDRESS with a known iPad address or alias.
 
