@@ -21,14 +21,16 @@ static void note_frame(void) {
   }
   if (cadence->count >= FRAME_LIMIT)
     return;
-  char kind = animation.kind     ? 'T'
-              : page == SWITCHER ? (tasks.dragging ? 'D'
-                                    : tasks.coast  ? 'C'
-                                                   : 'S')
-              : page == HOME     ? (desk.swipe ? 'H' : 'P')
-              : page == FREEFORM ? 'F'
-              : page == SETTINGS ? 'M'
-                                 : 'A';
+  char kind = animation.kind        ? 'T'
+              : page == SWITCHER    ? (tasks.dragging ? 'D'
+                                       : tasks.coast  ? 'C'
+                                                      : 'S')
+              : page == HOME        ? (desk.swipe ? 'H' : 'P')
+              : page == FREEFORM    ? 'F'
+              : lists.physics.drag  ? 'L'
+              : lists.physics.coast ? 'I'
+              : page == SETTINGS    ? 'M'
+                                    : 'A';
   cadence->frames[cadence->count++] =
       (typeof(cadence->frames[0])){(uint32_t)at, kind};
 }

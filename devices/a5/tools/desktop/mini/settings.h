@@ -98,7 +98,8 @@ static void system_info(void) {
         *c = g_ascii_toupper(*c);
     } else
       p = "zram";
-    g_snprintf(about.swap, sizeof about.swap, "%s · %.0f MiB limit", p, n / 1024.);
+    g_snprintf(about.swap, sizeof about.swap, "%s · %.0f MiB limit", p,
+               n / 1024.);
   }
   struct statvfs fs;
   g_strlcpy(about.free, "—", sizeof about.free);
@@ -112,17 +113,32 @@ static void system_rows(int x, int w) {
   group_row(x, y, w, 0, "Model", "iPad mini · P105", 0, 4);
   group_row(x, y + 55, w, 0, "Desktop", "Vela " VELA_VERSION, 1, 4);
   group_row(x, y + 110, w, 0, "System", "Alpine Linux · ARMv7", 2, 4);
-  group_row(x, y + 165, w, 0, "Kernel", *about.kernel ? about.kernel : "—", 3, 4);
+  group_row(x, y + 165, w, 0, "Kernel", *about.kernel ? about.kernel : "—", 3,
+            4);
   y += 220 + gap;
   int n = H >= 710 ? 4 : 3;
-  group_row(x, y, w, 0, "Graphics", *motion_renderer ? motion_renderer : "Software", 0, n);
-  group_row(x, y + 55, w, 0, "H.264 hardware", about.vxd ? "VXD390" : "Unavailable", 1, n);
-  group_row(x, y + 110, w, 0, "Compressed swap", *about.swap ? about.swap : "Off", 2, n);
+  group_row(x, y, w, 0, "Graphics",
+            *motion_renderer ? motion_renderer : "Software", 0, n);
+  group_row(x, y + 55, w, 0, "H.264 hardware",
+            about.vxd ? "VXD390" : "Unavailable", 1, n);
+  group_row(x, y + 110, w, 0, "Compressed swap",
+            *about.swap ? about.swap : "Off", 2, n);
   if (n == 4)
     group_row(x, y + 165, w, 0, "Display", fmt("%d × %d", W, H + 40), 3, n);
   y += n * 55 + gap;
-  group_row(x, y, w, OPTION + STORAGE, "Free space", *about.free ? about.free : "—", 0, 2);
+  group_row(x, y, w, OPTION + STORAGE, "Free space",
+            *about.free ? about.free : "—", 0, 2);
   group_row(x, y + 55, w, POWER_OFF, "Shut Down…", "", 1, 2);
+}
+static int settings_apps[MAX_SLOTS];
+static void app_setting_cell(const VelaCell *cell) {
+  int id = settings_apps[cell->index], x = cell->bounds.x, y = cell->bounds.y,
+      w = cell->bounds.width - 9;
+  box(x, y, w, 58, 16, WHITE, 1);
+  icon(id, x + 33, y + 29, 38);
+  txt(x + 68, y + 29, 17, 540, INK, L, w - 158, app_title(id));
+  txt(x + w - 19, y + 29, 15, 610, BLUE, R, 70, "Open");
+  hit(id, x, y, w, 58);
 }
 static void settings(void) {
   box(0, 0, W, H, 0, BG, 1);
@@ -324,25 +340,15 @@ static void settings(void) {
     button(CALENDAR, x, 306, w, 55, BLUE, WHITE, "Open Calendar");
   } else if (section == APPLICATIONS) {
     refresh_catalog();
-    int list[MAX_SLOTS], n = 0;
+    int *list = settings_apps, n = 0;
     for (int i = 0; i < COUNT(defaults); i++)
       if (available(defaults[i]) && defaults[i] != SETTINGS)
         list[n++] = defaults[i];
     for (int i = 0; i < catalog_count; i++)
       if (available(EXTERNAL + i))
         list[n++] = EXTERNAL + i;
-    list_begin(&app_offset, x, 114, w + 9, H - 164, n * 62);
-    for (int i = app_offset / 62; i < n; i++) {
-      int id = list[i], y = 114 + 62 * i - app_offset;
-      if (y >= H - 50)
-        break;
-      box(x, y, w, 58, 16, WHITE, 1);
-      icon(id, x + 33, y + 29, 38);
-      txt(x + 68, y + 29, 17, 540, INK, L, w - 158, app_title(id));
-      txt(x + w - 19, y + 29, 15, 610, BLUE, R, 70, "Open");
-      hit(id, x, y, w, 58);
-    }
-    list_end();
+    app_list(&app_offset, (VelaRect){x, 114, w + 9, H - 164}, n, 1, 62,
+             catalog_revision(list, n), app_setting_cell, false);
   } else if (section == DEVELOPER) {
     row(x, 116, w, "Touch SDK", "Lua 5.4", MY_APPS);
     row(x, 186, w, "Projects", "Files", PROJECT);
@@ -465,7 +471,7 @@ static void settings(void) {
 static void go(int id);
 static void settings_section(int id) {
   confirm_direct = false;
-  rail.coasting = 0;
+  vela_scroll_stop(&rail.physics);
   rail.only = false;
   section = id;
   if (id == INFO)

@@ -104,9 +104,9 @@ static void store_checks(void) {
   paint_fixture("");
   begin(W / 2, shop.start + 48);
   motion(W / 2, shop.start + 184);
-  assert(shop.drag);
+  assert(lists.physics.drag && lists.focus.offset == &shop.offset);
   end(W / 2, shop.start + 184, false);
-  assert(!shop.drag);
+  assert(!lists.physics.drag);
 }
 static int faces;
 static void count_face(int i, double x, double y, double angle, double scale,
@@ -233,11 +233,11 @@ static void reach_end(int *offset) {
   double x = a.x + a.w / 2, y = a.y + a.h - 32;
   begin(x, y);
   motion(x + 1, y - 65);
-  assert(lists.drag && *offset == MIN(a.max, 65));
+  assert(lists.physics.drag && *offset == MIN(a.max, 65));
   end(x + 1, y - 65, false);
   assert(page == current);
-  if (lists.coast)
-    list_advance(lists.coast + 1000);
+  if (lists.physics.coast)
+    list_advance(lists.physics.coast + 1000);
   paint_fixture("");
   for (int step = 0; *offset < a.max && step < 18; step++) {
     begin(x, y);
@@ -246,8 +246,8 @@ static void reach_end(int *offset) {
     paint_fixture("");
   }
   assert(*offset == a.max && page == current);
-  if (lists.coast)
-    list_advance(lists.coast + 1000);
+  if (lists.physics.coast)
+    list_advance(lists.physics.coast + 1000);
 }
 static void list_checks(void) {
   go(SETTINGS);

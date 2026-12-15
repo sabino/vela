@@ -12,9 +12,9 @@ enum {
   STORE_FOCUS = 25000
 };
 static struct {
-  int items[MAX_EXTERNAL + 64], n, offset, limit, rows, step, start, origin;
+  int items[MAX_EXTERNAL + 64], n, offset, limit, rows, step, start;
   int focus, featured;
-  bool drag, confirm_browser;
+  bool confirm_browser;
   char removal[192];
   pid_t browser_job;
   int64_t poll_at;
@@ -178,6 +178,18 @@ static void store_item_buttons(int id, int right, int cy, bool feature) {
                    : "Get");
   fixed_art = old;
 }
+static void store_cell(const VelaCell *cell) {
+  int id = shop.items[cell->index], x = cell->bounds.x,
+      w = cell->bounds.width - 16;
+  int cy = cell->bounds.y + cell->bounds.height / 2;
+  if (cell->index)
+    line(x + 85, cell->bounds.y + .5, x + w, cell->bounds.y + .5, 1,
+         lettering(INK), .11);
+  icon(id, x + 36, cy, 59);
+  txt(x + 86, cy - 12, 19, 635, INK, L, w - 315, app_title(id));
+  txt(x + 86, cy + 14, 15, 490, MUTED, L, w - 314, shop_caption(id));
+  store_item_buttons(id, x + w - 4, cy, false);
+}
 static void appstore(void) {
   header("", WHITE, INK);
   shop_collect();
@@ -210,40 +222,15 @@ static void appstore(void) {
                          : "Optional download  ·  About 140 MB");
   store_item_buttons(selected, x + w - 24, 163, true);
   fixed_art = prev;
-  cairo_save(g);
-  int clip = shop.rows * shop.step;
-  cairo_rectangle(g, x, shop.start, w, clip);
-  cairo_clip(g);
-  for (int i = shop.offset / shop.step;
-       i < shop.n && i <= shop.offset / shop.step + shop.rows; i++) {
-    int id = shop.items[i],
-        cy = shop.start + i * shop.step - shop.offset + shop.step / 2;
-    if (i)
-      line(x + 85, cy - shop.step / 2, x + w, cy - shop.step / 2, 1,
-           lettering(INK), .11);
-    icon(id, x + 36, cy, 59);
-    txt(x + 86, cy - 12, 19, 635, INK, L, w - 315, app_title(id));
-    txt(x + 86, cy + 14, 15, 490, MUTED, L, w - 314, shop_caption(id));
-    int first = nh;
-    store_item_buttons(id, x + w - 4, cy, false);
-    for (int k = first; k < nh; k++) {
-      double y = MAX(shop.start, hits[k].y),
-             bottom = MIN(shop.start + clip, hits[k].y + hits[k].h);
-      hits[k].y = y;
-      hits[k].h = MAX(0., bottom - y);
-    }
-    for (int k = nh - 1; k >= first; k--)
-      if (hits[k].h < 10) {
-        memmove(hits + k, hits + k + 1, (nh - k - 1) * sizeof(*hits));
-        --nh;
-      }
-  }
-  cairo_restore(g);
-  if (shop.limit) {
-    int ht = MAX(30, clip * shop.rows / shop.n);
-    int top = shop.start + (clip - ht) * shop.offset / shop.limit;
-    box(x + w + 12, top, 3, ht, 1.5, MUTED, shop.drag ? .7 : .3);
-  }
+  uint64_t revision = catalog_revision(shop.items, shop.n);
+  revision =
+      revision * 31 + game_tab + 2 * wolf_installed + 4 * !!shop.browser_job;
+  revision = revision * 31 + (transfer + 1);
+  revision = revision * 31 + (pending_remove + 1);
+  revision = revision * 31 + g_str_hash(shop.removal);
+  app_list(&shop.offset,
+           (VelaRect){x, shop.start, w + 16, shop.rows * shop.step}, shop.n, 1,
+           shop.step, revision, store_cell, false);
   const char *footer =
       pending_remove >= 0 ? "Tap Confirm to remove the package."
       : *shop.removal ? "Remove from Vela? Shared files and personal data stay "
@@ -252,6 +239,7 @@ static void appstore(void) {
                             game_tab ? "games and collections" : "apps");
   txt(mid, H - 58, 14.5, 510, MUTED, C, w - 158, footer);
   if (shop.confirm_browser) {
+    list_reset();
     nh = 0;
     box(0, 0, W, H, 0, 0x030611, .48);
     int y = H / 2 - 157;
@@ -266,18 +254,6 @@ static void appstore(void) {
     button(STORE_CANCEL, mid - 213, y + 243, 206, 49, BG, BLUE, "Cancel");
     button(INSTALL_WOLF, mid + 7, y + 243, 206, 49, BLUE, WHITE, "Install");
   }
-}
-static bool store_drag(double y) {
-  if (shop.confirm_browser || !shop.limit || press_y < shop.start ||
-      press_y > H - 88)
-    return false;
-  if (!shop.drag && fabs(press_y - y) < 9)
-    return false;
-  shop.drag = true;
-  pressed = -1;
-  shop.offset = CLAMP(shop.origin + (int)(press_y - y), 0, shop.limit);
-  dirty = true;
-  return true;
 }
 static void store_poll(int64_t now) {
   if (!shop.browser_job || now < shop.poll_at)

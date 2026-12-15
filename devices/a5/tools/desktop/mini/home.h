@@ -86,6 +86,29 @@ static void gallery_view(void) {
            0xcd2d40, "Remove Widget");
   }
 }
+static int library_items[MAX_SLOTS], shelf_items[MAX_EXTERNAL];
+// Include membership and availability, even when a package changes without
+// rebuilding the desktop catalog. Minute boundaries update live icon faces.
+static uint64_t catalog_revision(const int *items, int n) {
+  uint64_t hash = (uint64_t)(unsigned)catalog_generation << 32;
+  hash |= (unsigned)(tm.tm_yday * 1440 + tm.tm_hour * 60 + tm.tm_min);
+  for (int i = 0; i < n; i++)
+    hash = (hash ^ (unsigned)(items[i] * 2 + available(items[i]))) *
+           UINT64_C(0x100000001b3);
+  return hash;
+}
+static void library_cell(const VelaCell *cell) {
+  VelaRect r = cell->bounds;
+  tile(library_items[cell->index], r.x + r.width * .5, r.y + r.height / 2 - 9,
+       64);
+}
+static void shelf_cell(const VelaCell *cell) {
+  VelaRect r = cell->bounds;
+  int id = shelf_items[cell->index], x = r.x + r.width / 2, y = r.y;
+  icon(id, x, y + 60, 80);
+  txt(x, y + 124, 17, 570, INK, C, r.width - 18, app_title(id));
+  hit(id, x - 74, y + 11, 148, 134);
+}
 static void library(void) {
   refresh_catalog();
   paint_home_wall();
@@ -97,7 +120,7 @@ static void library(void) {
   txt(91, 122, 18, 500, WHITE, L, W - 312, "Search apps");
   hit(SEARCH, 38, 95, W - 235, 54);
   button(MY_APPS, W - 183, 95, 145, 54, WHITE, BLUE, "My apps");
-  int list[MAX_SLOTS], n = 0;
+  int *list = library_items, n = 0;
   for (int i = 0; i < COUNT(defaults); i++)
     if (defaults[i] != LIBRARY && available(defaults[i]))
       list[n++] = defaults[i];
@@ -105,16 +128,8 @@ static void library(void) {
     if (available(EXTERNAL + i))
       list[n++] = EXTERNAL + i;
   int cols = H > W ? 5 : 6, step = H > W ? 126 : 121;
-  list_begin(&library_page, 22, 162, W - 44, H - 218,
-             ((n + cols - 1) / cols) * step);
-  for (int i = library_page / step * cols; i < n; i++) {
-    int yy = 162 + i / cols * step - library_page;
-    if (yy >= H - 56)
-      break;
-    tile(list[i], 28 + (i % cols + .5) * (W - 56) / cols, yy + step / 2 - 9,
-         64);
-  }
-  list_end();
+  app_list(&library_page, (VelaRect){22, 162, W - 44, H - 218}, n, cols, step,
+           catalog_revision(list, n), library_cell, true);
   txt(W * .5, H - 35, 16, 560, WHITE, C, W - 110, fmt("%d apps", n));
   box(W * .5 - 71, H - 14, 142, 5, 3, WHITE, .82);
   hit(HOME, W * .5 - 120, H - 30, 240, 30);
@@ -125,7 +140,7 @@ static void shelf(void) {
   refresh_catalog();
   header("My apps", BG, INK);
   button(LIBRARY, W - 153, 15, 133, 48, WHITE, BLUE, "App Library");
-  int list[MAX_EXTERNAL], n = 0;
+  int *list = shelf_items, n = 0;
   for (int i = 0; i < catalog_count; i++)
     if (catalog[i].project && available(EXTERNAL + i))
       list[n++] = EXTERNAL + i;
@@ -137,17 +152,7 @@ static void shelf(void) {
     return;
   }
   int cols = H > W ? 3 : 4, step = 157;
-  list_begin(&shelf_page, 24, 91, W - 48, H - 196,
-             (n + cols - 1) / cols * step);
-  for (int i = shelf_page / step * cols; i < n; i++) {
-    int y = 91 + i / cols * step - shelf_page;
-    if (y >= H - 105)
-      break;
-    double x = 42 + (i % cols + .5) * (W - 84.) / cols;
-    icon(list[i], x, y + 60, 80);
-    txt(x, y + 124, 17, 570, INK, C, (W - 84.) / cols - 18, app_title(list[i]));
-    hit(list[i], x - 74, y + 11, 148, 134);
-  }
-  list_end();
+  app_list(&shelf_page, (VelaRect){24, 91, W - 48, H - 196}, n, cols, step,
+           catalog_revision(list, n), shelf_cell, false);
   button(CODEX, W / 2 - 109, H - 94, 218, 48, BLUE, WHITE, "Create with Codex");
 }

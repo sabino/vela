@@ -1,7 +1,6 @@
 // Codex keeps the transcript in a single column. A compact composer can
 // stay open while the user reads older answers or changes reasoning.
-static int conversation_y, conversation_bottom, scroll_origin;
-static bool chat_scrolling;
+static int conversation_y, conversation_bottom;
 static Color chat_bg(void) { return dark ? 0x000000 : WHITE; }
 static Color chat_fill(void) { return dark ? 0x242426 : 0xf2f2f3; }
 static Color chat_ink(void) { return dark ? 0xf8f8f8 : 0x141416; }
@@ -299,9 +298,7 @@ static void draw_thread(int x, int top, int w, int bottom) {
   chat.max_offset = MAX(0, y + 35 - h);
   chat.offset =
       chat.follow ? chat.max_offset : CLAMP(chat.offset, 0, chat.max_offset);
-  cairo_save(g);
-  cairo_rectangle(g, x - 12, top, w + 24, h);
-  cairo_clip(g);
+  list_begin(&chat.offset, 3, top, W - 6, h, y + 35);
   for (int i = 0; i < n; i++) {
     struct text_row row = rows[i];
     struct message_size *m = metrics + i;
@@ -318,7 +315,6 @@ static void draw_thread(int x, int top, int w, int bottom) {
     } else
       g_clear_object(&m->p);
   }
-  cairo_restore(g);
   int controls = top + y - chat.offset - 12;
   if (!chat.task && *chat.reply && controls >= top + 19 &&
       controls < bottom - 17) {
@@ -327,11 +323,8 @@ static void draw_thread(int x, int top, int w, int bottom) {
     txt(x + 90, controls, 15, 560, MUTED, L, 160, "Edit prompt");
     hit(CHAT_EDIT, x + 76, controls - 20, 127, 40);
   }
-  cairo_restore(g);
+  list_end();
   if (chat.max_offset > 0) {
-    double thumb = MAX(30., h * h / (double)(h + chat.max_offset));
-    box(W - 7, top + (h - thumb) * chat.offset / chat.max_offset, 3, thumb, 2,
-        lettering(MUTED), .43);
     if (chat.offset + 42 < chat.max_offset)
       chat_circle(CHAT_BOTTOM, W / 2, bottom - 26, 19, chat_fill(), chat_ink());
   }

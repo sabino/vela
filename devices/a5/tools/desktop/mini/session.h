@@ -394,7 +394,7 @@ static const struct wl_callback_listener on_frame = {.done = frame_ready};
 static void reset_motion(void) {
   clear_navigation();
   monitor_cancel();
-  shop.drag = false;
+  list_reset();
   sync_bubble(true);
   stop_tour();
   finish_stroke(false);
@@ -500,6 +500,7 @@ static void paint(void) {
   if (pending_frame)
     return;
   advance_rail(now);
+  advance_monitor(now);
   advance_tasks(now);
   list_advance(now);
   preview_step(now);
@@ -562,9 +563,10 @@ static void paint(void) {
     } else
       wl_surface_damage(surface, 0, 0, W, H);
     if ((page == SKETCH && pressed == TOUCH) || scaling || board.down ||
-        tasks.coast || tasks.dragging || rail.coasting || lists.coast ||
-        lists.drag || settings_drag || animation.kind || home_moving() ||
-        desk.swipe || (desk.tracking && desk.moved)) {
+        tasks.coast || tasks.dragging || pm.physics.coast || pm.physics.drag ||
+        rail.physics.coast || lists.physics.coast || lists.physics.drag ||
+        rail.physics.drag || animation.kind || home_moving() || desk.swipe ||
+        (desk.tracking && desk.moved)) {
       pending_frame = wl_surface_frame(surface);
       wl_callback_add_listener(pending_frame, &on_frame, NULL);
       if (desk.arranging && !desk.tracking && !desk.settle && !desk.drop)
@@ -646,7 +648,7 @@ static void leave(void *d, struct wl_pointer *p, uint32_t s,
                   struct wl_surface *a) {
   if (!contacts.count && pointed == a &&
       (pressed >= 0 || edge_pending || desk.tracking || navigation.edge ||
-       monitor_dragging() || shop.drag || lists.focus.offset))
+       monitor_dragging() || lists.physics.tracking))
     end(px, py, true);
   pointed = NULL;
 }
@@ -656,10 +658,8 @@ static void move_pointer(void *d, struct wl_pointer *p, uint32_t tm,
   py = wl_fixed_to_double(y);
   if (!contacts.count &&
       (pressed >= 0 || desk.tracking || inside.down || edge_pending ||
-       navigation.edge || shop.drag || chat_scrolling || settings_drag ||
-       note.dragging || monitor_dragging() ||
-       (lists.focus.offset && !lists.coast) ||
-       (page == SWITCHER && tasks.tracking)))
+       navigation.edge || rail.physics.tracking || monitor_dragging() ||
+       lists.physics.tracking || (page == SWITCHER && tasks.tracking)))
     motion(px, py);
 }
 static void click(void *d, struct wl_pointer *p, uint32_t s, uint32_t time,
@@ -687,28 +687,12 @@ static void axis(void *d, struct wl_pointer *p, uint32_t time, uint32_t ax,
     return;
   if (monitor_wheel(px, py, wl_fixed_to_double(v) * 4))
     return;
-  struct list_area a = list_at(px, py);
-  if (a.offset) {
-    lists.coast = 0;
-    *a.offset = CLAMP(*a.offset + (int)(wl_fixed_to_double(v) * 4), 0, a.max);
-    dirty = true;
+  if (list_wheel(px, py, wl_fixed_to_double(v) * 4))
     return;
-  }
-  if (page == STORE && !shop.confirm_browser) {
-    shop.offset =
-        CLAMP(shop.offset + (int)(wl_fixed_to_double(v) * 4), 0, shop.limit);
-    dirty = true;
-    return;
-  }
   if (page == SETTINGS && !edit && px < side_width()) {
-    rail.coasting = 0;
+    vela_scroll_stop(&rail.physics);
     scroll_settings(settings_offset + wl_fixed_to_double(v) * 4);
     rail.only = true;
-  }
-  if (page == CODEX && !chat.view) {
-    chat.offset += wl_fixed_to_double(v) * 4;
-    chat.follow = chat.offset >= chat.max_offset;
-    dirty = true;
   }
 }
 static const struct wl_pointer_listener plist = {.enter = enter,

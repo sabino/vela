@@ -46,9 +46,8 @@ static const struct section_entry topics[] = {
     {APPS, "Desktop", FILES, "labwc catacomb boot session", 0},
     {STORAGE, "iPad Storage", FILES, "space capacity", 0},
     {INFO, "About", INFO, "iPad mini model system version power shut down", 0}};
-static int settings_offset, settings_origin, app_offset, volume = -1,
-                                                         previous_volume = 50;
-static bool settings_drag, layout_confirm, settings_search, notes_search;
+static int settings_offset, app_offset, volume = -1, previous_volume = 50;
+static bool layout_confirm, settings_search, notes_search;
 static int side_width(void) { return MIN(310, MAX(258, (int)(W * .335))); }
 static int row_pos(int i) {
   int y = 0;
@@ -132,8 +131,7 @@ static struct {
   cairo_surface_t *image;
   int w, h, style, targets, revision;
   bool only;
-  double speed, previous, origin;
-  int64_t last, coasting;
+  VelaScrollView physics;
 } rail;
 static int rail_width(void) { return side_width() - RAIL_LEFT - 6; }
 static int rail_height(void) { return row_pos(COUNT(topics)); }
@@ -175,9 +173,8 @@ static void draw_menu_texture(void) {
 }
 static void drop_rail(void) {
   discard(&rail.image);
-  rail.coasting = rail.last = 0;
-  rail.only = settings_drag = false;
-  rail.speed = 0;
+  vela_scroll_stop(&rail.physics);
+  rail.only = false;
 }
 static void prepare_rail(void) {
   int w = rail_width(), h = rail_height() + 182;
@@ -264,47 +261,39 @@ static void settings_sidebar(void) {
   software_menu();
 }
 static void start_rail(double y, int64_t now) {
-  settings_origin = settings_offset;
-  settings_drag = false;
-  rail.coasting = 0;
-  rail.last = now;
-  rail.previous = y;
-  rail.speed = 0;
-}
-static void move_rail(double y, int64_t now) {
-  double dt = CLAMP(now - rail.last, 5, 90);
-  double current = CLAMP((rail.previous - y) / dt, -3.2, 3.2);
-  rail.speed = rail.speed * .36 + current * .64;
-  rail.last = now;
-  rail.previous = y;
-  pressed = -1;
-  settings_drag = true;
-  scroll_settings(settings_origin + round(press_y - y));
-  rail.only = true;
-}
-static void end_rail(bool cancel, int64_t now) {
-  settings_drag = false;
-  if (!cancel && !reduce && now - rail.last < 95 && fabs(rail.speed) > .105) {
-    rail.coasting = now;
-    rail.origin = settings_offset;
-  } else
-    rail.coasting = 0;
-  rail.only = true;
-  dirty = true;
-}
-static void advance_rail(int64_t now) {
-  if (!rail.coasting)
-    return;
-  if (page != SETTINGS || edit || locked || covered) {
-    rail.coasting = 0;
+  if (page != SETTINGS || edit || press_x >= side_width() || y < RAIL_TOP - 2) {
+    vela_scroll_stop(&rail.physics);
     return;
   }
-  int64_t elapsed = MAX(0, now - rail.coasting);
-  double decay = exp(-elapsed / 215.);
-  double dest = rail.origin + rail.speed * 215 * (1. - decay);
-  if (fabs(rail.speed) * decay < .038 || dest < 0 || dest > sidebar_bottom())
-    rail.coasting = 0;
-  scroll_settings(round(dest));
+  vela_scroll_configure(&rail.physics, settings_offset, rail_height(),
+                        H - RAIL_TOP - RAIL_FOOT);
+  vela_scroll_begin(&rail.physics, y, now);
+  if (rail.physics.interrupt)
+    pressed = -1;
+}
+static bool move_rail(double y, int64_t now) {
+  if (!vela_scroll_move(&rail.physics, y, now))
+    return false;
+  pressed = -1;
+  scroll_settings(round(rail.physics.offset));
+  rail.only = true;
+  return true;
+}
+static bool end_rail(bool cancel, int64_t now) {
+  if (!vela_scroll_end(&rail.physics, now, cancel, reduce))
+    return false;
+  rail.only = dirty = true;
+  return true;
+}
+static void advance_rail(int64_t now) {
+  if (!rail.physics.coast)
+    return;
+  if (page != SETTINGS || edit || locked || covered) {
+    vela_scroll_stop(&rail.physics);
+    return;
+  }
+  vela_scroll_advance(&rail.physics, now);
+  scroll_settings(round(rail.physics.offset));
   rail.only = true;
 }
 static void hint(double x, double y, double w, const char *s) {

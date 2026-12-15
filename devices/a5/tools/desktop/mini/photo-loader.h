@@ -510,7 +510,7 @@ static int library_tick(void) {
       library_io.latest = false;
       load_picture(LOOKUP_LATEST, 0);
     } else if (!photo_reader && page == PHOTOS && photos.index < 0 &&
-               !lists.drag && !lists.coast) {
+               !lists.physics.drag && !lists.physics.coast) {
       for (int i = 0; i < 20 && i + photos.offset < photos.count; i++)
         if (!photos.thumb[i] && !photos.tried[i]) {
           photos.tried[i] = true;

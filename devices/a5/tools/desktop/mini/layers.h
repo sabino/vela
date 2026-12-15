@@ -298,7 +298,7 @@ static void show_panel(int kind, bool drag) {
     pending_frame = NULL;
   }
   rail.only = false;
-  rail.coasting = 0;
+  vela_scroll_stop(&rail.physics);
   list_reset();
   if (audio.recording)
     sound_stop();
@@ -615,7 +615,8 @@ static bool panel_update(int64_t now) {
     panel_feedback();
   else
     drop_slice(&pop.feedback);
-  if (pop.animate || pop.drag || dirty || pressed == BRIGHT) {
+  if (pop.animate || pop.drag || dirty || pressed == BRIGHT ||
+      lists.physics.drag || lists.physics.coast) {
     pop.frame = wl_surface_frame(overlay);
     wl_callback_add_listener(pop.frame, &panel_listener, NULL);
   }
@@ -640,6 +641,8 @@ static bool panel_update(int64_t now) {
   return true;
 }
 static void paint_panel(int64_t now) {
+  if (!pop.frame && !pop.animate && !pop.drag)
+    list_advance(now);
   if (pop.mapped && pop.drag && !pop.move && !pop.animate)
     return;
   if (!pop.w || !pop.h || pop.frame || (!dirty && !pop.move && !pop.animate))

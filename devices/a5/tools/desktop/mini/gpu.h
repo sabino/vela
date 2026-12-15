@@ -38,10 +38,12 @@ static void drop_texture(struct texture *t) {
   *t = (struct texture){0};
 }
 static void drop_task_grid(void);
+static void drop_list_textures(void);
 static void gpu_suspend(void) {
   if (!gpu.win)
     return;
   drop_task_grid();
+  drop_list_textures();
   drop_texture(&gpu.plate);
   drop_texture(&gpu.atlas);
   drop_texture(&gpu.widgets);
@@ -718,6 +720,7 @@ static void gpu_ink(void) {
   }
 }
 #include "gpu-switcher.h"
+#include "gpu-list.h"
 static bool gpu_render(int64_t now) {
   enum transition kind = choose_transition(current_scene());
   bool media_source = gpu.media;
@@ -750,6 +753,13 @@ static bool gpu_render(int64_t now) {
   bool menu = page == SETTINGS && !edit && H >= 680 && !clock_app.ringing;
   bool moving_menu =
       menu && !kind && !entering && rail.only && rail.image && gpu.app.id;
+  bool scroll = lists.only && collection.offset &&
+                lists.focus.offset == collection.offset &&
+                (lists.physics.drag || lists.physics.coast) && !kind &&
+                !entering && !animation.kind && gpu.app.id &&
+                !clock_app.ringing && key_focus < 0 &&
+                !(*notice && ms() < toast_until) && gpu_list_ready(true);
+  lists.only = false;
   rail.only = false;
   if (!menu)
     drop_texture(&gpu.rail);
@@ -784,15 +794,18 @@ static bool gpu_render(int64_t now) {
       upload_preview(&gpu.app, reveal_preview());
       flight.reveal = false;
       dirty = false;
-    } else if (glide) {
+    } else if (glide || scroll) {
       dirty = false;
     } else if (moving_menu) {
       retarget_rail();
       dirty = false;
     } else if (press)
       dirty = false;
-    else if (!home || overlay)
+    else if (!home || overlay) {
       upload_view();
+      gpu_list_ready(false);
+    } else
+      drop_list_textures();
     now = ms();
     if (kind == TO_SWITCHER)
       flight.fold = false;
@@ -848,6 +861,8 @@ static bool gpu_render(int64_t now) {
     gpu_video();
   } else {
     full(gpu.app);
+    if (scroll)
+      gpu_list_draw();
     if (menu && rail.image && key_focus < 0)
       gpu_menu();
     if (press) {
@@ -855,12 +870,15 @@ static bool gpu_render(int64_t now) {
       flush_batch(gpu.atlas, true);
     }
   }
+  if (animation.kind && !home && !grid)
+    warm_list();
   if (api.glGetError() != GL_NO_ERROR)
     return false;
-  bool animated = animation.kind || home_moving() || rail.coasting ||
-                  tasks.coast || tasks.dragging || lists.coast || lists.drag;
+  bool animated = animation.kind || home_moving() || rail.physics.coast ||
+                  tasks.coast || tasks.dragging || pm.physics.coast ||
+                  pm.physics.drag || lists.physics.coast || lists.physics.drag;
   if ((page == SKETCH && pressed == TOUCH) || board.down || animated ||
-      media_transform || settings_drag || desk.swipe ||
+      media_transform || rail.physics.drag || desk.swipe ||
       (desk.tracking && desk.moved)) {
     pending_frame = wl_surface_frame(surface);
     wl_callback_add_listener(pending_frame, &on_frame, NULL);

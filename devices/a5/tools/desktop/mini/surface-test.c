@@ -289,7 +289,7 @@ static void verify_settings(void) {
     advance_rail(ms() + 300);
     assert(settings_offset > 236);
     advance_rail(ms() + 3000);
-    assert(!rail.coasting);
+    assert(!rail.physics.coast);
     retarget_rail();
     for (int k = 0; k < nh; k++)
       if (menu_choice(hits[k].id)) {

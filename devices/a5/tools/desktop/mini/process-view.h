@@ -46,10 +46,8 @@ static struct {
   bool desc, paused, turn_on, want_on, live;
   PMRow selected;
   int64_t due, confirm_at, term_at, check_until;
-  int x, w, top, bottom, scroll, extent, origin;
-  bool tracking, dragging;
-  double first_y, last_y, speed;
-  int64_t last, coast;
+  int x, w, top, bottom, scroll, extent;
+  VelaScrollView physics;
 } pm = {.sort = 2, .desc = true};
 
 // Cache only the rows crossing the viewport during a drag or momentum.
@@ -74,7 +72,7 @@ static void pm_blit(PMStrip *strip, int x, int y) {
 static bool pm_prepare_row(int index, int x, int y, int w, int h,
                            cairo_t **dest) {
   *dest = NULL;
-  if ((!pm.dragging && !pm.coast) ||
+  if ((!pm.physics.drag && !pm.physics.coast) ||
       (pm.data->snapshot->memory &&
        pm.data->snapshot->available < 72u * 1024 * 1024))
     return true;
@@ -158,7 +156,7 @@ static void pm_scrollbar(void) {
   int length = MAX(25, area * area / (area + pm.extent));
   double y = pm.top + 8 + (area - length) * (double)pm.scroll / pm.extent;
   box(pm.x + pm.w - 6, y, 3, length, 1.5, lettering(MUTED),
-      pm.dragging ? .65 : .29);
+      pm.physics.drag ? .65 : .29);
 }
 static void pm_segments(int x, int y, int w, const char *const *labels, int n,
                         int choice, int base) {
@@ -506,9 +504,7 @@ static void pm_scan(int64_t now) {
 }
 static void monitor_cancel(void) {
   pm_discard_rows();
-  pm.tracking = pm.dragging = false;
-  pm.coast = 0;
-  pm.speed = 0;
+  vela_scroll_stop(&pm.physics);
 }
 static void pm_drop(void) {
   monitor_cancel();
@@ -558,19 +554,7 @@ static void monitor_tick(int64_t now) {
     pm.confirm = 0;
     dirty = true;
   }
-  if (pm.coast && now - pm.coast >= 8) {
-    double dt = CLAMP(now - pm.coast, 1, 80);
-    pm.coast = now;
-    int last = pm.scroll;
-    pm.scroll = CLAMP(last + (int)round(dt * pm.speed), 0, pm.extent);
-    pm.speed *= exp(-dt / 190.);
-    if (last == pm.scroll || fabs(pm.speed) < .065) {
-      pm.coast = 0;
-      pm_discard_rows();
-    }
-    dirty = true;
-  }
-  bool moving = pm.tracking || pm.coast;
+  bool moving = pm.physics.tracking || pm.physics.coast;
   if (pm.scan && g_atomic_int_get(&pm.scan->ready) && !moving) {
     if (pm.data && pm.scan->token == pm.token && !pm.paused)
       pm_update(pm.scan->snapshot);
@@ -579,16 +563,15 @@ static void monitor_tick(int64_t now) {
     g_clear_pointer(&pm.scan, g_free);
   }
   if (pm.active && pm.data && !offline && !pm.paused && !pm.scan && !moving &&
-      now >= pm.due && !settings_drag && !rail.coasting)
+      now >= pm.due && !rail.physics.drag && !rail.physics.coast)
     pm_scan(now);
 }
 static int monitor_timeout(int timeout, int64_t now) {
   int wait = -1;
-  if (pm.coast)
-    wait = 28;
-  else if (pm.scan && !pm.tracking)
+  if (pm.scan && !pm.physics.tracking && !pm.physics.coast)
     wait = 90;
-  else if (pm.active && pm.data && !offline && !pm.paused && !pm.tracking)
+  else if (pm.active && pm.data && !offline && !pm.paused &&
+           !pm.physics.tracking)
     wait = (int)CLAMP(pm.due - now, 32, 3000);
   if (pm.confirm && (wait < 0 || wait > 1000))
     wait = 1000;
@@ -596,45 +579,41 @@ static int monitor_timeout(int timeout, int64_t now) {
     return timeout;
   return timeout < 0 ? wait : MIN(timeout, wait);
 }
-static void monitor_down(double x, double y) {
-  if (pm.coast)
+static void advance_monitor(int64_t now) {
+  if (!vela_scroll_advance(&pm.physics, now))
+    return;
+  pm.scroll = CLAMP((int)round(pm.physics.offset), 0, pm.extent);
+  if (!pm.physics.coast)
     pm_discard_rows();
-  pm.coast = 0;
-  pm.speed = 0;
-  pm.tracking = pm.dragging = false;
-  if (!pm.active || !pm.data || !pm.data->snapshot || pm.confirm ||
-      pm.view != PM_LIST || pm.detail)
-    return;
-  if (x < pm.x || x >= pm.x + pm.w || y < pm.top || y >= pm.bottom)
-    return;
-  pm.tracking = true;
-  pm.origin = pm.scroll;
-  pm.first_y = pm.last_y = y;
-  pm.last = ms();
+  dirty = true;
 }
-static bool monitor_dragging(void) { return pm.tracking; }
+static void monitor_down(double x, double y) {
+  if (!pm.active || !pm.data || !pm.data->snapshot || pm.confirm ||
+      pm.view != PM_LIST || pm.detail || x < pm.x || x >= pm.x + pm.w ||
+      y < pm.top || y >= pm.bottom) {
+    monitor_cancel();
+    return;
+  }
+  vela_scroll_configure(&pm.physics, pm.scroll, pm.extent + pm.bottom - pm.top,
+                        pm.bottom - pm.top);
+  vela_scroll_begin(&pm.physics, y, ms());
+  if (pm.physics.interrupt)
+    pressed = -1;
+}
+static bool monitor_dragging(void) { return pm.physics.tracking; }
 static bool monitor_move(double x, double y) {
   (void)x;
-  if (!pm.tracking || (!pm.dragging && fabs(y - pm.first_y) < 8))
+  if (!vela_scroll_move(&pm.physics, y, ms()))
     return false;
-  int64_t now = ms();
-  double speed = (pm.last_y - y) / CLAMP(now - pm.last, 6, 90);
-  pm.speed = .35 * pm.speed + .65 * CLAMP(speed, -3.5, 3.5);
-  pm.last = now;
-  pm.last_y = y;
-  pm.dragging = true;
   pressed = -1;
-  pm.scroll = CLAMP(pm.origin + (int)round(pm.first_y - y), 0, pm.extent);
+  pm.scroll = round(pm.physics.offset);
   rail.only = false;
   dirty = true;
   return true;
 }
 static bool monitor_up(void) {
-  bool handled = pm.dragging;
-  if (handled && !reduce && ms() - pm.last < 90 && fabs(pm.speed) > .12)
-    pm.coast = ms();
-  pm.tracking = pm.dragging = false;
-  if (handled && !pm.coast)
+  bool handled = vela_scroll_end(&pm.physics, ms(), false, reduce);
+  if (handled && !pm.physics.coast)
     pm_discard_rows();
   return handled;
 }
@@ -642,15 +621,16 @@ static bool monitor_wheel(double x, double y, double delta) {
   if (!pm.active || pm.view || pm.detail || pm.confirm || x < pm.x ||
       x >= pm.x + pm.w || y < pm.top || y >= pm.bottom)
     return false;
-  if (pm.coast)
+  if (pm.physics.coast)
     pm_discard_rows();
-  pm.coast = 0;
-  pm.scroll = CLAMP(pm.scroll + (int)round(delta), 0, pm.extent);
+  vela_scroll_configure(&pm.physics, pm.scroll, pm.extent + pm.bottom - pm.top,
+                        pm.bottom - pm.top);
+  vela_scroll_wheel(&pm.physics, delta);
+  pm.scroll = round(pm.physics.offset);
   rail.only = false;
   dirty = true;
   return true;
 }
-
 static const char *const pm_labels[] = {"CPU", "Memory", "Disk", "Network"};
 static const Color pm_ink[] = {0x007aff, 0x9154e4, 0xef8721, 0x16a975};
 static void pm_graph(int metric, int x, int y, int w, int h, bool large) {
@@ -741,9 +721,10 @@ static const char *pm_health(const PMSample *s, Color *color) {
   *color = s->cpu >= 0 ? GREEN : 0x929299;
   if (s->cpu < 0)
     return "Measuring activity…";
-  return s->memory ? fmt("%d running  ·  %d threads  ·  %llu MiB available",
-                         s->running, s->threads, (s->available + 524288) / 1048576)
-                   : fmt("%d running  ·  %d threads", s->running, s->threads);
+  return s->memory
+             ? fmt("%d running  ·  %d threads  ·  %llu MiB available",
+                   s->running, s->threads, (s->available + 524288) / 1048576)
+             : fmt("%d running  ·  %d threads", s->running, s->threads);
 }
 static void pm_pair(int x, int y, int w, const char *title, const char *value,
                     bool last) {
@@ -756,7 +737,8 @@ static void pm_performance(void) {
   PMSample *s = pm.data->snapshot;
   bool compressed = pm.metric == 1 && s->has_zram;
   int reserve = compressed ? (H >= 920 ? 704 : 582) : 530;
-  int x = 20, w = W - 40, h = CLAMP(H - reserve, compressed ? 96 : 142, 275), y = 221;
+  int x = 20, w = W - 40, h = CLAMP(H - reserve, compressed ? 96 : 142, 275),
+      y = 221;
   box(x, y, w, h + 68, 23, WHITE, 1);
   txt(x + 19, y + 28, 19, 660, INK, L, w * .45, pm_labels[pm.metric]);
   char scale[80];
@@ -794,9 +776,11 @@ static void pm_performance(void) {
             pm_size(s->dirty, false), !compressed);
     if (compressed) {
       pm_pair(x, y + step * 3, w, "Compressed swap",
-              s->zram_bytes ? fmt("%.1f MiB in %.1f MiB of RAM",
-                  s->zram_bytes / 1048576., s->zram_allocated / 1048576.)
-                : "No compressed pages", true);
+              s->zram_bytes
+                  ? fmt("%.1f MiB in %.1f MiB of RAM", s->zram_bytes / 1048576.,
+                        s->zram_allocated / 1048576.)
+                  : "No compressed pages",
+              true);
       y += step;
     }
   } else if (pm.metric == 2) {
@@ -1136,7 +1120,7 @@ static bool monitor_action(int id) {
     return true;
   dirty = true;
   rail.only = false;
-  pm.coast = 0;
+  pm.physics.coast = 0;
   if (id == PM_APPLY) {
     pm_apply();
     return true;

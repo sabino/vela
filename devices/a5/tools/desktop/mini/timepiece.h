@@ -186,6 +186,34 @@ static void clock_action(int id) {
     clock_app.lap_count++;
   }
 }
+static const char *world_zones[] = {"America/Sao_Paulo", "America/New_York",
+                                    "Europe/London",     "Asia/Tokyo",
+                                    "Europe/Paris",      "Asia/Dubai",
+                                    "Asia/Singapore",    "Australia/Sydney"};
+static const char *world_cities[] = {"São Paulo", "New York", "London",
+                                     "Tokyo",     "Paris",    "Dubai",
+                                     "Singapore", "Sydney"};
+
+static void world_clock_cell(const VelaCell *cell) {
+  int x = cell->bounds.x, w = cell->bounds.width - 16, y = cell->bounds.y + 5,
+      index = cell->index;
+  GTimeZone *tz = g_time_zone_new_identifier(world_zones[index]);
+  if (!tz)
+    return;
+  GDateTime *now = g_date_time_new_now_utc();
+  GDateTime *time = g_date_time_to_timezone(now, tz);
+  char *h = g_date_time_format(time, twelve_hour ? "%I:%M %p" : "%H:%M"),
+       *date = g_date_time_format(time, "%a, %b %e");
+  txt(x + 3, y + 14, 15, 510, 0x99999f, L, w - 275, date);
+  txt(x + 3, y + 47, 25, 570, WHITE, L, w - 248, world_cities[index]);
+  txt(x + w - 7, y + 31, 41, 390, WHITE, R, 234, h);
+  line(x, y + 76, x + w, y + 76, 1, WHITE, .18);
+  g_free(date);
+  g_free(h);
+  g_date_time_unref(time);
+  g_time_zone_unref(tz);
+  g_date_time_unref(now);
+}
 static void clock_view(void) {
   static const char *titles[] = {"World Clock", "Alarm", "Stopwatch", "Timers"};
   header("", 0x000000, WHITE);
@@ -195,37 +223,10 @@ static void clock_view(void) {
       twelve_hour ? fmt("%s %s", when, tm.tm_hour >= 12 ? "PM" : "AM") : when);
   int cy = H * .46;
   if (tab == WORLD_TIME) {
-    static const char *zones[] = {"America/Sao_Paulo", "America/New_York",
-                                  "Europe/London",     "Asia/Tokyo",
-                                  "Europe/Paris",      "Asia/Dubai",
-                                  "Asia/Singapore",    "Australia/Sydney"};
-    static const char *cities[] = {"São Paulo", "New York", "London",
-                                   "Tokyo",     "Paris",    "Dubai",
-                                   "Singapore", "Sydney"};
-    GDateTime *now = g_date_time_new_now_utc();
     int step = MIN(118, (H - 276) / 4);
-    list_begin(&clock_app.start, x, 154, w + 16, H - 274, COUNT(cities) * step);
-    for (int index = clock_app.start / step; index < COUNT(cities); index++) {
-      int y = 159 + index * step - clock_app.start;
-      if (y >= H - 120)
-        break;
-      GTimeZone *tz = g_time_zone_new_identifier(zones[index]);
-      if (!tz)
-        continue;
-      GDateTime *time = g_date_time_to_timezone(now, tz);
-      char *h = g_date_time_format(time, twelve_hour ? "%I:%M %p" : "%H:%M"),
-           *date = g_date_time_format(time, "%a, %b %e");
-      txt(x + 3, y + 14, 15, 510, 0x99999f, L, w - 275, date);
-      txt(x + 3, y + 47, 25, 570, WHITE, L, w - 248, cities[index]);
-      txt(x + w - 7, y + 31, 41, 390, WHITE, R, 234, h);
-      line(x, y + 76, x + w, y + 76, 1, WHITE, .18);
-      g_free(date);
-      g_free(h);
-      g_date_time_unref(time);
-      g_time_zone_unref(tz);
-    }
-    g_date_time_unref(now);
-    list_end();
+    app_list(&clock_app.start, (VelaRect){x, 154, w + 16, H - 274},
+             COUNT(world_cities), 1, step, (uint64_t)time(NULL) / 60,
+             world_clock_cell, false);
   } else if (tab == STOPWATCH_TAB) {
     int64_t total = elapsed + (watch_at ? ms() - watch_at : 0);
     txt(W / 2, cy - 91, MIN(95, w * .14), 310, WHITE, C, w,

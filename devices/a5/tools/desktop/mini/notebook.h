@@ -34,8 +34,7 @@ enum {
   ERASE_EVENT
 };
 static struct {
-  int cursor, scroll, max_scroll, start, origin, filter;
-  bool dragging;
+  int cursor, scroll, max_scroll, start, filter;
   int line_offsets[128];
 } note;
 static struct {
@@ -112,7 +111,7 @@ static void draw_paper(int x, int y, int w, int h, const char *s,
   pango_layout_get_pixel_size(p, NULL, &height);
   PangoRectangle pos = {0};
   note.max_scroll = MAX(0, height - h + 8);
-  if (writing) {
+  if (writing && lists.focus.offset != &note.scroll) {
     note.cursor = CLAMP(note.cursor, 0, (int)strlen(s));
     pango_layout_get_cursor_pos(p, note.cursor, &pos, NULL);
     int line = pos.y / PANGO_SCALE;
@@ -122,9 +121,7 @@ static void draw_paper(int x, int y, int w, int h, const char *s,
       note.scroll = line + pos.height / PANGO_SCALE - h + 4;
   }
   note.scroll = CLAMP(note.scroll, 0, note.max_scroll);
-  cairo_save(g);
-  cairo_rectangle(g, x - 3, y - 3, w + 6, h + 4);
-  cairo_clip(g);
+  list_begin(&note.scroll, x - 7, y - 3, w + 19, h + 4, height + 12);
   cairo_move_to(g, x, y - note.scroll);
   src(lettering(INK), 1);
   pango_cairo_show_layout(g, p);
@@ -155,10 +152,7 @@ static void draw_paper(int x, int y, int w, int h, const char *s,
         start++;
     }
   }
-  cairo_restore(g);
-  if (note.max_scroll)
-    box(x + w + 8, y + 1. * note.scroll * h / (h + note.max_scroll), 3,
-        h * (double)h / (h + note.max_scroll), 2, MUTED, .4);
+  list_end();
   g_object_unref(p);
 }
 static void position_cursor(void) {

@@ -240,6 +240,11 @@ struct Hit {
   double x, y, w, h;
 };
 static struct Hit hits[180];
+struct cell_actions {
+  int count;
+  struct Hit items[14];
+};
+static struct cell_actions *recording_actions;
 static double press_x, press_y;
 static int nh, pressed = -1, key_focus = -1;
 static bool dirty = true, live = true, offline, locked, covered;
@@ -550,6 +555,12 @@ static void txt(double x, double y, double size, int weight, Color c, int align,
   pango_cairo_show_layout(g, layout);
 }
 static void hit(int id, double x, double y, double w, double h) {
+  if (recording_actions) {
+    if (recording_actions->count < COUNT(recording_actions->items))
+      recording_actions->items[recording_actions->count++] =
+          (struct Hit){id, x, y, w, h};
+    return;
+  }
   if (nh < COUNT(hits))
     hits[nh++] = (struct Hit){id, x, y, w, h};
 }
@@ -723,6 +734,10 @@ static void open_browser(const char *mode) {
     clear_launch("browser");
 }
 #include "chat.h"
+static void scroll_changed(int *offset) {
+  if (offset == &chat.offset)
+    chat.follow = chat.offset >= chat.max_offset;
+}
 #include "media.h"
 static bool codex_media_busy(void) {
   if (movie || finishing)
@@ -884,7 +899,6 @@ static void go(int id) {
     *notice = 0;
   if (page == STORE || id == STORE) {
     shop_clear();
-    shop.drag = false;
     if (id == STORE)
       shop.offset = 0;
   }
@@ -1365,10 +1379,13 @@ static void draw_end(void) {
   pango_font_description_free(font);
   g_object_unref(layout);
   cairo_destroy(g);
+  g = NULL;
+  layout = NULL;
+  font = NULL;
 }
 static void draw(cairo_surface_t *surface) {
   draw_start(surface);
-  lists.count = 0;
+  lists_start();
   nh = 0;
   dirty = refreshing = false;
   if (panel || page == CONTROL || page == SEARCH) {
@@ -1483,6 +1500,7 @@ static void draw(cairo_surface_t *surface) {
       home_screen();
       break;
     }
+  lists_finish();
   if (pressed >= 0 && !menu_choice(pressed) &&
       !(pressed >= EDIT && pressed < K_LAST) &&
       !(page == HOME && desk.held >= 0) && pressed != TOUCH &&
@@ -1571,23 +1589,12 @@ static void begin(double x, double y) {
     begin_task(x, pressed, ms());
     return;
   }
-  if (page == STORE) {
-    shop.drag = false;
-    shop.origin = shop.offset;
-  }
   monitor_down(x, y);
-  note.dragging = false;
-  note.origin = note.scroll;
   start_rail(y, ms());
   if (page == SETTINGS && !edit && menu_choice(pressed))
     return;
   if (pressed == VOL_SLIDER)
     volume_at(x, false);
-  chat_scrolling = false;
-  if (page == CODEX && !chat.view && !device.key && y >= conversation_y &&
-      y < conversation_bottom)
-    scroll_origin = chat.offset;
-
   if (page == HOME && H >= 680 && !edit && !inside.id && !clock_app.ringing &&
       !desk.gallery &&
       !(pressed >= WIDGET_REMOVE && pressed < WIDGET_REMOVE + WIDGET_COUNT))
@@ -1600,7 +1607,8 @@ static void begin(double x, double y) {
   }
   if (pressed == TOUCH)
     extra(SKETCH - CONVERT, TOUCH, x, y);
-  dirty = true;
+  if (pressed >= 0 || !lists.physics.tracking)
+    dirty = true;
 }
 static void motion(double x, double y) {
   if (navigation.edge) {
@@ -1624,35 +1632,14 @@ static void motion(double x, double y) {
     move_task(x, y);
     return;
   }
-  if (monitor_move(x, y) || (page == STORE && store_drag(y)))
+  if (monitor_move(x, y))
     return;
-  if (page == NOTES && !edit && press_x > notes_side() && press_y > 104 &&
-      press_y < H - 54 && (note.dragging || fabs(y - press_y) > 9)) {
-    pressed = -1;
-    note.dragging = true;
-    note.scroll = CLAMP(note.origin + (int)(press_y - y), 0, note.max_scroll);
-    dirty = true;
-    return;
-  }
   if (pressed == VOL_SLIDER) {
     volume_at(x, false);
     return;
   }
-  if (page == SETTINGS && !edit && press_x < side_width() && press_y >= 145 &&
-      (settings_drag || fabs(y - press_y) > 9)) {
-    move_rail(y, ms());
+  if (move_rail(y, ms()))
     return;
-  }
-  if (page == CODEX && !chat.view && !device.key && chat.max_offset &&
-      press_y >= conversation_y && press_y < conversation_bottom &&
-      (chat_scrolling || fabs(y - press_y) > 8)) {
-    pressed = -1;
-    chat_scrolling = true;
-    chat.offset = CLAMP(scroll_origin + (int)(press_y - y), 0, chat.max_offset);
-    chat.follow = chat.offset >= chat.max_offset;
-    dirty = true;
-    return;
-  }
   if (desk.tracking && page == HOME && !no_search_gesture && !desk.arranging &&
       !desk.swipe && y - press_y > 20 &&
       y - press_y > fabs(x - press_x) * 1.3) {
@@ -1707,33 +1694,18 @@ static void end(double x, double y, bool cancel) {
     monitor_cancel();
   else if (monitor_up())
     return;
-  if (page == STORE && shop.drag) {
-    shop.drag = false;
-    dirty = true;
-    return;
-  }
   if (a == STROKE) {
     finish_stroke(cancel);
     return;
   }
-  if (note.dragging) {
-    note.dragging = false;
+  if (end_rail(cancel, ms()))
     return;
-  }
-  if (settings_drag) {
-    end_rail(cancel, ms());
-    return;
-  }
   if (a == VOL_SLIDER) {
     if (!cancel)
       volume_at(x, true);
     else
       volume = read_volume();
     dirty = true;
-    return;
-  }
-  if (chat_scrolling) {
-    chat_scrolling = false;
     return;
   }
   if (!cancel && edit && flick_key(a, x, y))
