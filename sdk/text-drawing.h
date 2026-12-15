@@ -336,3 +336,51 @@ static inline void vela_text_paint_loupe(cairo_t *cr, const VelaTextView *v,
   cairo_restore(cr);
   vela_text_glass(cr, b, dark);
 }
+
+// Index once per reflow. The host owns the layout and releases the small
+// line table with it. Drawing an arbitrary viewport is O(log n + visible).
+typedef struct {
+  int x, baseline, top, bottom;
+} VelaTextLine;
+typedef struct {
+  VelaTextLine *lines;
+  int count;
+} VelaTextLines;
+static inline void vela_text_lines_clear(VelaTextLines *r) {
+  g_clear_pointer(&r->lines, g_free);
+  r->count = 0;
+}
+static inline void vela_text_lines_build(VelaTextLines *r, PangoLayout *p) {
+  vela_text_lines_clear(r);
+  r->count = pango_layout_get_line_count(p);
+  r->lines = g_new0(VelaTextLine, r->count);
+  PangoLayoutIter *it = pango_layout_get_iter(p);
+  int i = 0;
+  do {
+    PangoRectangle area, ink;
+    pango_layout_iter_get_line_extents(it, &ink, &area);
+    r->lines[i++] = (VelaTextLine){
+        area.x, pango_layout_iter_get_baseline(it),
+        PANGO_PIXELS_FLOOR(MIN(area.y, ink.y)) - 1,
+        PANGO_PIXELS_CEIL(MAX(area.y + area.height, ink.y + ink.height)) + 1};
+  } while (i < r->count && pango_layout_iter_next_line(it));
+  pango_layout_iter_free(it);
+}
+static inline void vela_text_lines_draw(const VelaTextLines *r, cairo_t *cr,
+                                        PangoLayout *p, int x, int y, int top,
+                                        int bottom) {
+  int lo = 0, hi = r->count;
+  while (lo < hi) {
+    int mid = lo + (hi - lo) / 2;
+    if (y + r->lines[mid].bottom < top)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  for (int i = lo; i < r->count && y + r->lines[i].top < bottom; i++) {
+    VelaTextLine l = r->lines[i];
+    cairo_move_to(cr, x + l.x / (double)PANGO_SCALE,
+                  y + l.baseline / (double)PANGO_SCALE);
+    pango_cairo_show_layout_line(cr, pango_layout_get_line_readonly(p, i));
+  }
+}

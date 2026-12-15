@@ -271,6 +271,8 @@ static int by_recent(const void *aa, const void *bb) {
                              : strcmp(b->name, a->name);
 }
 static void release_photos(void) {
+  if (collection.offset == &photos.scroll)
+    forget_collection();
   discard(&photos.image);
   for (int j = 0; j < COUNT(photos.thumb); j++)
     discard(&photos.thumb[j]);

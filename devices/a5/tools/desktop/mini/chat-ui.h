@@ -249,11 +249,23 @@ static PangoLayout *message_layout(const char *s, int width, bool assistant) {
 struct message_size {
   int width, height, wrap, style;
   PangoLayout *p;
+  VelaTextLines lines;
   char *source;
 };
 static struct message_size metrics[2 * (COUNT(exchanges) + 1)];
-static void forget_metric(struct message_size *m) {
+static struct text_row {
+  int x, y;
+  bool user;
+} thread_rows[COUNT(metrics)];
+static int thread_count;
+static unsigned thread_revision;
+static void release_message_layout(struct message_size *m) {
   g_clear_object(&m->p);
+  vela_text_lines_clear(&m->lines);
+}
+static void forget_metric(struct message_size *m) {
+  ++thread_revision;
+  release_message_layout(m);
   g_clear_pointer(&m->source, g_free);
   *m = (struct message_size){0};
 }
@@ -261,11 +273,28 @@ static void clear_metrics(void) {
   for (int i = 0; i < COUNT(metrics); i++)
     forget_metric(metrics + i);
 }
+static void message_strip(const VelaCell *cell) {
+  int top = cell->bounds.y, bottom = top + cell->bounds.height;
+  for (int i = 0; i < thread_count; i++) {
+    struct text_row row = thread_rows[i];
+    struct message_size *m = metrics + i;
+    int y = top + row.y - cell->row * cell->bounds.height;
+    if (y > bottom + 16)
+      break;
+    if (!m->source || y + m->height < top - 16)
+      continue;
+    if (!m->p)
+      m->p = message_layout(m->source, m->wrap, !row.user);
+    if (!m->lines.lines)
+      vela_text_lines_build(&m->lines, m->p);
+    if (row.user)
+      box(row.x - 18, y - 12, m->width + 36, m->height + 24, 23, chat_fill(),
+          1);
+    src(chat_ink(), 1);
+    vela_text_lines_draw(&m->lines, g, m->p, row.x, y, top, bottom);
+  }
+}
 static void draw_thread(int x, int top, int w, int bottom) {
-  struct text_row {
-    int x, y;
-    bool user;
-  } rows[COUNT(metrics)];
   int n = 0, y = 14;
   for (int j = 0; j <= exchange_count; j++) {
     const char *q = j < exchange_count ? exchanges[j].question : chat.question;
@@ -286,8 +315,8 @@ static void draw_thread(int x, int top, int w, int bottom) {
         m->p = message_layout(s, wrap, i);
         pango_layout_get_pixel_size(m->p, &m->width, &m->height);
       }
-      rows[n++] = (struct text_row){i ? x + 8 : x + w - 27 - m->width,
-                                    y + (i ? 2 : 13), !i};
+      thread_rows[n++] = (struct text_row){i ? x + 8 : x + w - 27 - m->width,
+                                           y + (i ? 2 : 13), !i};
       y += m->height + (i ? 35 : 55);
     }
   }
@@ -298,28 +327,29 @@ static void draw_thread(int x, int top, int w, int bottom) {
   chat.max_offset = MAX(0, y + 35 - h);
   chat.offset =
       chat.follow ? chat.max_offset : CLAMP(chat.offset, 0, chat.max_offset);
-  list_begin(&chat.offset, 3, top, W - 6, h, y + 35);
+  thread_count = n;
+  enum { CHAT_STRIP = 136 };
+  app_list_content(&chat.offset, (VelaRect){3, top, W - 6, h},
+                   (y + 35 + CHAT_STRIP - 1) / CHAT_STRIP, 1, CHAT_STRIP,
+                   thread_revision, message_strip, false, y + 35);
+  // Content and input use the same offsets. Retain layouts only close to
+  // the viewport, including an incoming strip in each direction.
   for (int i = 0; i < n; i++) {
-    struct text_row row = rows[i];
+    struct text_row row = thread_rows[i];
     struct message_size *m = metrics + i;
     int v = row.y + top - chat.offset;
     if (v + m->height > top - 16 && v < bottom + 16) {
       if (!m->p)
         m->p = message_layout(m->source, m->wrap, !row.user);
-      if (row.user)
-        box(row.x - 18, v - 12, m->width + 36, m->height + 24, 23, chat_fill(),
-            1);
       VelaRect box = vela_text_clip(
           (VelaRect){row.x - 5, v - 4, m->width + 12, m->height + 8},
           (VelaRect){x - 13, top, w + 26, h});
       text_bind(FIELD_MESSAGE + i, m->p, box, row.x, v, chat_ink(),
                 row.user ? chat_fill() : chat_bg(), lettering(BLUE),
                 &chat.offset, chat.max_offset, false);
-      cairo_move_to(g, row.x, v);
-      src(chat_ink(), 1);
-      pango_cairo_show_layout(g, m->p);
-    } else
-      g_clear_object(&m->p);
+    } else if (v + m->height < top - 2 * CHAT_STRIP ||
+               v > bottom + 2 * CHAT_STRIP)
+      release_message_layout(m);
   }
   int controls = top + y - chat.offset - 12;
   if (!chat.task && *chat.reply && controls >= top + 19 &&
@@ -329,7 +359,6 @@ static void draw_thread(int x, int top, int w, int bottom) {
     txt(x + 90, controls, 15, 560, MUTED, L, 160, "Edit prompt");
     hit(CHAT_EDIT, x + 76, controls - 20, 127, 40);
   }
-  list_end();
   if (chat.max_offset > 0) {
     if (chat.offset + 42 < chat.max_offset)
       chat_circle(CHAT_BOTTOM, W / 2, bottom - 26, 19, chat_fill(), chat_ink());

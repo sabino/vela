@@ -242,6 +242,7 @@ struct Hit {
 static struct Hit hits[180];
 struct cell_actions {
   int count;
+  unsigned relative;
   struct Hit items[14];
 };
 static struct cell_actions *recording_actions;
@@ -1585,7 +1586,7 @@ static void begin(double x, double y) {
     return;
   pressed = at(x, y);
   list_down(x, y, ms());
-  if (text_press(x, y, ms())) {
+  if (pressed != CHAT_BOTTOM && text_press(x, y, ms())) {
     key_focus = pressed = -1;
     erased = false;
     erase_at = 0;

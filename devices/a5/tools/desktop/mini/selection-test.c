@@ -67,23 +67,48 @@ static void compare_lines(int offset) {
   cairo_t *cr = cairo_create(reference);
   vela_text_color(cr, paper(WHITE), 1);
   cairo_paint(cr);
-  vela_text_color(cr, lettering(INK), 1);
-  cairo_move_to(cr, 52, 109 - note.scroll);
-  pango_cairo_show_layout(cr, p);
+  // Compare the tiled ARGB layer with a single uncropped ARGB layer.
+  // Fontconfig on some hosts enables LCD subpixels on opaque targets.
+  cairo_surface_t *whole =
+      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, W, H);
+  cairo_t *text = cairo_create(whole);
+  vela_text_color(text, lettering(INK), 1);
+  cairo_move_to(text, 52, 109 - note.scroll);
+  pango_cairo_show_layout(text, p);
+  cairo_destroy(text);
+  cairo_set_source_surface(cr, whole, 0, 0);
+  cairo_paint(cr);
+  cairo_surface_destroy(whole);
   cairo_destroy(cr);
   cairo_surface_flush(reference);
-  int diff = 0;
+  int diff = 0, firstX = 0, firstY = 0, lastY = 0, drawn = 0, want = 0;
   for (int y = b.y; y < b.y + b.height; y++) {
     uint8_t *a = cairo_image_surface_get_data(full) +
                  y * cairo_image_surface_get_stride(full);
     uint8_t *z = cairo_image_surface_get_data(reference) +
                  y * cairo_image_surface_get_stride(reference);
-    for (int x = b.x; x < b.x + b.width - 9; x++)
-      if (abs(a[4 * x] - z[4 * x]) > 15)
+    for (int x = b.x; x < b.x + b.width - 9; x++) {
+      int bg = paper(WHITE) & 255;
+      drawn += abs(a[4 * x] - bg) > 32;
+      want += abs(z[4 * x] - bg) > 32;
+      if (abs(a[4 * x] - z[4 * x]) > 15 ||
+          abs(a[4 * x + 1] - z[4 * x + 1]) > 15 ||
+          abs(a[4 * x + 2] - z[4 * x + 2]) > 15) {
+        if (!diff) {
+          firstX = x;
+          firstY = y;
+        }
         ++diff;
+        lastY = y;
+      }
+    }
   }
   if (diff >= 16)
-    fprintf(stderr, "Line mismatch at %d, %d pixels\n", offset, diff);
+    fprintf(stderr,
+            "Line mismatch %dx%d at %d, %d pixels (first %d,%d, last y %d), "
+            "ink %d vs %d, page %d\n",
+            W, H, offset, diff, firstX, firstY, lastY, drawn, want, page);
+  assert(want > 100);
   assert(diff < 16);
   selection.split = false;
   cairo_surface_destroy(full);

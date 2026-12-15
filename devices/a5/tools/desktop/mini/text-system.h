@@ -27,10 +27,8 @@ static struct {
   int vertical, horizontal;
   struct {
     PangoLayout *layout;
-    struct text_line {
-      int x, baseline, top, bottom;
-    } *lines;
-    int count, x, y;
+    VelaTextLines index;
+    int x, y;
     Color color;
     unsigned revision;
   } bands;
@@ -40,8 +38,7 @@ static void paste_key(void);
 static void copy_cut(const char *, int, int);
 static void release_bands(void) {
   g_clear_object(&selection.bands.layout);
-  g_clear_pointer(&selection.bands.lines, g_free);
-  selection.bands.count = 0;
+  vela_text_lines_clear(&selection.bands.index);
 }
 static void text_forget(void) {
   release_bands();
@@ -478,23 +475,10 @@ static void text_field(int key, VelaRect b, const char *s, int size, int weight,
 static void text_strip(const VelaCell *cell) {
   typeof(selection.bands) *r = &selection.bands;
   int top = cell->row * cell->bounds.height;
-  int lo = 0, hi = r->count;
-  while (lo < hi) {
-    int mid = lo + (hi - lo) / 2;
-    if (r->lines[mid].bottom < top)
-      lo = mid + 1;
-    else
-      hi = mid;
-  }
   src(r->color, 1);
-  for (int i = lo; i < r->count && r->lines[i].top < top + cell->bounds.height;
-       i++) {
-    struct text_line l = r->lines[i];
-    cairo_move_to(g, l.x / (double)PANGO_SCALE,
-                  cell->bounds.y - top + l.baseline / (double)PANGO_SCALE);
-    pango_cairo_show_layout_line(g,
-                                 pango_layout_get_line_readonly(r->layout, i));
-  }
+  int y = cell->bounds.y - top + r->y;
+  vela_text_lines_draw(&r->index, g, r->layout, r->x, y, cell->bounds.y,
+                       cell->bounds.y + cell->bounds.height);
 }
 static void text_body(int key, VelaRect b, int extent) {
   struct text_target *f = selection.fields + key;
@@ -518,22 +502,7 @@ static void text_body(int key, VelaRect b, int extent) {
     r->x = f->l.x;
     r->y = dy;
     r->color = f->ink;
-    r->count = pango_layout_get_line_count(p);
-    r->lines = g_new0(struct text_line, r->count);
-    PangoLayoutIter *it = pango_layout_get_iter(p);
-    int i = 0;
-    do {
-      PangoRectangle area, ink;
-      pango_layout_iter_get_line_extents(it, &ink, &area);
-      r->lines[i++] = (struct text_line){
-          r->x * PANGO_SCALE + area.x,
-          r->y * PANGO_SCALE + pango_layout_iter_get_baseline(it),
-          r->y + PANGO_PIXELS_FLOOR(MIN(area.y, ink.y)) - 1,
-          r->y +
-              PANGO_PIXELS_CEIL(MAX(area.y + area.height, ink.y + ink.height)) +
-              1};
-    } while (i < r->count && pango_layout_iter_next_line(it));
-    pango_layout_iter_free(it);
+    vela_text_lines_build(&r->index, p);
   }
   enum { STRIP_HEIGHT = 144 };
   app_list_content(f->offset, b, (extent + STRIP_HEIGHT - 1) / STRIP_HEIGHT, 1,

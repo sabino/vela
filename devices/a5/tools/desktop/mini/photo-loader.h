@@ -301,6 +301,7 @@ static void complete_picture(struct photo_work *q) {
     discard(&photos.thumb[i]);
     photos.thumb[i] = g_steal_pointer(&q->decoded);
     cache_thumbnail(*f, photos.thumb[i]);
+    list_reload_item(&photos.scroll, q->index);
     if (!q->index && !q->album && photos.thumb[i])
       set_latest(*f, photos.thumb[i]);
   }
@@ -516,6 +517,7 @@ static int library_tick(void) {
           photos.tried[i] = true;
           photos.thumb[i] = cached_thumbnail(photos.offset + i);
           if (photos.thumb[i]) {
+            list_reload_item(&photos.scroll, photos.offset + i);
             dirty = true;
             continue;
           }

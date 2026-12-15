@@ -172,8 +172,10 @@ static void paint_list_cell(void *context, cairo_t *cr, const VelaCell *cell) {
   }
   struct cell_actions *a =
       collection.actions + cell->row % collection.view.capacity;
-  if (!cell->column)
+  if (!cell->column) {
     a->count = 0;
+    a->relative = 0;
+  }
   cairo_t *previous = g;
   PangoLayout *old_layout = layout;
   PangoFontDescription *old_font = font;
@@ -189,6 +191,21 @@ static void paint_list_cell(void *context, cairo_t *cr, const VelaCell *cell) {
   g = previous;
   layout = old_layout;
   font = old_font;
+}
+// Some grids expose a sliding set of action slots. Record absolute indexes
+// and map them to the newly visible slots during hit testing.
+static void relative_item_hit(int base, int index, int first, double x,
+                              double y, double w, double h) {
+  if (recording_actions &&
+      recording_actions->count < COUNT(recording_actions->items))
+    recording_actions->relative |= 1u << recording_actions->count;
+  hit(base + index - (recording_actions ? 0 : first), x, y, w, h);
+}
+static void list_reload_item(int *offset, int index) {
+  if (index >= 0 && collection.offset == offset &&
+      collection.view.layout.columns > 0)
+    vela_list_reload_row(&collection.view,
+                         index / collection.view.layout.columns);
 }
 static void retarget_cells(void) {
   VelaListView *view = &collection.view;
@@ -212,6 +229,8 @@ static void retarget_cells(void) {
     struct cell_actions *actions = collection.actions + row % view->capacity;
     for (int i = 0; i < actions->count && nh < COUNT(hits) - trailing; i++) {
       struct Hit h = actions->items[i];
+      if (actions->relative & (1u << i))
+        h.id -= offset / a.rowHeight * a.columns;
       h.y += y;
       if (clipped_hit(&h, b))
         hits[nh++] = h;

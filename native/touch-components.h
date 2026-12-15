@@ -11,6 +11,8 @@ typedef struct {
   unsigned paper, ink, accent;
   VelaCollectionView collection;
   VelaTextLayout layout;
+  VelaTextLines lines;
+  guint layoutSerial;
   VelaTextView text;
   VelaTextAction menu;
   int64_t autoscroll;
@@ -34,6 +36,7 @@ static void release_control(AppControl *c) {
   release_reference(&c->select);
   vela_collection_dispose(&c->collection);
   g_clear_object(&c->layout.layout);
+  vela_text_lines_clear(&c->lines);
   *c = (AppControl){0};
 }
 static void controls_reset(void) {
@@ -240,9 +243,19 @@ static int ui_text_view(lua_State *L) {
   cairo_clip(cr);
   vela_text_color(cr, c->paper, 1);
   cairo_paint(cr);
-  cairo_move_to(cr, c->layout.x, c->layout.y);
   vela_text_color(cr, c->ink, 1);
-  pango_cairo_show_layout(cr, p);
+  if (c->collection.scroll.limit) {
+    guint serial = pango_layout_get_serial(p);
+    if (!c->lines.lines || c->layoutSerial != serial) {
+      c->layoutSerial = serial;
+      vela_text_lines_build(&c->lines, p);
+    }
+    vela_text_lines_draw(&c->lines, cr, p, c->layout.x, c->layout.y, b.y,
+                         b.y + b.height);
+  } else {
+    cairo_move_to(cr, c->layout.x, c->layout.y);
+    pango_cairo_show_layout(cr, p);
+  }
   VelaScrollView *scroll = &c->collection.scroll;
   if (scroll->limit) {
     VelaRect track = {b.x - 3, b.y + 12, b.width, b.height - 24};

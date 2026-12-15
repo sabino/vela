@@ -121,18 +121,26 @@ static void photo_stage(void) {
   }
   fixed_art = previous;
 }
-static void photo_tile(int i, double x, double y, double w, double h) {
-  int index = photos.offset + i;
+static void photo_cell(const VelaCell *cell) {
+  int index = cell->index, i = index - photos.offset;
+  if (index < 0 || index >= photos.count || !photos.files)
+    return;
+  int x = cell->bounds.x + 2, y = cell->bounds.y, w = cell->bounds.width - 4,
+      h = cell->bounds.height - 3;
+  bool visible = i >= 0 && i < COUNT(photos.thumb);
   struct media_file *f = photos.files + index;
-  if (!photos.thumb[i])
+  if (visible && !photos.thumb[i])
     photos.thumb[i] = cached_thumbnail(index);
+  // Offscreen rows only consult the bounded in-memory thumbnail store.
+  // The asynchronous reader is the only path to flash during normal use.
+  cairo_surface_t *image = visible ? photos.thumb[i] : thumbnail_for(f);
   bool old = fixed_art;
   fixed_art = true;
   cairo_save(g);
   path(x, y, w, h, 4);
   cairo_clip(g);
-  if (photos.thumb[i]) {
-    paint_crop(g, photos.thumb[i], x, y, w, h, 0, false, 1, true);
+  if (image) {
+    paint_crop(g, image, x, y, w, h, 0, false, 1, true);
     if (f->movie || f->fav) {
       cairo_pattern_t *p = cairo_pattern_create_linear(0, y + h - 42, 0, y + h);
       stop(p, 0, 0, 0);
@@ -143,7 +151,7 @@ static void photo_tile(int i, double x, double y, double w, double h) {
     }
   } else {
     box(x, y, w, h, 0, dark ? 0x29292c : 0xececf0, 1);
-    if (photos.tried[i] && !photo_reader)
+    if (visible && photos.tried[i] && !photo_reader)
       optic_symbol(f->movie ? PICTURE_PLAY : CAMERA, x + w / 2, y + h / 2,
                    0x878790, .94, false);
   }
@@ -166,7 +174,9 @@ static void photo_tile(int i, double x, double y, double w, double h) {
   }
   cairo_restore(g);
   fixed_art = old;
-  hit(PICTURE_ITEM + i, x, y, w, h);
+  if (!visible && image)
+    cairo_surface_destroy(image);
+  relative_item_hit(PICTURE_ITEM, index, photos.offset, x, y, w, h);
 }
 static void photo_tabs(void) {
   const char *const tabs[] = {"Library", "Favorites", "Deleted"};
@@ -240,7 +250,7 @@ static void album_view(void) {
       int keep = -photos.scroll - 1;
       photos.scroll = MAX(0, (keep / cols) * step - (height - step) / 2);
     }
-    list_begin(&photos.scroll, 7, start, W - 13, height, rows * step);
+    photos.scroll = CLAMP(photos.scroll, 0, MAX(0, rows * step - height));
     int first = photos.scroll / step * cols;
     if (photos.cache_from != first) {
       int shift = first - photos.cache_from;
@@ -260,14 +270,8 @@ static void album_view(void) {
       }
       photos.cache_from = photos.offset = first;
     }
-    double dx = (W - 20.) / cols;
-    for (int i = 0; i < 20 && first + i < photos.count; i++) {
-      int y = start + (i / cols) * step - photos.scroll % step;
-      if (y >= start + height)
-        break;
-      photo_tile(i, 11 + (i % cols) * dx, y, dx - 3, step - 3);
-    }
-    list_end();
+    app_list(&photos.scroll, (VelaRect){7, start, W - 13, height}, photos.count,
+             cols, step, photos.epoch, photo_cell, false);
   }
   photo_tabs();
 }
