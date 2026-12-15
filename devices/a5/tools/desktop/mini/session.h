@@ -171,7 +171,13 @@ static void wdone(void *d, Top *t) {
     if (a)
       a->has_window = true;
   }
-  if ((w->browser || opaline) && !w->sized && !locked) {
+  bool lite = !g_ascii_strcasecmp(w->app_id, "vela-lite");
+  if (lite) {
+    struct app_job *a = client_for("desktop/vela-lite.desktop");
+    if (a)
+      a->has_window = true;
+  }
+  if ((w->browser || lite || opaline) && !w->sized && !locked) {
     w->sized = true;
     zwlr_foreign_toplevel_handle_v1_set_maximized(w->top);
   }
@@ -196,14 +202,18 @@ static void wdone(void *d, Top *t) {
         close_panel();
     }
   }
-  if (!g_ascii_strcasecmp(w->app_id, "vela-browser")) {
+  if (lite || !g_ascii_strcasecmp(w->app_id, "vela-browser")) {
     bool focused = w->active && !locked && !w->minimized;
-    private_web_entry = focused && !strcmp(w->title, "Vela Browser · Private");
+    private_web_entry =
+        focused && !strcmp(w->title, lite ? "Web Lite · Private"
+                                          : "Vela Browser · Private");
     if (private_web_entry)
       discard(&w->preview);
-    bool typing = private_web_entry ||
-                  (focused && (!strcmp(w->title, "Vela Browser · Address") ||
-                               !strcmp(w->title, "Vela Browser · Typing")));
+    bool typing =
+        private_web_entry ||
+        (focused && (!strcmp(w->title, lite ? "Web Lite · Address"
+                                            : "Vela Browser · Address") ||
+                     !strcmp(w->title, "Vela Browser · Typing")));
     if (private_web_entry && panel == SYSTEM_KEYS)
       sync_bubble(true);
     if (typing != w->wants_keys) {
@@ -221,7 +231,8 @@ static void wclose(void *d, Top *t) {
     p = &(*p)->next;
   if (*p) {
     struct win *w = d;
-    if (!g_ascii_strcasecmp(w->app_id, "vela-browser"))
+    if (!g_ascii_strcasecmp(w->app_id, "vela-browser") ||
+        !g_ascii_strcasecmp(w->app_id, "vela-lite"))
       private_web_entry = false;
     if (*w->key && !w->closing) {
       const char *name = running_title(w->key);
@@ -371,14 +382,15 @@ static bool buffer_create(struct frame *f, int width, int height, bool alpha) {
 }
 static bool gpu_paint(int64_t now);
 static void gpu_suspend(void);
+#include "frame-times.h"
 static struct wl_callback *pending_frame;
 static int64_t next_wiggle;
 static void frame_ready(void *data, struct wl_callback *cb, uint32_t time) {
+  note_frame();
   wl_callback_destroy(cb);
   pending_frame = NULL;
 }
 static const struct wl_callback_listener on_frame = {.done = frame_ready};
-static int finger = -1;
 static void reset_motion(void) {
   clear_navigation();
   monitor_cancel();
@@ -398,7 +410,8 @@ static void reset_motion(void) {
   gpu_suspend();
   home_cancel();
   forget_home();
-  finger = pressed = -1;
+  forget_touches();
+  pressed = -1;
   last_image = NULL;
   visible.page = -1;
   entering = true;
@@ -449,6 +462,7 @@ static void lock_changed(bool state) {
     pause_movie();
     interrupt_audio();
     close_panel();
+    stop_sample();
     park_status();
     park_editor();
     for (struct win *w = wins; w; w = w->next)
@@ -482,19 +496,22 @@ static void paint(void) {
   if (covered)
     return;
   home_due(now);
+  folder_due(now);
   if (pending_frame)
     return;
   advance_rail(now);
+  advance_tasks(now);
   list_advance(now);
   preview_step(now);
-  if (!dirty && !media_frame && !board.damage && !animation.kind &&
-      (!home_moving() || now < next_wiggle))
+  if (!dirty && !media_frame && !media_transform && !board.damage &&
+      !animation.kind && (!home_moving() || now < next_wiggle))
     return;
   if (gpu_paint(now))
     return;
-  if (media_frame) {
+  bool scaling = media_transform;
+  if (media_frame || media_transform) {
     dirty = true;
-    media_frame = false;
+    media_frame = media_transform = false;
   }
   for (int i = 0; i < 2; i++) {
     struct frame *f = &frames[i];
@@ -518,7 +535,7 @@ static void paint(void) {
       const unsigned char *source = cairo_image_surface_get_data(board.sheet);
       int stride = cairo_image_surface_get_stride(board.sheet);
       for (int y = board.y0; y < board.y1; y++)
-        memcpy(dest + (92 + y) * pitch + 4 * (board.x0 + 25),
+        memcpy(dest + (sheet_top() + y) * pitch + 4 * (board.x0 + sheet_left()),
                source + y * stride + 4 * board.x0, (board.x1 - board.x0) * 4);
       cairo_surface_mark_dirty(f->image);
       last_image = f->image;
@@ -531,8 +548,9 @@ static void paint(void) {
     next_wiggle = 0;
     wl_surface_attach(surface, f->wl, 0, 0);
     if (ink)
-      wl_surface_damage(surface, 25 + board.x0, 92 + board.y0,
-                        board.x1 - board.x0, board.y1 - board.y0);
+      wl_surface_damage(surface, sheet_left() + board.x0,
+                        sheet_top() + board.y0, board.x1 - board.x0,
+                        board.y1 - board.y0);
     else if (partial) {
       for (int j = 0; j < slot_count; j++) {
         struct slot s = slots[j];
@@ -543,9 +561,10 @@ static void paint(void) {
       }
     } else
       wl_surface_damage(surface, 0, 0, W, H);
-    if (board.down || rail.coasting || lists.coast || lists.drag ||
-        settings_drag || animation.kind || home_moving() || desk.swipe ||
-        (desk.tracking && desk.moved)) {
+    if ((page == SKETCH && pressed == TOUCH) || scaling || board.down ||
+        tasks.coast || tasks.dragging || rail.coasting || lists.coast ||
+        lists.drag || settings_drag || animation.kind || home_moving() ||
+        desk.swipe || (desk.tracking && desk.moved)) {
       pending_frame = wl_surface_frame(surface);
       wl_callback_add_listener(pending_frame, &on_frame, NULL);
       if (desk.arranging && !desk.tracking && !desk.settle && !desk.drop)
@@ -562,7 +581,12 @@ static int motion_timeout(int timeout, int64_t now) {
     timeout = MIN(timeout, MAX(1, erase_at - now));
   if (locked || covered || panel)
     return timeout;
-  int64_t due[] = {pending_frame ? 0 : tour.at, desk.hold, desk.edge,
+  int64_t due[] = {pending_frame ? 0 : tour.at,
+                   desk.hold,
+                   desk.edge,
+                   desk.group_due,
+                   inside.hold,
+                   inside.edge,
                    !pending_frame && home_moving() ? next_wiggle : 0};
   for (int i = 0; i < COUNT(due); i++)
     if (due[i] > 0)
@@ -582,6 +606,7 @@ static void resize(void *d, struct zwlr_layer_surface_v1 *l, uint32_t serial,
     reset_motion();
     W = width;
     H = height;
+    clamp_photo();
     lock_wall_ready = false;
     for (int i = 0; i < 2; i++)
       recycle(&frames[i]);
@@ -594,7 +619,7 @@ static void resize(void *d, struct zwlr_layer_surface_v1 *l, uint32_t serial,
 static void closed(void *d, struct zwlr_layer_surface_v1 *l) { live = false; }
 static const struct zwlr_layer_surface_v1_listener layer_listener = {resize,
                                                                      closed};
-static double tx, ty, px, py;
+static double px, py;
 static bool accepts_contact(struct wl_surface *a) {
   if (!a)
     return false;
@@ -605,43 +630,7 @@ static bool accepts_contact(struct wl_surface *a) {
   return a == edge || a == side_strip || a == floor_strip ||
          (!panel && a == surface);
 }
-static void down(void *d, struct wl_touch *t, uint32_t s, uint32_t time,
-                 struct wl_surface *a, int id, wl_fixed_t x, wl_fixed_t y) {
-  if (finger != -1 || locked || !accepts_contact(a))
-    return;
-  finger = id;
-  tx = wl_fixed_to_double(x);
-  ty = wl_fixed_to_double(y);
-  if (a == side_strip || a == floor_strip) {
-    start_navigation(a == side_strip ? NAV_LEFT : NAV_BOTTOM, tx, ty, ms());
-    return;
-  }
-  if (a == edge)
-    edge_begin(tx, ty);
-  else
-    begin(tx, ty);
-}
-static void up(void *d, struct wl_touch *t, uint32_t s, uint32_t time, int id) {
-  if (finger == id) {
-    finger = -1;
-    end(tx, ty, locked);
-  }
-}
-static void move_touch(void *d, struct wl_touch *t, uint32_t time, int id,
-                       wl_fixed_t x, wl_fixed_t y) {
-  if (finger == id) {
-    tx = wl_fixed_to_double(x);
-    ty = wl_fixed_to_double(y);
-    motion(tx, ty);
-  }
-}
-static void cancel_touch(void *d, struct wl_touch *t) {
-  if (finger < 0)
-    return;
-  finger = -1;
-  end(tx, ty, true);
-}
-static void touchframe(void *d, struct wl_touch *t) {}
+#include "contacts.h"
 static const struct wl_touch_listener touch_list = {.down = down,
                                                     .up = up,
                                                     .motion = move_touch,
@@ -655,7 +644,7 @@ static void enter(void *d, struct wl_pointer *p, uint32_t s,
 }
 static void leave(void *d, struct wl_pointer *p, uint32_t s,
                   struct wl_surface *a) {
-  if (finger < 0 && pointed == a &&
+  if (!contacts.count && pointed == a &&
       (pressed >= 0 || edge_pending || desk.tracking || navigation.edge ||
        monitor_dragging() || shop.drag || lists.focus.offset))
     end(px, py, true);
@@ -665,16 +654,17 @@ static void move_pointer(void *d, struct wl_pointer *p, uint32_t tm,
                          wl_fixed_t x, wl_fixed_t y) {
   px = wl_fixed_to_double(x);
   py = wl_fixed_to_double(y);
-  if (finger < 0 &&
-      (pressed >= 0 || desk.tracking || edge_pending || navigation.edge ||
-       shop.drag || chat_scrolling || settings_drag || note.dragging ||
-       monitor_dragging() || (lists.focus.offset && !lists.coast) ||
-       (page == SWITCHER && (tasks.dragging || tasks.held >= 0))))
+  if (!contacts.count &&
+      (pressed >= 0 || desk.tracking || inside.down || edge_pending ||
+       navigation.edge || shop.drag || chat_scrolling || settings_drag ||
+       note.dragging || monitor_dragging() ||
+       (lists.focus.offset && !lists.coast) ||
+       (page == SWITCHER && tasks.tracking)))
     motion(px, py);
 }
 static void click(void *d, struct wl_pointer *p, uint32_t s, uint32_t time,
                   uint32_t btn, uint32_t state) {
-  if (finger >= 0 || locked || btn != 272)
+  if (contacts.count || locked || btn != 272)
     return;
   if (state) {
     if (!accepts_contact(pointed))
@@ -774,8 +764,7 @@ static void caps(void *d, struct wl_seat *s, uint32_t flags) {
   if (!(flags & WL_SEAT_CAPABILITY_TOUCH) && touch) {
     wl_touch_destroy(touch);
     touch = NULL;
-    finger = -1;
-    end(tx, ty, true);
+    cancel_touch(NULL, NULL);
   }
   if ((flags & WL_SEAT_CAPABILITY_POINTER) && !pointer) {
     pointer = wl_seat_get_pointer(s);
@@ -1094,12 +1083,10 @@ static int session(void) {
       break;
     if ((f[0].revents & POLLIN) && wl_display_dispatch(display) < 0)
       break;
-    if (f[1].revents & POLLIN) {
-      int id;
-      while (recv(sock, &id, sizeof id, 0) == sizeof id)
-        handle_request(id);
-    }
+    if (f[1].revents & POLLIN)
+      control_requests();
   }
+  stop_sample();
   clear_app_art();
   if (grab.frame)
     end_preview(false, false);

@@ -119,6 +119,53 @@ static void render(const char *name) {
     assert(t.r.y >= 0 && t.r.y + t.r.h <= ui.H);
   }
 }
+static void simulated_finger(Uint32 type, SDL_FingerID id, double x, double y) {
+  SDL_Event e = {.tfinger = {.type = type,
+                             .fingerId = id,
+                             .touchId = 1,
+                             .x = (ui.player.x + ui.player.w * x) / ui.W,
+                             .y = (ui.player.y + ui.player.h * y) / ui.H}};
+  event(&e);
+}
+static void check_video_gestures(void) {
+  assert(ui.watch && ui.full && !ui.compact && !ui.frame);
+  ui.width = 480;
+  ui.height = 270;
+  ui.frame = SDL_CreateTexture(ui.renderer, SDL_PIXELFORMAT_ARGB8888,
+                               SDL_TEXTUREACCESS_STATIC, ui.width, ui.height);
+  assert(ui.frame);
+  uint32_t *pixels = g_new(uint32_t, ui.width *ui.height);
+  for (int j = 0; j < ui.height; j++)
+    for (int i = 0; i < ui.width; i++)
+      pixels[j * ui.width + i] =
+          (i / 64 + j / 64) % 2 ? 0xff29a1e7 : 0xff133c55;
+  assert(!SDL_UpdateTexture(ui.frame, NULL, pixels, ui.width * 4));
+  g_free(pixels);
+  SDL_Texture *frame = ui.frame;
+  int64_t pos = ui.position;
+  bool paused = ui.paused;
+  simulated_finger(SDL_FINGERDOWN, 903, .41, .48);
+  simulated_finger(SDL_FINGERDOWN, 7, .59, .48);
+  simulated_finger(SDL_FINGERMOTION, 903, .32, .48);
+  simulated_finger(SDL_FINGERMOTION, 7, .68, .48);
+  assert(fabs(ui.zoom - 2) < .01 && ui.present && !ui.down);
+  simulated_finger(SDL_FINGERUP, 903, .32, .48);
+  simulated_finger(SDL_FINGERMOTION, 7, .56, .43);
+  simulated_finger(SDL_FINGERUP, 7, .56, .43);
+  assert(!glass.count && ui.pan_x < 0);
+  present();
+  assert(!SDL_RenderIsClipEnabled(ui.renderer));
+  assert(ui.frame == frame && ui.position == pos && paused == ui.paused &&
+         ui.full);
+  simulated_finger(SDL_FINGERDOWN, 11, .27, .5);
+  simulated_finger(SDL_FINGERDOWN, 10, .73, .5);
+  simulated_finger(SDL_FINGERMOTION, 11, .46, .5);
+  simulated_finger(SDL_FINGERMOTION, 10, .54, .5);
+  assert(ui.zoom == 1 && fabs(ui.pan_x) < .01);
+  reset_glass();
+  assert(!glass.count && !ui.down && ui.position == pos);
+  drop_frame();
+}
 static void check_floating_video(void) {
   // A real frame must remain above the moving row underneath the mini-player.
   assert(ui.compact && !ui.frame && rows.enabled);
@@ -333,6 +380,7 @@ static void view_check(void) {
   tap(FULL);
   assert(ui.full);
   render("full");
+  check_video_gestures();
   tap(FULL);
   render("");
   tap(SMALL);

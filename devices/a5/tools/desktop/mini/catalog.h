@@ -3,9 +3,53 @@
 #include <dlfcn.h>
 #include <limits.h>
 enum { EXTERNAL = 3000, MAX_EXTERNAL = 512, LIB_BACK = 3550, LIB_MORE };
+// Keep a single byte of the desktop classification. Never use the visible
+// translated label, command line or the current catalog order as an identity.
+enum group_kind {
+  GROUP_OTHER,
+  GROUP_GAMES,
+  GROUP_PHOTOS,
+  GROUP_SOUND,
+  GROUP_ART,
+  GROUP_WORK,
+  GROUP_TOOLS,
+  GROUP_DEV,
+  GROUP_WEB,
+  GROUP_READ,
+  GROUP_SYSTEM,
+  GROUP_MAPS,
+  GROUP_COUNT
+};
+static uint8_t desktop_group(const char *categories) {
+  if (!categories)
+    return GROUP_OTHER;
+  static const struct {
+    const char *key;
+    uint8_t kind;
+  } groups[] = {{"Game", GROUP_GAMES},         {"Development", GROUP_DEV},
+                {"Photography", GROUP_PHOTOS}, {"Graphics", GROUP_ART},
+                {"Audio", GROUP_SOUND},        {"Music", GROUP_SOUND},
+                {"Video", GROUP_PHOTOS},       {"AudioVideo", GROUP_SOUND},
+                {"Office", GROUP_WORK},        {"Network", GROUP_WEB},
+                {"Education", GROUP_READ},     {"Science", GROUP_READ},
+                {"Settings", GROUP_SYSTEM},    {"System", GROUP_SYSTEM},
+                {"Utility", GROUP_TOOLS}};
+  for (int i = 0; i < COUNT(groups); i++) {
+    size_t len = strlen(groups[i].key);
+    for (const char *p = categories; p && *p;) {
+      if (!strncmp(p, groups[i].key, len) && (!p[len] || p[len] == ';'))
+        return groups[i].kind;
+      p = strchr(p, ';');
+      if (p)
+        ++p;
+    }
+  }
+  return GROUP_OTHER;
+}
 struct entry {
   char key[192], title[124], art[256];
   bool project, alternate, game;
+  uint8_t group;
 };
 static struct entry catalog[MAX_EXTERNAL];
 static int catalog_count, catalog_generation, library_page;
@@ -138,6 +182,7 @@ static bool read_launcher(const char *file, const char *id, struct entry *e) {
               g_str_has_prefix(id, "neverball");
     if (!strcmp(id, "screenpad-editor.desktop"))
       e->game = false;
+    e->group = e->game ? GROUP_GAMES : desktop_group(categories);
     g_free(categories);
   }
   g_strfreev(argv);

@@ -14,7 +14,7 @@ for row,sha in zip(catalog,pinned):
     assert payload[:6]==b'\x7fELF\x01\x01' and struct.unpack_from('<HH',payload,16)==(3,40)
     assert hashlib.sha256(payload).hexdigest()==sha
     assert 64<len(payload)<=262144
-    row.update(sha256=sha,bytes=len(payload),file='apps/'+name,abi=1,architecture='armv7-musleabihf',version='1.0.0')
+    row.update(sha256=sha,bytes=len(payload),file='apps/'+name,abi=1,architecture='armv7-musleabihf',version='1.1.0' if row['id']=='sketch' else '1.0.0')
     (out/name).write_bytes(payload)
 (out/'index.json').write_text(json.dumps(catalog,indent=2)+'\n')
 print('Verified',len(catalog),'ELF packages,',sum(r['bytes'] for r in catalog),'bytes')

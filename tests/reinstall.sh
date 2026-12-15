@@ -40,6 +40,11 @@ cp /arm/vela-app /arm/cascadia-mini /arm/vela-opaline /helpers/cascadia-desktop-
 cp /helpers/mini-autostart /helpers/mini-session /arm/vela-gecko /helpers/vela-install-gecko files/usr/local/libexec/
 cp -R /helpers/browser files/usr/local/share/vela/
 cp /arm/Inter.ttf files/usr/local/share/cascadia-mini/
+cp /arm/sketch.pkg files/usr/local/share/cascadia-mini/
+if test -x /arm/vela-lite; then
+    cp /arm/vela-lite files/usr/local/bin/
+    cp -R /arm/lite files/usr/local/share/vela/
+fi
 cp /sdk/counter.lua files/usr/local/share/vela/
 cp -R /skills/vela-* files/etc/codex/skills/
 chmod 755 files/usr/local/bin/*
@@ -52,8 +57,18 @@ deploy(){
     backup=$(awk '/^Recovery directory/ {print $3}' log)
     test -n "$backup" && test -d "$backup"
 }
+# A previously installed, matching stock drawing module should remain usable.
+mkdir -p /etc/cascadia/mini-apps /usr/local/share/cascadia-mini
+printf 'previous module\n' >/old-sketch
+cp /old-sketch /usr/local/share/cascadia-mini/sketch.pkg
+cp /old-sketch /etc/cascadia/mini-apps/sketch
 deploy
 first=$backup
+cmp /arm/sketch.pkg /etc/cascadia/mini-apps/sketch
+if test -x /arm/vela-lite;then
+    test -s /usr/local/share/vela/lite/COPYING
+    ldd /usr/local/bin/vela-lite
+fi
 test "$(id -u opaline)" != 0
 test "$(stat -c %U:%a /home/opaline)" = opaline:700
 test -x /usr/local/libexec/vela-gecko
@@ -70,6 +85,9 @@ deploy
 test ! -e "$legacy"
 test ! -s "$backup/files"
 test "$(grep -c 'identifier="vela-browser" serverDecoration="no"' /etc/xdg/labwc/rc.xml)" = 1
+for app in vela-lite vela-app vela-opaline;do
+    test "$(grep -c "identifier=\"$app\" serverDecoration=\"no\"" /etc/xdg/labwc/rc.xml)" = 1
+done
 test "$(grep -c '<windowRules>' /etc/xdg/labwc/rc.xml)" = 1
 grep -q 'identifier="other"' /etc/xdg/labwc/rc.xml
 # Repair the identical forwarder left by an older repeated installation.
@@ -90,6 +108,8 @@ sh "$prior/restore"
 test "$("$settings")" = stock
 test ! -e "$legacy"
 sh "$first/restore"
+cmp /old-sketch /etc/cascadia/mini-apps/sketch
+cmp /old-sketch /usr/local/share/cascadia-mini/sketch.pkg
 cmp /expected /etc/xdg/labwc/autostart
 cmp /expected-rc /etc/xdg/labwc/rc.xml
 test -s /home/mini/Projects/AGENTS.md

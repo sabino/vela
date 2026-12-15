@@ -1,6 +1,7 @@
 #include "arrangement.h"
 #include "widgets.h"
 #include "tiles.h"
+#include "folder-view.h"
 static void gallery_view(void) {
   int w = MIN(W - 60, 768), x = (W - w) / 2, h = MIN(H - 48, 590),
       y = (H - h) / 2;

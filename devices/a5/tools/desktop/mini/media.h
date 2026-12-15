@@ -2,7 +2,8 @@
 #include "clips.h"
 static struct {
   struct camera dev;
-  int lens, turn, zoom, timer;
+  int lens, turn, timer;
+  double zoom; // log2 of the sensor crop, shared with the encoder
   bool grid, mirror, video, active, waiting, boost, auto_rate, fast;
   int stamp;
   int64_t at, deadline, snap, flash;
@@ -20,8 +21,8 @@ struct media_file {
 };
 static struct {
   int count, offset, scroll, index, album, turn, frame;
-  bool zoom, info, playing, immersive, opening, loading, from_camera,
-      open_latest;
+  bool info, playing, immersive, opening, loading, from_camera, open_latest;
+  double zoom, pan_x, pan_y; // fit-relative; offsets in display points
   int duration, pixels_w, pixels_h;
   uint64_t size;
   unsigned epoch;
@@ -30,8 +31,35 @@ static struct {
   struct media_file *files;
   cairo_surface_t *image, *thumb[20];
   int cache_from;
-} photos = {.index = -1, .cache_from = -1};
-static bool media_frame, media_layer;
+} photos = {.index = -1, .cache_from = -1, .zoom = 1};
+// Panning a resident photo or changing the crop only changes the GPU quad.
+static bool media_frame, media_layer, media_transform;
+static void clamp_photo(void) {
+  if (!photos.image || photos.zoom <= 1) {
+    photos.pan_x = photos.pan_y = 0;
+    return;
+  }
+  double w = cairo_image_surface_get_width(photos.image);
+  double h = cairo_image_surface_get_height(photos.image);
+  if (photos.turn & 1) {
+    double tmp = w;
+    w = h;
+    h = tmp;
+  }
+  double scale = MIN(W / w, H / h) * photos.zoom;
+  double dx = MAX(0., (scale * w - W) / 2), dy = MAX(0., (scale * h - H) / 2);
+  photos.pan_x = CLAMP(photos.pan_x, -dx, dx);
+  photos.pan_y = CLAMP(photos.pan_y, -dy, dy);
+}
+static void zoom_photo(double zoom, double px, double py, double x, double y) {
+  double next = CLAMP(zoom, 1., 8.);
+  double ratio = next / MAX(photos.zoom, 1.);
+  photos.pan_x = x - W * .5 - (px - W * .5 - photos.pan_x) * ratio;
+  photos.pan_y = y - H * .5 - (py - H * .5 - photos.pan_y) * ratio;
+  photos.zoom = next;
+  clamp_photo();
+  media_transform = true;
+}
 static const char *picture_dir(void) {
   if (offline)
     return getenv("VELA_DEMO_PHOTOS");
@@ -43,9 +71,9 @@ static char *picture_path(const char *name, bool trash) {
     return NULL;
   return g_build_filename(d, trash ? ".Recently Deleted" : "", name, NULL);
 }
-static void paint_crop(cairo_t *cr, cairo_surface_t *s, double x, double y,
-                       double w, double h, int rotate, bool flip, double mag,
-                       bool cover) {
+static void paint_crop_at(cairo_t *cr, cairo_surface_t *s, double x, double y,
+                          double w, double h, int rotate, bool flip, double mag,
+                          bool cover, double pan_x, double pan_y) {
   if (!s)
     return;
   int sw = cairo_image_surface_get_width(s),
@@ -57,7 +85,7 @@ static void paint_crop(cairo_t *cr, cairo_surface_t *s, double x, double y,
   cairo_save(cr);
   cairo_rectangle(cr, x, y, w, h);
   cairo_clip(cr);
-  cairo_translate(cr, x + w / 2, y + h / 2);
+  cairo_translate(cr, x + w / 2 + pan_x, y + h / 2 + pan_y);
   cairo_scale(cr, flip ? -zoom : zoom, zoom);
   cairo_rotate(cr, rotate * M_PI_2);
   cairo_set_source_surface(cr, s, -sw * .5, -sh * .5);
@@ -65,12 +93,21 @@ static void paint_crop(cairo_t *cr, cairo_surface_t *s, double x, double y,
   cairo_paint(cr);
   cairo_restore(cr);
 }
+static void paint_crop(cairo_t *cr, cairo_surface_t *s, double x, double y,
+                       double w, double h, int rotate, bool flip, double mag,
+                       bool cover) {
+  paint_crop_at(cr, s, x, y, w, h, rotate, flip, mag, cover, 0, 0);
+}
+static void paint_picture(cairo_t *cr, double w, double h) {
+  paint_crop_at(cr, photos.image, 0, 0, w, h, photos.turn, false, photos.zoom,
+                false, photos.pan_x * w / W, photos.pan_y * h / H);
+}
 static int lens_rotation(void) { return (cam.turn + (H > W ? 1 : 0)) % 4; }
 // A quarter-turn without zoom is just a permutation of pixels. Work in
 // small tiles to keep both the read and the write side in the A5 cache.
 // Retain the destination for a recording instead of reallocating per frame.
 static cairo_surface_t *camera_pixels(cairo_surface_t *src, int r, bool flip,
-                                      int zoom, cairo_surface_t **scratch) {
+                                      double zoom, cairo_surface_t **scratch) {
   if (!r && !flip && !zoom)
     return src;
   int a = cairo_image_surface_get_width(src),
@@ -83,7 +120,7 @@ static cairo_surface_t *camera_pixels(cairo_surface_t *src, int r, bool flip,
     return NULL;
   if (zoom || cairo_image_surface_get_format(src) != CAIRO_FORMAT_RGB24) {
     cairo_t *cr = cairo_create(out);
-    paint_crop(cr, src, 0, 0, w, h, r, flip, 1 << zoom, false);
+    paint_crop(cr, src, 0, 0, w, h, r, flip, exp2(zoom), false);
     cairo_destroy(cr);
     return out;
   }
@@ -437,10 +474,15 @@ static void media_action(int id) {
       photos.immersive = !photos.immersive;
     if (id == PICTURE_INFO)
       photos.info = !photos.info;
-    if (id == PICTURE_ROTATE)
+    if (id == PICTURE_ROTATE) {
       photos.turn = (photos.turn + 1) % 4;
+      double x = photos.pan_x;
+      photos.pan_x = -photos.pan_y;
+      photos.pan_y = x;
+      clamp_photo();
+    }
     if (id == PICTURE_ZOOM)
-      photos.zoom = !photos.zoom;
+      zoom_photo(photos.zoom > 1 ? 1 : 2, W * .5, H * .5, W * .5, H * .5);
     if (id == PICTURE_PLAY && f->movie && find_capture(f->name) &&
         !g_atomic_int_get(&find_capture(f->name)->ready)) {
       message("Finishing the clip…");
@@ -493,7 +535,7 @@ static void media_action(int id) {
   if (id == ROTATE_LENS)
     cam.turn = (cam.turn + 1) % 4;
   if (id == ZOOM)
-    cam.zoom = (cam.zoom + 1) % (page == MAGNIFIER ? 4 : 3);
+    cam.zoom = ((int)floor(cam.zoom) + 1) % (page == MAGNIFIER ? 4 : 3);
   if (id == TIMER_MODE) {
     cam.timer = cam.timer == 0 ? 3 : cam.timer == 3 ? 10 : 0;
     cam.snap = 0;

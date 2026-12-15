@@ -1106,12 +1106,20 @@ static void present(void) {
         SDL_SetRenderDrawColor(ui.renderer, 0, 0, 0, 255);
         SDL_RenderFillRect(ui.renderer, &r);
       }
-      double scale = MIN(r.w / (double)ui.width, r.h / (double)ui.height);
+      double scale = (ui.compact ? 1. : MAX(ui.zoom, 1.)) *
+                     MIN(r.w / (double)ui.width, r.h / (double)ui.height);
       int width = (int)round(ui.width * scale),
           height = (int)round(ui.height * scale);
       SDL_Rect dst = {r.x + (r.w - width) / 2, r.y + (r.h - height) / 2, width,
                       height};
+      if (!ui.compact && ui.zoom > 1) {
+        dst.x += round(ui.pan_x);
+        dst.y += round(ui.pan_y);
+        SDL_RenderSetClipRect(ui.renderer, &r);
+      }
       SDL_RenderCopy(ui.renderer, ui.frame, NULL, &dst);
+      if (!ui.compact && ui.zoom > 1)
+        SDL_RenderSetClipRect(ui.renderer, NULL);
     }
   }
   if (ui.chrome && (!ui.full || ui.controls || ui.popup || ui.toast_until ||

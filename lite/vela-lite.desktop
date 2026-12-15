@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Web Lite
+Comment=Lightweight web pages with touch scrolling
+Type=Application
+Exec=/usr/local/bin/vela-lite
+TryExec=/usr/local/bin/vela-lite
+Icon=vela-lite
+Terminal=false
+Categories=Network;WebBrowser;
+StartupWMClass=vela-lite

@@ -61,10 +61,53 @@ static void evaluate(const char *text) {
   assert(!luaL_loadstring(vm, text));
   call(0);
 }
+static void synthetic_input(GdkEventType phase, int sequence) {
+  GdkEventTouch e = {.type = phase,
+                     .sequence = (GdkEventSequence *)(uintptr_t)sequence,
+                     .x = sequence * 3,
+                     .y = 129};
+  assert(dispatch_touch(&e, 768, 926));
+  assert(!in_tap);
+}
+static void contacts_check(void) {
+  strcpy(source, "title='Tap test'\nn=0\nfunction tap(x,y,w,h) assert(w==768 "
+                 "and y==129) n=n+1 end\n");
+  prepare(strlen(source));
+  synthetic_input(GDK_TOUCH_BEGIN, 31);
+  synthetic_input(GDK_TOUCH_END, 31);
+  synthetic_input(GDK_TOUCH_BEGIN, 37);
+  synthetic_input(GDK_TOUCH_BEGIN, 52);
+  synthetic_input(GDK_TOUCH_END, 52);
+  synthetic_input(GDK_TOUCH_END, 37);
+  evaluate("assert(n==1)");
+  lua_close(vm);
+  strcpy(source, "title='Contact test'\nn=0 f={}\n"
+                 "function touch(phase,id,x,y,w,h)\n"
+                 "assert(id>=1 and id<=10 and w==768 and y==129)\n"
+                 "if phase=='begin' then assert(not f[id]) f[id]=x n=n+1\n"
+                 "elseif phase=='end' or phase=='cancel' then assert(f[id]) "
+                 "f[id]=nil n=n-1\n"
+                 "else assert(phase=='move' and not "
+                 "net.get('http://127.0.0.1/')) end end\n");
+  prepare(strlen(source));
+  for (int i = 0; i < 11; i++)
+    synthetic_input(GDK_TOUCH_BEGIN, 91 + 5 * i);
+  evaluate("assert(n==10 and f[1]==273)");
+  synthetic_input(GDK_TOUCH_END, 96);
+  synthetic_input(GDK_TOUCH_BEGIN, 205);
+  synthetic_input(GDK_TOUCH_UPDATE, 205);
+  evaluate("assert(n==10 and f[2]==615)");
+  synthetic_input(GDK_TOUCH_CANCEL, 91);
+  evaluate("assert(n==0 and next(f)==nil)");
+  assert(!fingers.count && !fingers.multiple);
+  lua_close(vm);
+  puts("PASS 10 Lua contacts, slot reuse, cancel, legacy single release");
+}
 int main(int argc, char **argv) {
   assert(geteuid() != 0);
   signal(SIGPIPE, SIG_IGN);
   alarm(45);
+  contacts_check();
   int srv = socket(AF_INET, SOCK_STREAM, 0);
   assert(srv >= 0);
   struct sockaddr_in addr = {.sin_family = AF_INET,

@@ -23,7 +23,9 @@ static struct {
   struct wl_egl_window *native;
   GLuint program;
   GLint solid;
-  struct texture plate, atlas, widgets, rail, app, previous, video, timer;
+  struct texture plate, atlas, widgets, rail, app, previous, video, timer,
+      lens_zoom;
+  int zoom_stamp;
   bool media;
   struct vertex triangles[768];
   int vertices, day, minute, capacity;
@@ -35,9 +37,11 @@ static void drop_texture(struct texture *t) {
     api.glDeleteTextures(1, &t->id);
   *t = (struct texture){0};
 }
+static void drop_task_grid(void);
 static void gpu_suspend(void) {
   if (!gpu.win)
     return;
+  drop_task_grid();
   drop_texture(&gpu.plate);
   drop_texture(&gpu.atlas);
   drop_texture(&gpu.widgets);
@@ -46,6 +50,7 @@ static void gpu_suspend(void) {
   drop_texture(&gpu.previous);
   drop_texture(&gpu.video);
   drop_texture(&gpu.timer);
+  drop_texture(&gpu.lens_zoom);
   gpu.media = false;
   api.eglMakeCurrent(gpu.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   api.eglDestroySurface(gpu.dpy, gpu.win);
@@ -204,7 +209,8 @@ static int atlas_h, live_h;
 struct rect {
   int x, y, w, h, lx, ly;
 };
-static struct rect cells[MAX_SLOTS];
+static struct rect cells[MAX_SLOTS + FOLDER_COUNT];
+static unsigned atlas_folders;
 static int atlas_first, atlas_last, atlas_style, atlas_count, atlas_generation,
     live_generation, atlas_pages, plate_style;
 static bool atlas_link;
@@ -213,6 +219,8 @@ static bool dynamic_face(int id) {
   return is_widget(id) || id == CALENDAR || id == CLOCK;
 }
 static int image_index(int id) {
+  if (is_folder(id))
+    return MAX_SLOTS + id - FOLDER_BASE;
   if (is_widget(id))
     return COUNT(names) + id - WIDGET;
   if (id >= EXTERNAL)
@@ -271,7 +279,7 @@ static void create_atlas(void) {
     if (!in_atlas(i) || dynamic_face(s->id))
       continue;
     struct rect r = cells[image_index(s->id)];
-    icon(s->id, r.x + FACE / 2, r.y + FACE / 2, 80);
+    home_icon(s->id, r.x + FACE / 2, r.y + FACE / 2, 80);
     if (!big_icons)
       name_art(i, r.lx + ATLAS_LABEL / 2, r.ly + LABEL_H / 2);
   }
@@ -308,6 +316,7 @@ static void create_atlas(void) {
   atlas_count = slot_count;
   atlas_pages = page_count;
   atlas_generation = catalog_generation;
+  atlas_folders = folder_generation;
 }
 static void create_live(void) {
   int u = 0, v = 1, rh = 0;
@@ -366,11 +375,11 @@ static void prepare_home(void) {
     discard(&cache.plate);
     plate_style = background;
   }
-  bool rebuild = !gpu.atlas.id || changed ||
-                 atlas_generation != catalog_generation ||
-                 atlas_count != slot_count || atlas_pages != page_count ||
-                 atlas_first > MAX(0, atlas_page() - 1) ||
-                 atlas_last < MIN(page_count - 1, atlas_page() + 1);
+  bool rebuild =
+      !gpu.atlas.id || changed || atlas_generation != catalog_generation ||
+      atlas_folders != folder_generation || atlas_count != slot_count ||
+      atlas_pages != page_count || atlas_first > MAX(0, atlas_page() - 1) ||
+      atlas_last < MIN(page_count - 1, atlas_page() + 1);
   if (!rebuild)
     for (int i = 0; i < slot_count; i++)
       if (in_atlas(i) && !cells[image_index(slots[i].id)].w) {
@@ -423,8 +432,8 @@ static void gpu_tile(int i, double x, double y, double angle, double scale,
   bool widget = dynamic_face(s.id);
   if (held || i == desk.target) {
     switch_sheet(false);
-    double w = held ? s.w * 1.14 + 4 : s.w + 14,
-           h = held ? s.h * 1.14 + 4 : s.h + 14;
+    double w = held ? s.w * 1.14 + 4 : s.w + (desk.grouping ? 31 : 14),
+           h = held ? s.h * 1.14 + 4 : s.h + (desk.grouping ? 31 : 14);
     atlas_quad(x, y + (held ? 8 : 0), w, h, 0, held ? 247 : 143, 4, 96, 96);
   }
   switch_sheet(widget);
@@ -577,7 +586,7 @@ static bool video_view(void) {
   return !panel && !edit && !clock_app.ringing && H >= 680 &&
          (((page == CAMERA || page == MAGNIFIER) && cam.active &&
            cam.dev.frames) ||
-          (page == PHOTOS && photos.image && photos.playing));
+          (page == PHOTOS && photos.image && photos.index >= 0));
 }
 // One 60 KiB texture, prepared when the user selects Video. Seconds only
 // change UV coordinates. No font layout, texture update or driver fence on
@@ -618,6 +627,34 @@ static void video_timer(struct view_box area) {
   }
   flush_batch(gpu.timer, true);
 }
+// Update only the small lens control during a pinch. Sensor uploads follow
+// the frame clock and never wait on font layout for a full camera screen.
+static void gpu_zoom_badge(void) {
+  bool tall = H > W, mag = page == MAGNIFIER;
+  int w = mag ? 64 : tall ? 174 : 58, h = mag ? 60 : tall ? 58 : 174;
+  int value = (int)round(10 * exp2(cam.zoom)) + 100 * tall + 200 * mag;
+  if (!gpu.lens_zoom.id || gpu.zoom_stamp != value) {
+    cairo_surface_t *image =
+        cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    if (cairo_surface_status(image)) {
+      cairo_surface_destroy(image);
+      return;
+    }
+    int saved = nh;
+    bool prev = fixed_art;
+    fixed_art = true;
+    draw_start(image);
+    zoom_badge(w / 2, h / 2, tall);
+    draw_end();
+    fixed_art = prev;
+    nh = saved;
+    upload(&gpu.lens_zoom, image);
+    cairo_surface_destroy(image);
+    gpu.zoom_stamp = value;
+  }
+  quad(tall ? W * .5 : W - 190, tall ? H - 220 : H * .5, w, h, 0, 0, 0, 1, 1);
+  flush_batch(gpu.lens_zoom, true);
+}
 static void gpu_video(void) {
   bool lens = page != PHOTOS;
   cairo_surface_t *image = lens ? cam.dev.buf : photos.image;
@@ -627,25 +664,28 @@ static void gpu_video(void) {
   float sw = cairo_image_surface_get_width(image),
         sh = cairo_image_surface_get_height(image);
   float zoom =
-      (lens          ? 1 << cam.zoom
-       : photos.zoom ? 2
-                     : 1) *
-      (lens || photos.zoom
-           ? MAX(area.w / (r % 2 ? sh : sw), area.h / (r % 2 ? sw : sh))
-           : MIN(area.w / (r % 2 ? sh : sw), area.h / (r % 2 ? sw : sh)));
+      (lens ? exp2(cam.zoom) : photos.zoom) *
+      (lens ? MAX(area.w / (r % 2 ? sh : sw), area.h / (r % 2 ? sw : sh))
+            : MIN(area.w / (r % 2 ? sh : sw), area.h / (r % 2 ? sw : sh)));
   if (media_frame || !gpu.video.id)
     upload(&gpu.video, image);
   float u = flip && !(r % 2), v = flip && r % 2;
-  quad(area.x + area.w * .5, area.y + area.h * .5, sw * zoom, sh * zoom,
+  quad(area.x + area.w * .5 + (lens ? 0 : photos.pan_x),
+       area.y + area.h * .5 + (lens ? 0 : photos.pan_y), sw * zoom, sh * zoom,
        r * M_PI_2, u, v, 1 - u, 1 - v);
   flush_batch(gpu.video, false);
   quad(W * .5, H * .5, W, H, 0, 0, 0, 1, 1);
   flush_batch(gpu.app, true);
+  if (lens)
+    gpu_zoom_badge();
   if (lens && cam.video)
     video_timer(area);
 }
 static void upload_view(void) {
-  gpu.media = media_layer = video_view() && !animation.kind && !entering;
+  bool layer = video_view() && !animation.kind && !entering;
+  if (layer && !gpu.media)
+    media_frame = true;
+  gpu.media = media_layer = layer;
   cairo_surface_t *view = cairo_image_surface_create(
       media_layer ? CAIRO_FORMAT_ARGB32 : CAIRO_FORMAT_RGB24, W, H);
   draw(view);
@@ -662,20 +702,30 @@ static void gpu_ink(void) {
   int stride = cairo_image_surface_get_stride(board.sheet);
   const uint8_t *pixels = cairo_image_surface_get_data(board.sheet);
   api.glBindTexture(GL_TEXTURE_2D, gpu.app.id);
-  for (int y = board.y0; y < board.y1; y += CHUNK) {
-    int h = MIN(CHUNK, board.y1 - y);
-    for (int x = board.x0; x < board.x1; x += CHUNK) {
-      int w = MIN(CHUNK, board.x1 - x);
-      for (int j = 0; j < h; j++)
-        memcpy(data + j * w, pixels + (y + j) * stride + 4 * x, w * 4);
-      api.glTexSubImage2D(GL_TEXTURE_2D, 0, 25 + x, 92 + y, w, h, GL_RGBA,
-                          GL_UNSIGNED_BYTE, data);
+  // Never upload the blank space between distant fingertips.
+  for (int i = 0; i < TOUCH_LIMIT; ++i) {
+    struct ink_box p = board.patches[i];
+    for (int y = p.top; y < p.bottom; y += CHUNK) {
+      int h = MIN(CHUNK, p.bottom - y);
+      for (int x = p.left; x < p.right; x += CHUNK) {
+        int w = MIN(CHUNK, p.right - x);
+        for (int j = 0; j < h; j++)
+          memcpy(data + j * w, pixels + (y + j) * stride + 4 * x, w * 4);
+        api.glTexSubImage2D(GL_TEXTURE_2D, 0, sheet_left() + x, sheet_top() + y,
+                            w, h, GL_RGBA, GL_UNSIGNED_BYTE, data);
+      }
     }
   }
 }
+#include "gpu-switcher.h"
 static bool gpu_render(int64_t now) {
   enum transition kind = choose_transition(current_scene());
   bool media_source = gpu.media;
+  bool grid = page == SWITCHER && !panel && H >= 680 && !clock_app.ringing &&
+              !tasks.confirm && !(*notice && ms() < toast_until);
+  bool glide = grid && task_moving() && !kind && !entering && gpu.app.id;
+  if (!grid)
+    drop_task_grid();
   bool home = page == HOME && H >= 680 && !edit;
   if (board.damage) {
     if (ink_ready() && !animation.kind && !kind && !entering && gpu.app.id)
@@ -684,6 +734,8 @@ static bool gpu_render(int64_t now) {
       dirty = true;
   }
   bool video = video_view();
+  if (!video || page == PHOTOS)
+    drop_texture(&gpu.lens_zoom);
   if (!video || !cam.video || page != CAMERA)
     drop_texture(&gpu.timer);
   if (!video) {
@@ -701,8 +753,8 @@ static bool gpu_render(int64_t now) {
   rail.only = false;
   if (!menu)
     drop_texture(&gpu.rail);
-  bool overlay = home && (clock_app.ringing || desk.gallery || key_focus >= 0 ||
-                          (*notice && ms() < toast_until));
+  bool overlay = home && (clock_app.ringing || desk.gallery || inside.id ||
+                          key_focus >= 0 || (*notice && ms() < toast_until));
   // A tap highlights the cached view. Don't lay out the same app twice
   // before the user releases the button.
   bool press = pressed >= 0 && !menu_choice(pressed) && pressed != VOL_SLIDER &&
@@ -731,6 +783,8 @@ static bool gpu_render(int64_t now) {
     if (animation.reveal && reveal_preview()) {
       upload_preview(&gpu.app, reveal_preview());
       flight.reveal = false;
+      dirty = false;
+    } else if (glide) {
       dirty = false;
     } else if (moving_menu) {
       retarget_rail();
@@ -770,6 +824,8 @@ static bool gpu_render(int64_t now) {
   api.glClear(GL_COLOR_BUFFER_BIT);
   if (animation.kind == TO_SWITCHER || animation.kind == FROM_SWITCHER) {
     gpu_switch(t);
+    if (grid && animation.kind == TO_SWITCHER && tasks.total)
+      gpu_task_grid(false);
   } else if (animation.kind == OPEN_CARD || animation.kind == CLOSE_CARD) {
     bool open = animation.kind == OPEN_CARD;
     gpu_home(now);
@@ -786,6 +842,8 @@ static bool gpu_render(int64_t now) {
     drop_texture(&gpu.app);
     discard(&cache.plate);
     discard_art();
+  } else if (glide) {
+    gpu_task_grid(true);
   } else if (video && gpu.media) {
     gpu_video();
   } else {
@@ -800,8 +858,9 @@ static bool gpu_render(int64_t now) {
   if (api.glGetError() != GL_NO_ERROR)
     return false;
   bool animated = animation.kind || home_moving() || rail.coasting ||
-                  lists.coast || lists.drag;
-  if (board.down || animated || settings_drag || desk.swipe ||
+                  tasks.coast || tasks.dragging || lists.coast || lists.drag;
+  if ((page == SKETCH && pressed == TOUCH) || board.down || animated ||
+      media_transform || settings_drag || desk.swipe ||
       (desk.tracking && desk.moved)) {
     pending_frame = wl_surface_frame(surface);
     wl_callback_add_listener(pending_frame, &on_frame, NULL);
@@ -811,7 +870,7 @@ static bool gpu_render(int64_t now) {
   next_wiggle = desk.arranging && !desk.tracking && !desk.settle && !desk.drop
                     ? now + 32
                     : 0;
-  media_frame = false;
+  media_frame = media_transform = false;
   board.damage = false;
   preview_commit(animated);
   return true;

@@ -8,15 +8,21 @@ if [ "${1:-}" = --browser-rule ]; then
     awk '
       { line[NR] = $0 }
       /vela-browser/ { configured = 1 }
+      /identifier="vela-lite"/ { lite = 1 }
+      /identifier="vela-app"/ { apps = 1 }
+      /identifier="vela-opaline"/ { player = 1 }
       /<windowRules([ >]|$)/ { rules++ }
       /^[[:space:]]*<\/windowRules>[[:space:]]*$/ { close_rules = NR }
       /^[[:space:]]*<\/labwc_config>[[:space:]]*$/ { root = NR }
       END {
-        at = !configured && root && rules < 2 ? (rules ? close_rules : root) : 0
+        at = (!configured || !lite || !apps || !player) && root && rules < 2 ? (rules ? close_rules : root) : 0
         for (i=1; i<=NR; i++) {
           if (i == at) {
             if (!rules) print "  <windowRules>"
-            print "    <windowRule identifier=\"vela-browser\" serverDecoration=\"no\"><action name=\"Maximize\"/></windowRule>"
+            if (!configured) print "    <windowRule identifier=\"vela-browser\" serverDecoration=\"no\"><action name=\"Maximize\"/></windowRule>"
+            if (!lite) print "    <windowRule identifier=\"vela-lite\" serverDecoration=\"no\"><action name=\"Maximize\"/></windowRule>"
+            if (!apps) print "    <windowRule identifier=\"vela-app\" serverDecoration=\"no\"><action name=\"Maximize\"/></windowRule>"
+            if (!player) print "    <windowRule identifier=\"vela-opaline\" serverDecoration=\"no\"><action name=\"Maximize\"/></windowRule>"
             if (!rules) print "  </windowRules>"
           }
           print line[i]

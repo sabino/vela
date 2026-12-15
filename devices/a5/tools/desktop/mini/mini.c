@@ -21,12 +21,13 @@
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
 
+#define TOUCH_LIMIT 10
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 #define BL "/sys/class/backlight/apple-pmu-wled/"
 #define BAT "/sys/class/power_supply/battery/"
 #define LOCK "/run/cascadia-screen-locked"
 #define CONFIG "/etc/cascadia"
-#define VELA_SERIES "1.6"
+#define VELA_SERIES "1.7"
 #define VELA_VERSION VELA_SERIES ".0"
 #define WHITE 0xffffff
 #define INK 0x151518
@@ -599,6 +600,7 @@ static bool session_lock(void);
 static bool begin_external(const char *);
 static void clear_launch(const char *key);
 static void go(int);
+static void forget_touches(void);
 #include "assistant.h"
 #include "catalog.h"
 #include "forecast.h"
@@ -784,6 +786,7 @@ static void return_editor(int id) {
 }
 static int library_source, shelf_source;
 static void go(int id) {
+  forget_touches();
   list_reset();
   int source = page;
   int serial = covered ? foreground_serial() : 0;
@@ -997,6 +1000,8 @@ static void action(int id) {
     return;
   }
   if (page == HOME) {
+    if (folder_action(id))
+      return;
     if (id == ADD_WIDGET || id == CUSTOMIZE_HOME || id == CLOSE_GALLERY) {
       desk.arranging = true;
       desk.gallery = id == CLOSE_GALLERY ? 0 : id;
@@ -1558,11 +1563,12 @@ static void begin(double x, double y) {
     panel_down();
     return;
   }
+  if (page == HOME && inside.id && !edit) {
+    folder_down(x, y);
+    return;
+  }
   if (page == SWITCHER) {
-    tasks.down = ms();
-    tasks.held = pressed >= SWITCH_OPEN && pressed < SWITCH_CLOSE
-                     ? pressed - SWITCH_OPEN
-                     : -1;
+    begin_task(x, pressed, ms());
     return;
   }
   if (page == STORE) {
@@ -1582,7 +1588,8 @@ static void begin(double x, double y) {
       y < conversation_bottom)
     scroll_origin = chat.offset;
 
-  if (page == HOME && H >= 680 && !clock_app.ringing && !desk.gallery &&
+  if (page == HOME && H >= 680 && !edit && !inside.id && !clock_app.ringing &&
+      !desk.gallery &&
       !(pressed >= WIDGET_REMOVE && pressed < WIDGET_REMOVE + WIDGET_COUNT))
     home_down(x, y, ms());
   if (pressed == BRIGHT)
@@ -1607,6 +1614,10 @@ static void motion(double x, double y) {
     return;
   if (panel || edge_pending) {
     panel_move(x, y);
+    return;
+  }
+  if (inside.down && page == HOME) {
+    folder_move(x, y);
     return;
   }
   if (page == SWITCHER) {
@@ -1682,6 +1693,10 @@ static void end(double x, double y, bool cancel) {
   pressed = -1;
   if (list_up(cancel, ms())) {
     dirty = true;
+    return;
+  }
+  if (inside.down && page == HOME) {
+    folder_up(x, y, a, cancel);
     return;
   }
   if (page == SWITCHER) {
@@ -1783,6 +1798,10 @@ static void keypress(xkb_keysym_t sym, const char *s) {
       chat_action(SHOW_CHAT);
       return;
     }
+    if (inside.id && !edit) {
+      close_folder();
+      return;
+    }
     if (desk.gallery) {
       desk.gallery = 0;
       return;
@@ -1862,6 +1881,9 @@ int main(int argc, char **argv) {
   signal(SIGPIPE, SIG_IGN);
   if (argc == 3 && !strcmp(argv[1], "--open-desktop"))
     return open_desktop_file(argv[2]);
+  if (argc == 2 &&
+      (!strcmp(argv[1], "--frames-start") || !strcmp(argv[1], "--frames-stop")))
+    return measure_request(!strcmp(argv[1], "--frames-start"));
   if (!offline && argc > 1)
     return send_request(!strcmp(argv[1], "motion") ? PREVIEW_MOTION
                                                    : lookup(argv[1]));

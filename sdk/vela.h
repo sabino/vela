@@ -27,4 +27,24 @@ typedef struct {
   void (*msg)(const char *);
 } Mini;
 enum { PAINT = -1, TOUCH = 910, RELEASE = 911, MOVE = 912 };
+// ABI v1 keeps the original primary events. Negative values below PAINT
+// encode additional drawing contacts without growing Mini or changing run().
+enum { VELA_CONTACTS = 10, VELA_EXTRA_FINGER = -32 };
+static inline int vela_contact_event(int slot, int phase) {
+  if (slot < 0 || slot >= VELA_CONTACTS || phase < TOUCH || phase > MOVE)
+    return 0;
+  return slot ? VELA_EXTRA_FINGER - 3 * (slot - 1) - (phase - TOUCH) : phase;
+}
+static inline int vela_contact_slot(int event) {
+  if (event >= TOUCH && event <= MOVE)
+    return 0;
+  if (event > VELA_EXTRA_FINGER ||
+      event <= VELA_EXTRA_FINGER - 3 * (VELA_CONTACTS - 1))
+    return -1;
+  return 1 + (VELA_EXTRA_FINGER - event) / 3;
+}
+static inline int vela_contact_phase(int event) {
+  return vela_contact_slot(event) > 0 ? TOUCH + (VELA_EXTRA_FINGER - event) % 3
+                                      : event;
+}
 typedef bool (*App)(Mini *, int, double, double);

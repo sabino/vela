@@ -155,15 +155,37 @@ static void init_home(void) {
   }
 }
 static const char *slot_title(int id) {
-  return is_widget(id) ? widget_names[id - WIDGET] : app_title(id);
+  return is_folder(id)   ? folder_label(id)
+         : is_widget(id) ? widget_names[id - WIDGET]
+                         : app_title(id);
 }
 enum { LABEL_W = 152, LABEL_H = 30, CHROME_H = 60 };
+static void home_icon(int id, double x, double y, double size) {
+  struct folder *f = folder_at(id);
+  if (!f) {
+    icon(id, x, y, size);
+    return;
+  }
+  bool prev = fixed_art;
+  fixed_art = true;
+  double r = size * .24, start = x - size / 2, top = y - size / 2;
+  box(start, top + 2, size, size, r, 0x0c162c, .14);
+  box(start, top, size, size, r, dark ? 0x252b3e : 0xe2edfa, dark ? .82 : .72);
+  path(start + .6, top + .6, size - 1.2, size - 1.2, r);
+  src(WHITE, dark ? .22 : .53);
+  cairo_set_line_width(g, 1.2);
+  cairo_stroke(g);
+  for (int i = 0; i < MIN(f->count, FOLDER_PAGE); i++)
+    icon(f->app[i], x + (i % 3 - 1) * size * .28, y + (i / 3 - 1) * size * .28,
+         size * .225);
+  fixed_art = prev;
+}
 static void face_art(int i, double x, double y) {
   struct slot *s = slots + i;
   if (is_widget(s->id))
     widget_face(s->id, x - s->w * .5, y - s->h * .5, s->w, s->h, s->small);
   else
-    icon(s->id, x, y, s->size);
+    home_icon(s->id, x, y, s->size);
 }
 static void name_art(int i, double x, double y) {
   bool prev = fixed_art;
@@ -378,7 +400,8 @@ static void tile_positions(int64_t now, PaintTile render_tile) {
       if (i == desk.landing)
         scale += .10 * f;
     }
-    render_tile(i, x, y, angle, i == desk.target ? .83 : scale, false);
+    render_tile(i, x, y, angle,
+                i == desk.target ? (desk.grouping ? .68 : .83) : scale, false);
   }
   if (held >= 0) {
     struct slot s = slots[held];
@@ -390,8 +413,8 @@ static void draw_tile(int i, double x, double y, double angle, double scale,
                       bool held) {
   struct slot s = slots[i];
   if (held || i == desk.target) {
-    double w = held ? s.w * 1.14 + 4 : s.w + 14,
-           h = held ? s.h * 1.14 + 4 : s.h + 14;
+    double w = held ? s.w * 1.14 + 4 : s.w + (desk.grouping ? 31 : 14),
+           h = held ? s.h * 1.14 + 4 : s.h + (desk.grouping ? 31 : 14);
     box(x - w / 2, y - h / 2 + (held ? 8 : 0), w, h, h * .24,
         held ? 0x0c0e31 : WHITE, held ? .33 : .45);
   }
@@ -400,6 +423,7 @@ static void draw_tile(int i, double x, double y, double angle, double scale,
     remove_art(x - s.w * .5 + 5, y - s.h * .5 + 6);
 }
 static void gallery_view(void);
+static void folder_view(void);
 static void home_screen(void) {
   init_home();
   cairo_set_source_surface(g, cache.plate, 0, 0);
@@ -415,4 +439,6 @@ static void home_screen(void) {
   tile_positions(now, draw_tile);
   if (desk.gallery)
     gallery_view();
+  else if (inside.id)
+    folder_view();
 }

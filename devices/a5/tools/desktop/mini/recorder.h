@@ -9,7 +9,8 @@ struct media_save {
   int seconds;
   time_t created;
   cairo_surface_t *poster;
-  int rotation, zoom;
+  int rotation;
+  double zoom;
   bool flip;
   cairo_surface_t *image;
   GThread *thread;
@@ -20,7 +21,8 @@ static struct media_save *stills[3];
 static struct recording {
   struct media_save save;
   GMutex exchange;
-  int turn, zoom, width, height;
+  int turn, width, height;
+  double zoom;
   bool flip, fresh, boost, fast;
   gint stop, frames, saving;
   int encoded;
@@ -28,10 +30,10 @@ static struct recording {
 } *movie, *finishing;
 static GMutex media_writer;
 static void remember_shot(struct media_save *s, cairo_surface_t *surface,
-                          int turn, bool mirror, int zoom);
+                          int turn, bool mirror, double zoom);
 static void library_refresh(void);
 static void memory_poster(struct media_save *s, cairo_surface_t *source,
-                          int turn, bool flip, int zoom) {
+                          int turn, bool flip, double zoom) {
   if (!source)
     return;
   int w = cairo_image_surface_get_width(source),
@@ -49,7 +51,7 @@ static void memory_poster(struct media_save *s, cairo_surface_t *source,
   discard(&s->poster);
   s->poster = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
   cairo_t *cr = cairo_create(s->poster);
-  paint_crop(cr, source, 0, 0, w, h, turn, flip, 1 << zoom, true);
+  paint_crop(cr, source, 0, 0, w, h, turn, flip, exp2(zoom), true);
   cairo_destroy(cr);
 }
 
@@ -354,7 +356,7 @@ static gpointer record_worker(gpointer arg) {
                   buffered >= audio_bytes(m->fast);
     g_mutex_lock(&m->exchange);
     bool fresh = m->fresh && !behind;
-    int zoom = m->zoom;
+    double zoom = m->zoom;
     if (fresh) {
       cairo_surface_t *prev = image;
       image = m->save.image;

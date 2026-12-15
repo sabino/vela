@@ -71,6 +71,22 @@ int main(void) {
   assert(n == 10000 && full == 1);
   sketch_run(&a, 928, 0, 0);
   assert(!n);
+  assert(sizeof(struct point) == 12 && vela_contact_slot(PAINT) == -1);
+  for (int slot = 0; slot < VELA_CONTACTS; slot++) {
+    assert(vela_contact_slot(vela_contact_event(slot, TOUCH)) == slot);
+    sketch_run(&a, vela_contact_event(slot, TOUCH), 100 + slot * 40, 195);
+  }
+  for (int slot = 0; slot < VELA_CONTACTS; slot++) {
+    sketch_run(&a, vela_contact_event(slot, MOVE), 104 + slot * 40, 238);
+    sketch_run(&a, vela_contact_event(slot, RELEASE), 104 + slot * 40, 238);
+    assert(n >= 11 && p[slot].stroke == p[slot + 10].stroke &&
+           p[slot + 10].slot == slot);
+  }
+  assert(n == 20);
+  for (int i = 0; i < 10; i++) {
+    sketch_run(&a, 927, 0, 0);
+    assert(n == 18 - i * 2);
+  }
   for (int i = 0; i < 4; i++) {
     focus_run(&a, 930 + i, 0, 0);
     focus_run(&a, 920, 0, 0);

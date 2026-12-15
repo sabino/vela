@@ -39,7 +39,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang llvm lld qemu-user-static \
             wayland-protocols libwayland-dev libwayland-bin libsndfile1 libjpeg-dev libpango1.0-dev libxkbcommon-dev \
             libfontconfig-dev libcurl4-openssl-dev libjson-c-dev liblua5.4-dev libgtk-3-dev ffmpeg python3-gi python3-cairo \
-            gir1.2-gtk-3.0 node-ws protobuf-compiler cpio libsdl2-dev libssl-dev
+            gir1.2-gtk-3.0 node-ws protobuf-compiler cpio libsdl2-dev libssl-dev \
+            gperf flex bison libhtml-parser-perl shared-mime-info
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm

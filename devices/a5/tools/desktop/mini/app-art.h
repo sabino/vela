@@ -125,6 +125,21 @@ static void entry_icon(int id, bool night) {
     if (dir >= 0)
       close(dir);
     g_free(t);
+  } else if (!strcmp(e->key, "desktop/vela-lite.desktop")) {
+    grad(-40, -40, 80, 80, 19, night ? 0x163638 : 0x33d2b2,
+         night ? 0x091418 : 0x006f88);
+    Color paper = night ? 0x65e9d4 : WHITE;
+    ring(0, 0, 26, 3.1, 1, paper, .65);
+    cairo_move_to(g, -26, 4);
+    cairo_line_to(g, 24, -23);
+    cairo_line_to(g, 6, 27);
+    cairo_line_to(g, -4, 8);
+    cairo_line_to(g, 13, -12);
+    cairo_line_to(g, -9, 4);
+    cairo_close_path(g);
+    src(paper, 1);
+    cairo_fill(g);
+    painted = true;
   } else if (!strcmp(e->key, "desktop/catacomb.desktop")) {
     // This launcher ships a symbolic menu glyph. Draw a desktop switcher
     // locally instead of loading an SVG renderer just for this shortcut.

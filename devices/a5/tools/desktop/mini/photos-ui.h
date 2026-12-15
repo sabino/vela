@@ -45,7 +45,7 @@ static void photo_controls(struct media_file *f) {
     int id = actions[i], ax = cx + (2 * i - n + 1) * space / 2;
     bool on = (id == PICTURE_FAV && f->fav) ||
               (id == PICTURE_PLAY && photos.playing) ||
-              (id == PICTURE_ZOOM && photos.zoom);
+              (id == PICTURE_ZOOM && photos.zoom > 1);
     Color c = id == PICTURE_FAV && on ? 0xff4766
               : id == PICTURE_TRASH   ? 0xff817c
                                       : WHITE;
@@ -64,8 +64,7 @@ static void photo_stage(void) {
   else {
     box(0, 0, W, H, 0, 0, 1);
     if (photos.image)
-      paint_crop(g, photos.image, 0, 0, W, H, photos.turn, false,
-                 photos.zoom ? 2 : 1, photos.zoom);
+      paint_picture(g, W, H);
     else
       txt(cx, cy, 20, 550, WHITE, C, W - 90,
           photos.opening ? "Opening…" : "Couldn’t open this item");

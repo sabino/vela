@@ -18,7 +18,7 @@ static lua_State *vm;
 static cairo_t *cr;
 static int budget, shapes;
 static size_t used;
-static bool running;
+static bool running, accepts_touch;
 
 static void fail(const char *reason) {
   fprintf(stderr, "vela-app: %s\n", reason);
@@ -243,9 +243,12 @@ static void prepare(int n) {
   lua_pop(vm, 1);
   if (!vela_title(tile.title))
     fail("Title must be 1 to 24 printable characters");
+  lua_getglobal(vm, "touch");
+  accepts_touch = lua_isfunction(vm, -1);
+  lua_pop(vm, 1);
   lua_getglobal(vm, "tap");
-  if (!lua_isfunction(vm, -1))
-    fail("Define tap(x,y,w,h)");
+  if (!accepts_touch && !lua_isfunction(vm, -1))
+    fail("Define tap(x,y,w,h) or touch(phase,id,x,y,w,h)");
   lua_pop(vm, 1);
 }
 static void render(cairo_t *ctx, int w, int h, bool icon) {
@@ -267,20 +270,7 @@ static gboolean draw(GtkWidget *widget, cairo_t *ctx, gpointer unused) {
          gtk_widget_get_allocated_height(widget), false);
   return TRUE;
 }
-static gboolean tap(GtkWidget *widget, GdkEventButton *e, gpointer unused) {
-  if (e->button != 1 || e->type != GDK_BUTTON_RELEASE)
-    return FALSE;
-  lua_getglobal(vm, "tap");
-  lua_pushnumber(vm, e->x);
-  lua_pushnumber(vm, e->y);
-  lua_pushinteger(vm, gtk_widget_get_allocated_width(widget));
-  lua_pushinteger(vm, gtk_widget_get_allocated_height(widget));
-  in_tap = true;
-  call(4);
-  in_tap = false;
-  gtk_widget_queue_draw(widget);
-  return TRUE;
-}
+#include "touch-input.h"
 static void show(void) {
   gtk_init(NULL, NULL);
   style_window(night);
@@ -292,10 +282,18 @@ static void show(void) {
   gtk_window_set_decorated(GTK_WINDOW(win), FALSE);
   GtkWidget *canvas = gtk_drawing_area_new();
   gtk_container_add(GTK_CONTAINER(win), canvas);
-  gtk_widget_add_events(canvas,
-                        GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK);
+  gtk_widget_add_events(
+      canvas, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_TOUCH_MASK |
+                  (accepts_touch ? GDK_BUTTON1_MOTION_MASK : 0));
   g_signal_connect(canvas, "draw", G_CALLBACK(draw), NULL);
-  g_signal_connect(canvas, "button-release-event", G_CALLBACK(tap), NULL);
+  g_signal_connect(canvas, "touch-event", G_CALLBACK(finger_event), NULL);
+  g_signal_connect(canvas, "button-press-event", G_CALLBACK(pointer_event),
+                   NULL);
+  g_signal_connect(canvas, "button-release-event", G_CALLBACK(pointer_event),
+                   NULL);
+  g_signal_connect(canvas, "motion-notify-event", G_CALLBACK(pointer_event),
+                   NULL);
+  g_signal_connect(canvas, "unmap", G_CALLBACK(hide_canvas), NULL);
   g_signal_connect(win, "destroy", G_CALLBACK(gtk_main_quit), NULL);
   app_canvas = canvas;
   g_object_add_weak_pointer(G_OBJECT(canvas), (gpointer *)&app_canvas);
@@ -362,7 +360,8 @@ int main(int argc, char **argv) {
     seat();
   }
   if (!strcmp(op, "example")) {
-    const char *file=!strcmp(id,"vitals")?"/usr/local/share/vela/vitals.lua":
+    const char *file=!strcmp(id,"fingertips")?"/usr/local/share/vela/fingertips.lua":
+                   !strcmp(id,"vitals")?"/usr/local/share/vela/vitals.lua":
                      getenv("VELA_TEMPLATE")?:"/usr/local/share/vela/counter.lua";
     int n = read_regular(file, source, sizeof source);
     if (n <= 0)

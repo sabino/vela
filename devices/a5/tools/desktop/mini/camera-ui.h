@@ -197,6 +197,24 @@ static void camera_preview_button(int x, int y) {
   }
   hit(VIEW_PHOTOS, x - 36, y - 36, 72, 72);
 }
+static void zoom_badge(int zx, int zy, bool tall) {
+  double value = round(10 * exp2(cam.zoom)) * .1;
+  if (page == MAGNIFIER) {
+    optic_pill(zx, zy, 60, 54);
+    txt(zx, zy, 17, 690, OPTIC_GOLD, C, 55, fmt("%.2g×", value));
+    return;
+  }
+  optic_pill(zx, zy, tall ? 168 : 53, tall ? 53 : 168);
+  for (int i = 0; i < 3; i++) {
+    int x = zx + (tall ? (i - 1) * 54 : 0), y = zy + (tall ? 0 : (i - 1) * 54);
+    bool on = (int)round(log2(value)) == i;
+    if (on)
+      dot(x, y, 22, WHITE, .19);
+    txt(x, y, on && floor(value) == value ? 17 : 15, 650,
+        on ? OPTIC_GOLD : WHITE, C, 43,
+        on ? fmt("%.2g×", value) : fmt("%d", 1 << i));
+  }
+}
 static void camera_view(void) {
   bool prev = fixed_art;
   fixed_art = true;
@@ -207,7 +225,7 @@ static void camera_view(void) {
     clear_view_box();
   else if (ready)
     paint_crop(g, cam.dev.buf, 0, 0, W, H, lens_rotation(), cam.lens,
-               1 << cam.zoom, true);
+               exp2(cam.zoom), true);
   else
     box(0, 0, W, H, 0, 0x08080a, 1);
   if (cam.grid && ready) {
@@ -258,23 +276,16 @@ static void camera_view(void) {
   if (recording && !media_layer)
     camera_counter(W / 2, 39);
   int zx = tall ? W / 2 : W - 190, zy = tall ? H - 220 : H / 2;
-  if (page == MAGNIFIER) {
-    optic_pill(zx, zy, 58, 54);
-    txt(zx, zy, 17, 690, OPTIC_GOLD, C, 52, fmt("%d×", 1 << cam.zoom));
-    hit(ZOOM, zx - 29, zy - 28, 58, 56);
-  } else {
-    optic_pill(zx, zy, tall ? 168 : 51, tall ? 51 : 168);
+  if (!media_layer)
+    zoom_badge(zx, zy, tall);
+  if (page == MAGNIFIER)
+    hit(ZOOM, zx - 30, zy - 29, 60, 58);
+  else
     for (int i = 0; i < 3; i++) {
       int x = zx + (tall ? (i - 1) * 54 : 0),
           y = zy + (tall ? 0 : (i - 1) * 54);
-      bool on = cam.zoom == i;
-      if (on)
-        dot(x, y, 20, WHITE, .19);
-      txt(x, y, on ? 17 : 15, 650, on ? OPTIC_GOLD : WHITE, C, 47,
-          fmt("%d%s", 1 << i, on ? "×" : ""));
       hit(ZOOM_1 + i, x - 25, y - 25, 50, 50);
     }
-  }
   if (!recording && page == CAMERA) {
     int mx = tall ? cx : cx - 1, my = tall ? H - 161 : cy - 141;
     optic_pill(mx, my, tall ? 200 : 107, tall ? 46 : 93);

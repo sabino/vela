@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 mkdir -p dist
 m=devices/a5/tools/desktop/mini
 b=devices/a5/build/mini/arm
-for name in codex vela-app p105-keys vela-browser vela-gecko vela-voice-peer vela-codex-ram vela-dictate vela-opaline cascadia-mini cascadia-lockscreen autorotate; do
+for name in codex vela-app p105-keys vela-browser vela-lite vela-gecko vela-voice-peer vela-codex-ram vela-dictate vela-opaline cascadia-mini cascadia-lockscreen autorotate; do
     test -x "$b/$name"
 done
 python3 scripts/catalog.py
@@ -13,7 +13,7 @@ bundle=$("$m/bundle.sh")
 (cd "$bundle"; sha256sum --quiet -c SHA256SUMS)
 pack(){
     local name=$1; shift
-    tar --owner=0 --group=0 --sort=name --mtime='2026-12-14 00:00Z' \
+    tar --owner=0 --group=0 --sort=name --mtime='2026-12-15 00:00Z' \
         --mode='u+rwX,go+rX,go-w' "$@" -C "$bundle" -czf "dist/$name" .
 }
 pack vela-armv7.tar.gz

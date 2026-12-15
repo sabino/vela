@@ -4,7 +4,7 @@ An ARMv7 touch desktop for the P105 first-generation iPad mini running Cascadia 
 
 ## Status
 
-See the P105 [hardware record](../../../../../VERIFICATION.md#vela-160-on-the-p105). Release screenshots used ARM programs under QEMU. The desktop ran with the Alpine labwc and Waybar binaries, synthetic battery and Wi-Fi data, a sample name and sample note. The two lock styles used the real renderer in its preview mode. The 512 MiB VM uses an ARM Debian test kernel and a minimal musl user space. It does not emulate the Apple panel, digitizer, PMU or kernel drivers. Its timings are not tablet timings.
+See the P105 [hardware record](../../../../../VERIFICATION.md#vela-170-on-the-p105). Release screenshots used ARM programs under QEMU. The desktop ran with the Alpine labwc and Waybar binaries, synthetic battery and Wi-Fi data, a sample name and sample note. The two lock styles used the real renderer in its preview mode. The 512 MiB VM uses an ARM Debian test kernel and a minimal musl user space. It does not emulate the Apple panel, digitizer, PMU or kernel drivers. Its timings are not tablet timings.
 
 ## Install and recover
 
@@ -21,6 +21,14 @@ The preflight runs a headless Calculator render, checks file hashes and starts t
 No running desktop, network or input process is restarted by the installer. The full change takes effect at the next normal labwc session. To bring up the Home layer early, run /usr/local/bin/mini-start & from the existing graphical terminal. This alone leaves the current Waybar and button service in memory. The normal startup helper switches button binaries while the panel is lit. Never run a second copy of p105-keys manually.
 
 To restore files, run the exact printed command, for example sh /root/mini-before.XXXXXX/restore with the actual generated suffix. Restore removes newly installed files and puts the previous files back. It deliberately retains account data, the codexmini user, notes and preferences. Sign out of Codex first when retiring a device. Apply restored startup files on the next normal session. Restore the most recent installation first.
+
+## Multi-touch and Web Lite in 1.7
+
+Pinch applies to the sensor crop and saved media. In the Photos viewer, zoom is relative to the fitted image and panning is constrained to its rotated bounds. Ten drawing streams share one surface. Home folders store validated app identities and an optional label in the existing layout. Quick drops swap icons and the grouping highlight appears after 235 ms.
+
+Build [Web Lite](../../../../../lite/) into the ARM output before publishing a release. The desktop can also be built without the browser for development.
+
+For a bounded compositor timing sample run `cascadia-mini --frames-start` on the current Vela seat. Perform a gesture and run `cascadia-mini --frames-stop` within 30 seconds. The reply contains up to 512 Wayland frame callbacks in elapsed microseconds. D and C identify switcher drag and coast. H and P identify Home swipe and animation. T covers view transitions, F covers Freeform and M covers Settings. The sample is in RAM and is discarded on lock. These callbacks report the compositor's readiness for another frame. Actual scanout can differ.
 
 ## Home and settings in 1.4
 

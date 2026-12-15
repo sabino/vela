@@ -1,4 +1,7 @@
 #include "keyboard.h"
+enum { FOLDER_NAME = 4000 };
+static bool save_folder_name(void);
+static void folder_editor(void);
 static void paragraph(double x, double y, int w, int h, const char *s,
                       int size) {
   PangoLayout *p = pango_cairo_create_layout(g);
@@ -22,6 +25,10 @@ static void paragraph(double x, double y, int w, int h, const char *s,
 }
 #include "notebook.h"
 static void editor(void) {
+  if (edit == FOLDER_NAME) {
+    folder_editor();
+    return;
+  }
   if (writing_text()) {
     writer();
     return;
@@ -77,6 +84,12 @@ static void cancel_edit(void) {
   edit = 0;
 }
 static bool commit_edit(void) {
+  if (edit == FOLDER_NAME) {
+    if (!save_folder_name())
+      return false;
+    cancel_edit();
+    return true;
+  }
   if (edit == LOCATION) {
     if (!weather_search_name(g_strstrip(input)))
       return false;
@@ -145,10 +158,13 @@ static void add(const char *s) {
   if ((edit == CUSTOM_AUTO || edit == CUSTOM_SLEEP) &&
       (strlen(input) + strlen(s) > 4 || strspn(s, "0123456789") != strlen(s)))
     return;
-  if ((edit == NAME || edit == PASSWORD || edit == QUERY) &&
+  if ((edit == NAME || edit == FOLDER_NAME || edit == PASSWORD ||
+       edit == QUERY) &&
       strpbrk(s, "\r\n\t"))
     return;
-  if ((edit == NAME && g_utf8_strlen(input, -1) >= 40) ||
+  if ((edit == FOLDER_NAME &&
+       g_utf8_strlen(input, -1) + g_utf8_strlen(s, -1) > 24) ||
+      (edit == NAME && g_utf8_strlen(input, -1) >= 40) ||
       strlen(input) + strlen(s) >= sizeof input) {
     message("No more space in this field.");
     return;

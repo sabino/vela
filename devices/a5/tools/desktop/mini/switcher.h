@@ -39,9 +39,11 @@ static struct {
   // Window serials survive reordering. Never guess the origin from card 0.
   int origin, origin_serial;
   bool parked, origin_closed;
-  int held, shift;
-  double dy;
-  bool confirm, dragging;
+  int held;
+  double dy, shift, grab, velocity, last_x, start_shift, start_dy, goal,
+      tangent;
+  int64_t last_move, coast, duration;
+  bool confirm, dragging, vertical, caught, tracking;
   cairo_surface_t *background;
   struct card {
     int serial, id;
@@ -200,7 +202,7 @@ static void finish_recent(void) {
   bool ink = page == FREEFORM && board.sheet && r->preview;
   bool lens =
       (page == CAMERA || page == MAGNIFIER) && cam.active && cam.dev.frames;
-  bool clip = page == PHOTOS && photos.image && photos.playing;
+  bool clip = page == PHOTOS && photos.image && photos.index >= 0;
   if (!ink && !lens && !clip)
     return;
   cairo_surface_t *dest = preview_buffer(&r->preview, W, H);
@@ -211,20 +213,19 @@ static void finish_recent(void) {
   cairo_t *cr = cairo_create(dest);
   if (ink) {
     cairo_scale(cr, w / (double)W, h / (double)H);
-    cairo_rectangle(cr, 25, 92, board.width, board.height);
+    cairo_rectangle(cr, sheet_left(), sheet_top(), board.width, board.height);
     cairo_clip(cr);
-    cairo_set_source_surface(cr, board.sheet, 25, 92);
+    cairo_set_source_surface(cr, board.sheet, sheet_left(), sheet_top());
     cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
     cairo_paint(cr);
   } else {
     cairo_set_source_rgb(cr, 0, 0, 0);
     cairo_paint(cr);
-    paint_crop(cr, lens ? cam.dev.buf : photos.image, 0, 0, w, h,
-               lens ? lens_rotation() : photos.turn, lens && cam.lens,
-               lens          ? 1 << cam.zoom
-               : photos.zoom ? 2
-                             : 1,
-               lens || photos.zoom);
+    if (lens)
+      paint_crop(cr, cam.dev.buf, 0, 0, w, h, lens_rotation(), cam.lens,
+                 exp2(cam.zoom), true);
+    else
+      paint_picture(cr, w, h);
   }
   cairo_destroy(cr);
   r->touched = ms();
@@ -315,6 +316,8 @@ static void identify_window(struct win *w) {
                !g_ascii_strcasecmp(id, "vela-firefox");
   if (w->browser)
     g_strlcpy(w->key, "browser", sizeof w->key);
+  else if (!g_ascii_strcasecmp(id, "vela-lite"))
+    g_strlcpy(w->key, "desktop/vela-lite.desktop", sizeof w->key);
   else if (!g_ascii_strcasecmp(id, "vela-opaline") ||
            !g_ascii_strcasecmp(id, "opaline"))
     g_strlcpy(w->key, "opaline", sizeof w->key);
@@ -372,6 +375,9 @@ static int switch_count(void) {
   int cols = switch_columns();
   return tasks.total > cols ? cols * 2 : cols;
 }
+static int task_pages(void) {
+  return MAX(1, (tasks.total + switch_count() - 1) / switch_count());
+}
 static void rebuild_tasks(void) {
   tasks.total = 0;
   for (struct win *w = wins; w && tasks.total < COUNT(tasks.cards);
@@ -408,7 +414,8 @@ static void rebuild_tasks(void) {
     g_strlcpy(c->title, r->title, sizeof c->title);
   }
   qsort(tasks.cards, tasks.total, sizeof(struct card), compare_recent);
-  tasks.first = CLAMP(tasks.first, 0, MAX(0, tasks.total - switch_count()));
+  tasks.first =
+      CLAMP(tasks.first / switch_count(), 0, task_pages() - 1) * switch_count();
 }
 // All three paths (hit testing, rendering and animation) use the same
 // rectangle so the source window comes to rest precisely on the card.
@@ -417,19 +424,25 @@ struct task_rect {
 };
 static struct task_rect task_rect_at(int index) {
   int cols = switch_columns(), visible = MIN(tasks.total, switch_count());
-  int j = index - tasks.first, rows = visible > cols ? 2 : 1;
-  if (j < 0 || j >= visible)
+  if (index < 0 || index >= tasks.total)
     return (struct task_rect){0};
+  int batch = switch_count(), j = index % batch, rows = visible > cols ? 2 : 1;
+  int offset =
+      ((index / batch) - (tasks.first / batch)) * W + (int)round(tasks.shift);
   int gap = 26, vertical = 86;
   cols = MIN(cols, visible);
   double ratio = H / (double)W;
-  int maxh = (H - 258 - (rows - 1) * vertical) / rows;
+  int maxh = (H - 224 - (rows - 1) * vertical) / rows;
   int w = MIN((W - 80 - gap * (cols - 1)) / cols, (int)(maxh / ratio));
-  int h = (int)round(w * ratio), line_count = MIN(visible, cols);
+  int h = (int)round(w * ratio),
+      line_count = MIN(tasks.total - (index - j), cols);
   int y = (H - rows * h - (rows - 1) * vertical) / 2 + 24;
-  return (struct task_rect){(W - line_count * w - (line_count - 1) * gap) / 2 +
-                                (j % cols) * (w + gap),
-                            y + (j / cols) * (h + vertical), w, h};
+  return (struct task_rect){
+      (W - line_count * w - (line_count - 1) * gap) / 2 +
+          (j % cols) * (w + gap) + offset,
+      y + (j / cols) * (h + vertical) +
+          (index == tasks.held ? (int)round(tasks.dy) : 0),
+      w, h};
 }
 static cairo_surface_t *task_preview(const struct card *c) {
   if (c->serial) {
@@ -464,7 +477,7 @@ static void target_card(int source, int serial) {
                : c->serial || c->id != source || !native_task(source))
       continue;
     if (i >= switch_count())
-      tasks.first = i;
+      tasks.first = i / switch_count() * switch_count();
     flight.box = task_rect_at(i);
     flight.focus = i;
     flight.external = !!serial;
@@ -480,7 +493,8 @@ static cairo_surface_t *flight_image(void) {
 }
 static void leave_tasks(void) {
   discard(&tasks.background);
-  tasks.dragging = tasks.confirm = false;
+  tasks.dragging = tasks.confirm = tasks.tracking = tasks.caught = false;
+  tasks.coast = 0;
   tasks.held = -1;
   tasks.dy = tasks.shift = 0;
 }
@@ -499,94 +513,124 @@ static void switcher_background(void) {
   cairo_set_source_surface(g, tasks.background, 0, 0);
   cairo_paint(g);
 }
+// During a glide, the expensive artwork is static. Both renderers use the
+// same card and coordinates, including when the neighboring page enters.
+static void draw_task_card(struct card c, int x, int top, int w, int h) {
+  int id = c.id > 0 ? c.id : LIBRARY;
+  bool paused = c.serial && game_paused(c.key);
+  bool running = c.serial || (id == CODEX && (chat.task || voice_installer)) ||
+                 (id == CLOCK && (watch_at || clock_app.deadline)) ||
+                 (id == WEATHER && weather_job) ||
+                 (id == STORE && transfer >= 0) ||
+                 ((id == CAMERA || id == PHOTOS) && codex_media_busy()) ||
+                 ((id == MEMOS || id == MUSIC) && audio.recording);
+  if (running) {
+    dot(x + 21, top - 37, 30, 0x34dba0, .12);
+    dot(x + 21, top - 37, 26, 0x34dba0, .14);
+  }
+  icon(id, x + 21, top - 37, 39);
+  if (running) {
+    dot(x + 38, top - 21, 8.5, 0x101323, 1);
+    dot(x + 38, top - 21, 5.7, paused ? 0xffbd52 : 0x40e18d, 1);
+  }
+  txt(x + 55, top - 46, 17, 660, WHITE, L, w - 104, c.title);
+  txt(x + 55, top - 25, 13.5, 560,
+      paused    ? 0xffd78b
+      : running ? 0x86f4b4
+                : 0xd2d3dd,
+      L, w - 104,
+      paused    ? "Paused"
+      : running ? "Running"
+                : "Recent");
+  dot(x + w - 21, top - 37, 16, 0x171a24, .73);
+  line(x + w - 26, top - 42, x + w - 16, top - 32, 2, WHITE, 1);
+  line(x + w - 26, top - 32, x + w - 16, top - 42, 2, WHITE, 1);
+  box(x, top + 8, w, h, 26, 0x030716, .25);
+  box(x, top, w, h, 26, dark ? 0x1e1f24 : 0xf4f4f9, 1);
+  cairo_surface_t *preview = task_preview(&c);
+  if (preview) {
+    cairo_save(g);
+    path(x, top, w, h, 26);
+    cairo_clip(g);
+    double ratio_src = (double)cairo_image_surface_get_width(preview) /
+                       cairo_image_surface_get_height(preview);
+    bool rotated = (ratio_src > 1) != (w > h);
+    if (rotated)
+      box(x, top, w, h, 0, 0x191a20, 1);
+    paint_crop(g, preview, x, top, w, h, 0, false, 1, !rotated);
+    cairo_restore(g);
+  } else {
+    Color hue = id >= EXTERNAL ? 0x587f96 : colors[id];
+    Color light =
+        dark ? mix_color(0x24252b, hue, .18) : mix_color(0xf8f9ff, hue, .11);
+    Color shade = dark ? 0x18181c : 0xf4f5f9;
+    grad(x, top, w, h, 26, light, shade);
+    int face = MIN(86, h / 3);
+    icon(id, x + w * .5, top + h * .5 - 16, face);
+    txt(x + w * .5, top + h * .5 + face / 2 + 11, 17, 650, dark ? WHITE : INK,
+        C, w - 28, c.title);
+  }
+  path(x + .65, top + .65, w - 1.3, h - 1.3, 26);
+  src(WHITE, .19);
+  cairo_set_line_width(g, 1.3);
+  cairo_stroke(g);
+}
+static double task_offset(void) {
+  return tasks.first / (double)switch_count() - tasks.shift / W;
+}
+static bool task_moving(void) {
+  return page == SWITCHER &&
+         (tasks.coast || tasks.dragging || tasks.shift || tasks.dy);
+}
+static void task_chrome(bool interactive) {
+  switcher_background();
+  if (tasks.total) {
+    int x = W - 96, y = 44;
+    box(x - 65, y - 22, 130, 44, 22, WHITE, .14);
+    path(x - 64.5, y - 21.5, 129, 43, 22);
+    src(WHITE, .2);
+    cairo_set_line_width(g, 1);
+    cairo_stroke(g);
+    txt(x, y, 17, 600, WHITE, C, 120, "Close All");
+    if (interactive)
+      hit(SWITCH_CLEAR, x - 65, y - 23, 130, 46);
+  }
+  box(W * .5 - 70, H - 14, 140, 5, 3, WHITE, .88);
+}
+static void task_dots(void) {
+  int n = task_pages();
+  if (n <= 1)
+    return;
+  double now = CLAMP(task_offset(), 0., n - 1.);
+  int from = CLAMP((int)round(now) - 5, 0, MAX(0, n - 11)),
+      to = MIN(n, from + 11);
+  for (int i = from; i < to; i++) {
+    double on = MAX(0., 1. - fabs(i - now));
+    dot(W * .5 + (i - (from + to - 1) * .5) * 17, H - 54, 3.35 + on * .65,
+        WHITE, .36 + on * .58);
+  }
+}
 static void switcher_view(void) {
   bool prev = fixed_art;
   fixed_art = true;
-  switcher_background();
-  rebuild_tasks();
-  int visible = MIN(tasks.total, switch_count());
-  txt(38, 61, 33, 720, WHITE, L, W - 255, "App Switcher");
+  if (!task_moving())
+    rebuild_tasks();
+  task_chrome(true);
   if (!tasks.total) {
     txt(W * .5, H * .5 - 10, 24, 610, WHITE, C, W - 72, "No recent apps");
     button(HOME, W * .5 - 78, H * .5 + 45, 156, 48, WHITE, 0x0a63da, "Home");
   } else {
-    button(SWITCH_CLEAR, W - 170, 38, 136, 47, 0x343745, WHITE, "Close All");
-    for (int j = 0; j < visible; j++) {
-      int i = tasks.first + j;
-      struct card c = tasks.cards[i];
-      struct task_rect cell = task_rect_at(i);
-      int x = cell.x + tasks.shift, w = cell.w, h = cell.h;
-      int top = cell.y + (tasks.held == i ? (int)tasks.dy : 0);
-      int id = c.id > 0 ? c.id : LIBRARY;
-      bool paused = c.serial && game_paused(c.key);
-      bool running =
-          c.serial || (id == CODEX && (chat.task || voice_installer)) ||
-          (id == CLOCK && (watch_at || clock_app.deadline)) ||
-          (id == WEATHER && weather_job) || (id == STORE && transfer >= 0) ||
-          ((id == CAMERA || id == PHOTOS) && codex_media_busy()) ||
-          ((id == MEMOS || id == MUSIC) && audio.recording);
-      if (running) {
-        dot(x + 21, top - 37, 30, 0x34dba0, .12);
-        dot(x + 21, top - 37, 26, 0x34dba0, .14);
-      }
-      icon(id, x + 21, top - 37, 39);
-      if (running) {
-        dot(x + 38, top - 21, 8.5, 0x101323, 1);
-        dot(x + 38, top - 21, 5.7, paused ? 0xffbd52 : 0x40e18d, 1);
-      }
-      txt(x + 55, top - 46, 17, 660, WHITE, L, w - 104, c.title);
-      txt(x + 55, top - 25, 13.5, 560,
-          paused    ? 0xffd78b
-          : running ? 0x86f4b4
-                    : 0xd2d3dd,
-          L, w - 104,
-          paused    ? "Paused"
-          : running ? "Running"
-                    : "Recent");
-      dot(x + w - 21, top - 37, 16, 0x171a24, .73);
-      line(x + w - 26, top - 42, x + w - 16, top - 32, 2, WHITE, 1);
-      line(x + w - 26, top - 32, x + w - 16, top - 42, 2, WHITE, 1);
-      box(x, top + 8, w, h, 26, 0x030716, .25);
-      box(x, top, w, h, 26, dark ? 0x1e1f24 : 0xf4f4f9, 1);
-      cairo_surface_t *preview = task_preview(&c);
-      if (preview) {
-        cairo_save(g);
-        path(x, top, w, h, 26);
-        cairo_clip(g);
-        double ratio_src = (double)cairo_image_surface_get_width(preview) /
-                           cairo_image_surface_get_height(preview);
-        bool rotated = (ratio_src > 1) != (w > h);
-        if (rotated)
-          box(x, top, w, h, 0, 0x191a20, 1);
-        paint_crop(g, preview, x, top, w, h, 0, false, 1, !rotated);
-        cairo_restore(g);
-      } else {
-        Color hue = id >= EXTERNAL ? 0x587f96 : colors[id];
-        Color light = dark ? mix_color(0x24252b, hue, .18)
-                           : mix_color(0xf8f9ff, hue, .11);
-        Color shade = dark ? 0x18181c : 0xf4f5f9;
-        grad(x, top, w, h, 26, light, shade);
-        int face = MIN(86, h / 3);
-        icon(id, x + w * .5, top + h * .5 - 16, face);
-        txt(x + w * .5, top + h * .5 + face / 2 + 11, 17, 650,
-            dark ? WHITE : INK, C, w - 28, c.title);
-      }
-      path(x + .65, top + .65, w - 1.3, h - 1.3, 26);
-      src(WHITE, .19);
-      cairo_set_line_width(g, 1.3);
-      cairo_stroke(g);
-      if (!tasks.confirm && !tasks.dragging) {
-        hit(SWITCH_OPEN + i, x, top, w, h);
-        hit(SWITCH_CLOSE + i, x + w - 43, top - 59, 44, 44);
+    for (int i = 0; i < tasks.total; i++) {
+      struct task_rect box = task_rect_at(i);
+      if (box.x >= W + 10 || box.x + box.w <= -10)
+        continue;
+      draw_task_card(tasks.cards[i], box.x, box.y, box.w, box.h);
+      if (!tasks.confirm && !task_moving()) {
+        hit(SWITCH_OPEN + i, box.x, box.y, box.w, box.h);
+        hit(SWITCH_CLOSE + i, box.x + box.w - 43, box.y - 59, 44, 44);
       }
     }
-    if (tasks.total > visible) {
-      double track = MIN(184., W * .28);
-      double start = (W - track) / 2;
-      box(start, H - 64, track, 4, 2, WHITE, .2);
-      box(start + track * tasks.first / tasks.total, H - 64,
-          track * visible / tasks.total, 4, 2, WHITE, .86);
-    }
+    task_dots();
     if (tasks.confirm) {
       nh = 0;
       box(0, 0, W, H, 0, 0x03050f, .5);
@@ -603,8 +647,8 @@ static void switcher_view(void) {
              "Close All");
     }
   }
-  box(W * .5 - 70, H - 14, 140, 5, 3, WHITE, .88);
-  hit(HOME, W * .5 - 120, H - 33, 240, 33);
+  if (!tasks.confirm)
+    hit(HOME, W * .5 - 120, H - 33, 240, 33);
   fixed_art = prev;
 }
 static void close_task(struct card c) {
@@ -694,32 +738,123 @@ static void dismiss_switcher(void) {
   }
   go(HOME);
 }
-static void move_task(double x, double y) {
-  if (tasks.confirm || !tasks.total)
+static void settle_tasks(void) {
+  int target =
+      CLAMP((int)round(tasks.first / (double)switch_count() - tasks.goal / W),
+            0, task_pages() - 1);
+  tasks.first = target * switch_count();
+  tasks.dy = tasks.shift = 0;
+  tasks.held = -1;
+  tasks.coast = 0;
+  dirty = true;
+}
+static void advance_tasks(int64_t now) {
+  if (page != SWITCHER || !tasks.coast)
     return;
-  if (!tasks.dragging && hypot(x - press_x, y - press_y) < 10)
+  if (now >= tasks.coast + tasks.duration || reduce) {
+    settle_tasks();
     return;
-  tasks.dragging = true;
-  if (fabs(x - press_x) > fabs(y - press_y)) {
+  }
+  // A cubic with the release velocity as the incoming tangent. Evaluate
+  // against wall time so a late frame never lengthens the animation.
+  double t = CLAMP((now - tasks.coast) / (double)tasks.duration, 0., 1.);
+  double blend = t * t * (3 - 2 * t), tail = t * (1 - t) * (1 - t);
+  tasks.shift = tasks.start_shift + (tasks.goal - tasks.start_shift) * blend +
+                tasks.tangent * tail;
+  tasks.dy = tasks.start_dy * (1 - blend);
+  dirty = true;
+}
+static void begin_task(double x, int id, int64_t now) {
+  advance_tasks(now);
+  tasks.caught = !!tasks.coast;
+  tasks.coast = 0;
+  tasks.tracking = true;
+  tasks.down = tasks.last_move = now;
+  tasks.velocity = 0;
+  tasks.last_x = x;
+  tasks.grab = tasks.shift;
+  if (!tasks.caught)
+    tasks.held = id >= SWITCH_OPEN && id < SWITCH_CLOSE ? id - SWITCH_OPEN : -1;
+  else
+    pressed = -1;
+  tasks.vertical = tasks.dragging = false;
+}
+static void drag_task(double x, double y, int64_t now) {
+  if (tasks.confirm || !tasks.total || !tasks.tracking)
+    return;
+  double dx = x - press_x, dy = y - press_y;
+  if (!tasks.dragging) {
+    if (hypot(dx, dy) < 8)
+      return;
+    tasks.vertical =
+        !tasks.caught && tasks.held >= 0 && fabs(dy) > fabs(dx) * 1.07;
+    tasks.dragging = true;
+    pressed = -1;
+  }
+  if (tasks.vertical) {
+    tasks.dy = CLAMP(dy, -H * .82, 18.);
+  } else {
+    int64_t elapsed = now - tasks.last_move;
+    if (elapsed >= 3) {
+      double speed = CLAMP((x - tasks.last_x) / elapsed, -5., 5.);
+      double weight = elapsed >= 74 ? 1 : 1 - exp(-elapsed / 23.);
+      tasks.velocity += (speed - tasks.velocity) * weight;
+      tasks.last_move = now;
+      tasks.last_x = x;
+    }
+    double pos = tasks.grab + dx;
+    double hi = W * (tasks.first / switch_count()),
+           lo = hi - W * (task_pages() - 1);
+    double excess = pos - CLAMP(pos, lo, hi);
+    tasks.shift = CLAMP(pos, lo, hi) + excess * .24 / (1 + fabs(excess) / W);
     tasks.dy = 0;
-    tasks.shift = CLAMP(x - press_x, -W / 2, W / 2);
-  } else if (tasks.held >= 0) {
-    tasks.shift = 0;
-    tasks.dy = CLAMP(y - press_y, -H * .72, 15);
   }
   dirty = true;
 }
+static void move_task(double x, double y) { drag_task(x, y, ms()); }
 static void release_task(double x, double y, int id, bool cancel) {
-  if (!cancel && tasks.dragging) {
-    if (tasks.held >= 0 && tasks.dy < -(ms() - tasks.down < 260 ? 39 : 76) &&
-        fabs(y - press_y) > fabs(x - press_x) * 1.15)
-      switcher_action(SWITCH_CLOSE + tasks.held);
-    else if (fabs(x - press_x) > 50)
-      tasks.first += x < press_x ? 1 : -1;
-  } else if (!cancel && id == at(x, y) && id >= 0)
-    action(id);
-  tasks.held = -1;
-  tasks.shift = tasks.dy = 0;
-  tasks.dragging = false;
+  int64_t now = ms();
+  if (!cancel && tasks.tracking && (x != tasks.last_x || !tasks.dragging))
+    drag_task(x, y, now);
+  bool scroll = tasks.dragging || tasks.caught;
+  tasks.dragging = tasks.tracking = tasks.caught = false;
+  if (!cancel && scroll && tasks.vertical && tasks.held >= 0 &&
+      tasks.dy < -(now - tasks.down < 260 ? 39 : 76)) {
+    switcher_action(SWITCH_CLOSE + tasks.held);
+    tasks.held = -1;
+    tasks.dy = tasks.shift = 0;
+  } else if (scroll) {
+    double speed = cancel || tasks.vertical || now - tasks.last_move > 85
+                       ? 0
+                       : tasks.velocity;
+    int first = tasks.first / switch_count();
+    double projected = task_offset() - CLAMP(speed * 200 / W, -1.45, 1.45);
+    int target = cancel ? first : (int)round(projected);
+    double distance = x - press_x;
+    if (!cancel && !tasks.vertical && target == first &&
+        (fabs(distance) > W * .23 ||
+         (fabs(distance) > 45 && now - tasks.down < 245)) &&
+        distance * speed >= 0)
+      target = first + (distance < 0 ? 1 : -1);
+    target = CLAMP(target, 0, task_pages() - 1);
+    tasks.start_shift = tasks.shift;
+    tasks.start_dy = tasks.dy;
+    tasks.goal = (first - target) * W;
+    double remaining = tasks.goal - tasks.shift;
+    tasks.duration =
+        tasks.dy ? 155 : CLAMP(145 + fabs(remaining) * .34, 160., 395.);
+    double tangent = tasks.duration * speed;
+    tasks.tangent =
+        tangent * remaining <= 0
+            ? 0
+            : copysign(MIN(fabs(tangent), fabs(remaining) * 2.8), remaining);
+    tasks.coast = now;
+    if (reduce || (fabs(remaining) < .5 && fabs(tasks.dy) < .5))
+      settle_tasks();
+  } else {
+    tasks.held = -1;
+    if (!cancel && id == at(x, y) && id >= 0)
+      action(id);
+  }
   dirty = true;
 }

@@ -137,7 +137,7 @@ static struct {
   struct scroll scrolls[3], scroll;
   int ns, clip_top, clip_bottom;
   bool dragging, down, stopping, scrub;
-  double x, y, prev_y, travel, speed;
+  double x, y, prev_y, travel, speed, zoom, pan_x, pan_y;
   int origin, pressed, drag_offset;
   uint64_t pressed_at, last_move, coast;
   int64_t scrub_ms;
@@ -544,6 +544,8 @@ static void show_watch(OpVideo v, bool previous) {
   ui.watch = true;
   ui.compact = false;
   ui.toast_until = 0;
+  ui.zoom = 1;
+  ui.pan_x = ui.pan_y = 0;
   ui.now_playing = v;
   ui.popup = 0;
   ui.duration = 0;
@@ -1027,6 +1029,8 @@ static void action(int id) {
     skip();
     break;
   case SMALL:
+    ui.zoom = 1;
+    ui.pan_x = ui.pan_y = 0;
     ui.full = false;
     ui.compact = true;
     ui.controls = true;
@@ -1040,6 +1044,8 @@ static void action(int id) {
     leave_video();
     break;
   case FULL:
+    ui.zoom = 1;
+    ui.pan_x = ui.pan_y = 0;
     ui.full = !ui.full;
     controls_on();
     break;
@@ -1298,6 +1304,7 @@ static void handle_key(SDL_Keycode k) {
       seek_to((k - SDLK_0) * ui.duration / 10);
   }
 }
+#include "video-touch.h"
 static void event(SDL_Event *e) {
   switch (e->type) {
   case SDL_QUIT:
@@ -1307,6 +1314,12 @@ static void event(SDL_Event *e) {
     switch (e->window.event) {
     case SDL_WINDOWEVENT_RESIZED:
     case SDL_WINDOWEVENT_SIZE_CHANGED:
+      reset_glass();
+      ui.zoom = 1;
+      ui.pan_x = ui.pan_y = 0;
+      stop_scroll();
+      frame_dirty();
+      break;
     case SDL_WINDOWEVENT_EXPOSED:
       stop_scroll();
       ui.down = false;
@@ -1318,6 +1331,7 @@ static void event(SDL_Event *e) {
     case SDL_WINDOWEVENT_MINIMIZED:
     case SDL_WINDOWEVENT_HIDDEN:
     case SDL_WINDOWEVENT_FOCUS_LOST:
+      reset_glass();
       suspend_view();
       break;
     case SDL_WINDOWEVENT_RESTORED:
@@ -1339,13 +1353,9 @@ static void event(SDL_Event *e) {
       move_to(e->motion.x, e->motion.y);
     break;
   case SDL_FINGERDOWN:
-    pointer_down(e->tfinger.x * ui.W, e->tfinger.y * ui.H);
-    break;
   case SDL_FINGERMOTION:
-    move_to(e->tfinger.x * ui.W, e->tfinger.y * ui.H);
-    break;
   case SDL_FINGERUP:
-    pointer_up(e->tfinger.x * ui.W, e->tfinger.y * ui.H);
+    video_finger(e->tfinger);
     break;
   case SDL_MOUSEWHEEL:
     if (ui.ns > 0) {

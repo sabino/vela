@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Translate Alpine's target pkg-config include paths without changing the
+# host compiler used by NetSurf's generators.
+set -eu
+case "$*" in
+    -dumpmachine) echo arm-vela-linux-musleabihf; exit ;;
+    *-dumpfullversion*) exec clang -dumpversion ;;
+esac
+root=$ARM_SYSROOT/usr
+opts=()
+link=1
+for x in "$@";do
+    case "$x" in
+        -c|-E|-MM|-M|-S|-fsyntax-only|-v) link=0; opts+=("$x") ;;
+        -Werror*|-Wno-error*|-Wl,-Map,*|-Wl,-O1|-Wl,--export-dynamic|-O[0-9sg]*|-mtune=*|-fconserve-stack|-Wimplicit-fallthrough=*) ;;
+        -I/usr/lib/glib-2.0/include) opts+=(-isystem "$root/lib/glib-2.0/include") ;;
+        -I/usr/include*) opts+=(-isystem "$LITE_HEADERS${x#-I/usr/include}") ;;
+        -L/usr/lib*) ;;
+        -lm|-ldl|-lpthread|-lc|-lrt) ;; # musl supplies these from libc
+        *) opts+=("$x") ;;
+    esac
+done
+common=(--target=armv7-alpine-linux-musleabihf --sysroot="$ARM_SYSROOT"
+    -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -fuse-ld=lld -B"$LITE_GCC"
+    -Qunused-arguments -Wno-unknown-warning-option -Wno-implicit-int
+    -Wno-missing-prototypes -Wno-deprecated-declarations -fcommon -fPIE
+    -ffunction-sections -fdata-sections -fstack-protector-strong -Oz
+    -idirafter "$LITE_HEADERS")
+if ((link));then
+    exec clang "${common[@]}" -L"$LITE_GCC" -L"$LITE_LIB" \
+        -Wl,--dynamic-linker=/lib/ld-musl-armhf.so.1 -nostdlib -pie \
+        -Wl,--gc-sections,-z,relro,-z,now -Wl,--as-needed \
+        "$LITE_CRT" "$root/lib/crti.o" "${opts[@]}" \
+        "$LITE_GCC/libgcc.a" "$root/lib/libc.so" "$root/lib/crtn.o"
+fi
+exec clang "${common[@]}" "${opts[@]}"

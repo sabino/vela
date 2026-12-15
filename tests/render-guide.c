@@ -315,6 +315,41 @@ int main(void) {
   cairo_destroy(cr);
   save("camera-roll");
   go(HOME);
+  save("before-folders");
+  int folder=group_slots(find_slot(CALENDAR),find_slot(NOTES));
+  assert(is_folder(folder));
+  int members[]={CLOCK,REMINDERS,JOURNAL,CONTACTS};
+  for (int i=0;i<COUNT(members);++i)
+    assert(group_slots(find_slot(members[i]),find_slot(folder))==folder);
+  close_folder();
+  desk.sheet=desk.position=0;
+  save("home-folders");
+  open_folder(folder);
+  save("folder");
+  close_folder();
+  go(FREEFORM);
+  save("board-tools");
+  board.weight=1;
+  for(int k=0;k<7;k++) {
+    board.color=k<2 ? 1:k<5?5:2;
+    for (int j=0;j<=160;j++) {
+      double t=j/160.;
+      double y=360 + 29*k+sin(t*8+.17*k)*54 - sin(t*4-.15*k)*38;
+      board_point(130+765*t,y,!j);
+    }
+    finish_stroke(false);
+  }
+  board.color=3;
+  board.weight=2;
+  for(int j=0;j<=120;j++) {
+    double a=2*M_PI*j/120.;
+    board_point(628+56*cos(a),227+56*sin(a),!j);
+  }
+  finish_stroke(false);
+  save("board-art");
+  action(PEN_EXPAND);
+  save("board-wide");
+  go(HOME);
   discard(&cam.last);
   puts("PASS guide captures with sample data");
   return 0;

@@ -59,6 +59,32 @@ static void select_card(int id) {
   assert(page == id);
   move(FROM_SWITCHER);
 }
+static void glide(int direction) {
+  // Drive the same movement and release curve used by the compositor.
+  assert(page == SWITCHER && task_pages()==2);
+  int64_t start=ms();
+  int old=tasks.first;
+  press_x = W*(direction>0?.83:.17);
+  press_y=H*.5;
+  begin_task(press_x,-1,start);
+  double x=press_x;
+  for(int k=1;k<=23;k++) {
+    double u=k/23.;
+    x=press_x-direction*W*.65*u*u;
+    drag_task(x,press_y,start+16*k);
+    draw(picture);
+    send_frames(1);
+  }
+  release_task(x,press_y,-1,false);
+  assert(tasks.coast);
+  for (int k=1;tasks.coast && k<=32;k++) {
+    advance_tasks(tasks.coast+(k*1000+30)/60);
+    draw(picture);
+    send_frames(1);
+  }
+  assert(!tasks.coast && old!=tasks.first);
+  send_frames(34);
+}
 int main(void) {
   char scratch[] = "./motion-preview-XXXXXX";
   config = mkdtemp(scratch);
@@ -87,6 +113,12 @@ int main(void) {
   strcpy(notes[1], "Reading list\nShort stories and cookbooks");
   picture = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);
   out = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H + 40);
+  still(FREEFORM);
+  still(GAMES);
+  still(STORE);
+  still(TIPS);
+  still(TASKS);
+  still(REMINDERS);
   still(CLOCK);
   still(CALENDAR);
   still(CALC);
@@ -95,7 +127,9 @@ int main(void) {
   still(SHORTCUTS);
   send_frames(42);
   overview();
-  send_frames(65);
+  send_frames(38);
+  glide(1);
+  glide(-1);
   select_card(CALC);
   send_frames(40);
   overview();

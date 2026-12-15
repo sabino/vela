@@ -1,6 +1,6 @@
 # Touch SDK
 
-Vela includes a local Lua 5.4 runner for personal apps. Each app is a UTF-8 source file with an icon, a drawing function, a tap handler and tests. The runner links GTK 3 and Cairo, so the iPad needs neither a compiler nor a browser to create this kind of app. It redraws after an input or resize and uses the entire work area. Press Home to leave, or swipe its card up in the App Switcher to close it. The Store uses the separate [reviewed native module SDK](../README.md).
+Vela includes a local Lua 5.4 runner for personal apps. Each app is a UTF-8 source file with an icon, a drawing function, an input handler and tests. The runner links GTK 3 and Cairo, so the iPad needs neither a compiler nor a browser to create this kind of app. It redraws after an input or resize and uses the entire work area. Press Home to leave, or swipe its card up in the App Switcher to close it. The Store uses the separate [reviewed native module SDK](../README.md).
 
 ## First app
 
@@ -83,13 +83,16 @@ Draw the button in the same rectangle and exercise response with sample data in 
 | title | A short string of up to 24 printable characters and 63 UTF-8 bytes |
 | icon() | Draw an 80 × 80 square. Vela rounds the corners. |
 | draw(w,h) | Draw the current content area, below the native title bar. |
-| tap(x,y,w,h) | Handle a release. Coordinates are relative to the content area. |
+| tap(x,y,w,h) | Handle a single release when the app has no touch handler. Coordinates are relative to the content area. |
+| touch(phase,id,x,y,w,h) | Receive up to ten contacts. Phases are `begin`, `move`, `end` and `cancel`. Each finger keeps an ID from 1 through 10. A mouse uses ID 0. |
 | test() | Exercise real app logic with assert. Check, create, update and install run this after both render passes. |
 | rect(x,y,w,h,r,color) | Fill a rounded rectangle. |
 | circle(x,y,r,color) | Fill a circle. |
 | line(x1,y1,x2,y2,width,color) | Draw a line with round caps. |
 | text(label,x,y,size,color,weight) | Center a label at the point. The optional weight defaults to 500. |
 | save(value) | Persist a UTF-8 string up to 16 KiB. The next launch receives it in state. Saves are disabled during checks. |
+
+Choose one input handler. If both are defined, the runner uses `touch`. Track contacts by ID and drop them on end or cancel. An ID can be reused as soon as that finger lifts. Start network requests only from a tap or an end event. GTK combines redraws between display frames. See [Fingertips](fingertips.lua) for an example that supports multiple simultaneous fingers.
 
 Use 0xRRGGBB colors. Layouts should adapt to available space. The two render passes use 1024 × 670 and 768 × 926. Keep hit targets at least 48 pixels wide. The runtime limits Lua source to 256 KiB, the Lua heap to 8 MiB, and each callback to 1.5 million VM instructions and 4096 drawing operations. Lua can use the bounded HTTP and status helpers above. It has no direct file, process, package, debug or dynamic-loading APIs. The drawing API has no continuous update timer.
 

@@ -9,7 +9,7 @@ mkdir -p "$dst/bin" "$dst/libexec/cascadia-osd" "$dst/share/cascadia-mini" "$dst
 cp integration/install integration/restore integration/AGENTS-template "$D"
 mkdir -p "$D/files/etc/codex/skills" "$dst/share/vela"
 cp -R "$root"/skills/vela-* "$D/files/etc/codex/skills/"
-cp "$root/sdk/touch/counter.lua" "$root/sdk/touch/week.lua" "$root/sdk/touch/vitals.lua" "$dst/share/vela/"
+cp "$root/sdk/touch/counter.lua" "$root/sdk/touch/week.lua" "$root/sdk/touch/vitals.lua" "$root/sdk/touch/fingertips.lua" "$dst/share/vela/"
 cp "$B/arm/vela-app" integration/vela-open integration/vela-control "$dst/bin/"
 cp "$B/arm/vela-codex-ram" "$dst/libexec/"
 if [ -x "$B/arm/vela-opaline" ]; then
@@ -53,6 +53,14 @@ if [ -f "$B/arm/codex" ]; then
     cp port/armv7.patch port/PORT-NOTICE "$dst/share/cascadia-mini/licenses/"
 fi
 cp -R integration/browser "$dst/share/vela/"
+if [ -x "$B/arm/vela-lite" ]; then
+    for item in COPYING SearchEngines start.html night.html light.css night.css;do
+        test -s "$B/arm/lite/$item"
+    done
+    cp "$B/arm/vela-lite" "$dst/bin/"
+    cp -R "$B/arm/lite" "$dst/share/vela/"
+    cp "$root/lite/vela-lite.desktop" "$dst/share/applications/"
+fi
 for s in 'home|Home|user-home' 'controls|Control Center|preferences-system' 'notes|Notes|accessories-text-editor' 'calculator|Calculator|accessories-calculator' 'clock|Clock|preferences-system-time' 'calendar|Calendar|x-office-calendar' 'store|App Store|system-software-install' 'codex|Codex|utilities-terminal' 'library|App Library|view-grid' \
     'camera|Camera|camera-photo' 'photos|Photos|folder-pictures' 'magnifier|Magnifier|zoom-in' \
     'contacts|Contacts|address-book-new' 'reminders|Reminders|view-list' 'journal|Journal|accessories-text-editor' \

@@ -76,28 +76,47 @@ bool run(Mini *a, int id, double px, double py) {
 #elif APP == 1
 struct point {
   float x, y;
-  int color, stroke;
+  uint16_t stroke;
+  uint8_t color, slot;
 };
 static struct point p[10000];
-static int n, pen, stroke;
+static int n, pen;
+static uint16_t drawing[VELA_CONTACTS];
 bool run(Mini *a, int id, double px, double py) {
   static const unsigned c[] = {0x1b2840, 0x1761ff, 0x08b17b,
                                0xffa722, 0xf63551, 0x9221c3};
   if (id >= 920 && id <= 925)
     pen = id - 920;
   if (id == 927 && n) {
-    int last = p[n - 1].stroke;
-    while (n && p[n - 1].stroke == last)
-      n--;
+    // Starts are numbered by first sample. Parallel strokes can interleave,
+    // so remove every point of the most recently started stroke.
+    int last = 0, keep = 0;
+    for (int i = 0; i < n; i++)
+      if (p[i].stroke > last)
+        last = p[i].stroke;
+    for (int i = 0; i < n; i++)
+      if (p[i].stroke != last)
+        p[keep++] = p[i];
+    n = keep;
+    for (int i = 0; i < VELA_CONTACTS; i++)
+      if (drawing[i] == last)
+        drawing[i] = 0;
   }
-  if (id == 928)
+  if (id == 928) {
     n = 0;
+    memset(drawing, 0, sizeof drawing);
+  }
   double w = a->w - 80, h = a->h - 220;
-  if (id == TOUCH)
-    stroke++;
-  if ((id == TOUCH || id == MOVE) && px >= 40 && px <= 40 + w && py >= 97 &&
-      py <= 97 + h && n < 10000) {
-    p[n++] = (struct point){(px - 40) / w, (py - 97) / h, pen, stroke};
+  int slot = vela_contact_slot(id);
+  id = vela_contact_phase(id);
+  if (id == RELEASE)
+    drawing[slot] = 0;
+  if (slot >= 0 && (id == TOUCH || id == MOVE) && px >= 40 && px <= 40 + w &&
+      py >= 97 && py <= 97 + h && n < 10000) {
+    if (id == TOUCH || !drawing[slot])
+      drawing[slot] = n + 1;
+    p[n++] =
+        (struct point){(px - 40) / w, (py - 97) / h, drawing[slot], pen, slot};
     if (n == 10000)
       a->msg("Sketch is full. Undo a stroke to continue.");
   }
@@ -105,13 +124,16 @@ bool run(Mini *a, int id, double px, double py) {
     return false;
   a->box(32, 89, w + 16, h + 16, 18, WHITE, 1);
   a->hit(TOUCH, 40, 97, w, h);
+  int tail[VELA_CONTACTS] = {0};
   for (int i = 0; i < n; i++) {
     double x = 40 + p[i].x * w, y = 97 + p[i].y * h;
-    if (!i || p[i].stroke != p[i - 1].stroke)
+    int prev = tail[p[i].slot] - 1;
+    if (prev < 0 || p[i].stroke != p[prev].stroke)
       a->dot(x, y, 2.5, c[p[i].color], 1);
     else
-      a->line(40 + p[i - 1].x * w, 97 + p[i - 1].y * h, x, y, 5, c[p[i].color],
+      a->line(40 + p[prev].x * w, 97 + p[prev].y * h, x, y, 5, c[p[i].color],
               1);
+    tail[p[i].slot] = i + 1;
   }
   for (int i = 0; i < 6; i++) {
     int x = 60 + 56 * i, y = a->h - 69;

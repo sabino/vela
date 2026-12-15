@@ -119,7 +119,7 @@ static struct media_file captured_item(struct media_save *s) {
   return f;
 }
 static void remember_shot(struct media_save *s, cairo_surface_t *image, int r,
-                          bool flip, int zoom) {
+                          bool flip, double zoom) {
   check_library_root();
   if (image)
     memory_poster(s, image, r, flip, zoom);
@@ -285,6 +285,8 @@ static void complete_picture(struct photo_work *q) {
       if (!photos.playing) {
         discard(&photos.image);
         photos.image = g_steal_pointer(&q->decoded);
+        clamp_photo();
+        media_frame = true;
       }
       if (photos.image) {
         photos.pixels_w = cairo_image_surface_get_width(photos.image);
@@ -405,13 +407,16 @@ static void open_picture(int index) {
   ++photos.epoch;
   release_photos();
   photos.index = index;
-  photos.zoom = photos.info = photos.playing = photos.loading = false;
+  photos.zoom = 1;
+  photos.pan_x = photos.pan_y = 0;
+  photos.info = photos.playing = photos.loading = false;
   photos.immersive = false;
   photos.open_latest = false;
   photos.turn = photos.frame = 0;
   photos.opening = true;
   photos.pixels_w = photos.pixels_h = 0;
   photos.image = thumbnail_for(photos.files + index);
+  media_frame = photos.image != NULL;
   if (inline_library())
     load_picture(LOOKUP_FULL, index);
   dirty = true;

@@ -145,6 +145,16 @@ if [ ! -L "/$fallback" ]; then
         fi
     fi
 fi
+# Preserve installation state when a pinned local module changes. Replace
+# only the previous stock copy and include it in the ordinary rollback.
+sketch=etc/cascadia/mini-apps/sketch
+stock=usr/local/share/cascadia-mini/sketch.pkg
+if [ -f "files/$stock" ] && [ -f "/$sketch" ] && [ ! -L "/$sketch" ] &&
+   [ ! -L /etc/cascadia/mini-apps ] && [ ! -L /etc/cascadia ] &&
+   [ -f "/$stock" ] && cmp -s "/$sketch" "/$stock" &&
+   ! cmp -s "/$sketch" "files/$stock"; then
+    put "files/$stock" "$sketch" 600
+fi
 (cd files && find . -type f | sort) > "$work/sources"
 while IFS= read -r rel; do
     case "$rel" in

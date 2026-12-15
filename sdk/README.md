@@ -1,5 +1,7 @@
 # Vela SDK 1
 
+Personal Lua apps can use the [touch API](touch/README.md) for up to ten independent contacts. The checksum-pinned Sketch module demonstrates the native C path. In its drawing region, call `vela_contact_slot(event)` and check for a nonnegative result. Slots run from 0 through 9. Use `vela_contact_phase(event)` to get `TOUCH`, `MOVE` or `RELEASE`. Keep a separate stroke per slot. Slot zero preserves the original event codes. The size and calling convention of `Mini` are unchanged.
+
 Run the following from the root of the SDK archive or repository as a regular Linux user.
 
 ```sh
