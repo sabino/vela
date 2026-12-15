@@ -32,7 +32,13 @@ export CFLAGS="${CFLAGS:-} -fcommon"
 pkg-config --exists gtk+-3.0 gdk-wayland-3.0 fontconfig libcurl openssl expat libwebp libpng wayland-client
 libs=(libnslog libwapcaplet libparserutils libcss libhubbub libdom libnsbmp libnsgif libnsutils libutf8proc libnspsl libsvgtiny)
 for lib in buildsystem "${libs[@]}"; do
-    make -C "$lib" -j1 install BUILD="$BUILD" HOST="$HOST" PREFIX="$prefix" \
+    # The HTML entity tree otherwise depends on Perl's randomized key order.
+    # Scope the seed to this one build tool. The browser gets no such setting.
+    tool=()
+    if [[ "$lib" = libhubbub ]]; then
+        tool=(env PERL_HASH_SEED=0 PERL_PERTURB_KEYS=0)
+    fi
+    "${tool[@]}" make -C "$lib" -j1 install BUILD="$BUILD" HOST="$HOST" PREFIX="$prefix" \
         WARNFLAGS='-Wall -W -Wno-error' Q=@ DESTDIR=
 done
 compiler=${LITE_CC:-cc}

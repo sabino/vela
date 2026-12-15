@@ -137,6 +137,8 @@ edits[layout] = page[:a] + section + page[z:]
 # checkout path. All upstream source notice and licence pages stay in place.
 stamp = base.parents[1] / "tools" / "git-testament.pl"
 script = stamp.read_text()
+script = script.replace("= localtime();",
+    "= defined($ENV{SOURCE_DATE_EPOCH}) ? gmtime($ENV{SOURCE_DATE_EPOCH}) : localtime();")
 a = script.index('$testament .= "#define USERNAME')
 z = script.index('$testament .= "#define WT_COMPILEDATE', a)
 edits[stamp] = script[:a] + r"""$testament .= "#define USERNAME \"Vela\"\n";

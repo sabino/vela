@@ -37,7 +37,7 @@ The runner sets <code>ui.dark</code> at launch. The title must be the same in bo
 | ui.check(cx,cy,on,color) | A round checkmark with optional accent |
 | ui.segment(labels,selected,x,y,w,h) | Up to eight choices, indexed from one |
 
-Controls draw in the callback’s own budget. Handle the same regions in tap and test them in both orientations. A complete check and install run the source in fresh VMs in both themes.
+Controls draw in the callback’s own budget. Handle the same regions in the input callback and test them in both orientations. A complete check and install run the source in fresh VMs in both themes.
 
 ## Read the iPad and connect to a service
 
@@ -55,7 +55,7 @@ Controls draw in the callback’s own budget. Handle the same regions in tap and
 | response(tag, status, body, err) | The app defines this callback. Status 0 means a connection or data error. Check for a successful HTTP status before parsing. An automatic redraw follows. |
 | json.encode(value), json.decode(text) | Return a result or nil plus an error. Arrays start at 1, json.array() makes an empty array and json.null represents null. Tables with string keys become objects. Limit nested data to 16 levels and 4,096 values. |
 
-Only a live tap can start a request. It returns true when queued, or nil and a reason immediately. One request can be outstanding per app. URLs are limited to 2,048 bytes, optional tags to 64 bytes, and request and response bodies to 64 KiB each. Connections have a three-second deadline and transfers an eight-second total limit. HTTPS checks certificates. Plain HTTP is available for local equipment. It exposes traffic to the network. Credentials in URLs and automatic redirects are disabled. Show the destination and what will be shared before sending. Never embed tokens in a project.
+Only a live tap or the end of a touch can start a request. It returns true when queued, or nil and a reason immediately. One request can be outstanding per app. URLs are limited to 2,048 bytes, optional tags to 64 bytes, and request and response bodies to 64 KiB each. Connections have a three-second deadline and transfers an eight-second total limit. HTTPS checks certificates. Plain HTTP is available for local equipment. It exposes traffic to the network. Credentials in URLs and automatic redirects are disabled. Show the destination and what will be shared before sending. Never embed tokens in a project.
 
 For a sensor on your own network, set the endpoint to its actual address. Keep the last useful reading visible on errors. A minimal pair of handlers looks like this.
 

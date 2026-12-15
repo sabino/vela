@@ -132,6 +132,9 @@ static void map_canvas(GtkWidget *canvas, gpointer unused) {
   // GTK may otherwise drop updates from one contact when two fingers
   // move within one display interval. Drawing is still frame-coalesced.
   GdkWindow *surface = gtk_widget_get_window(canvas);
+  GdkWindow *top = gtk_widget_get_window(gtk_widget_get_toplevel(canvas));
+  if (top && accepts_touch)
+    gdk_window_set_event_compression(top, FALSE);
   if (surface && accepts_touch)
     gdk_window_set_event_compression(surface, FALSE);
 }

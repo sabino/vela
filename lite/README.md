@@ -18,7 +18,7 @@ Run this on a Linux build machine with a C compiler, GNU make, pkg-config, Pytho
 lite/build.sh devices/a5/build/mini/arm
 ```
 
-The optional second argument is a local `netsurf-all-3.11.tar.gz` archive. The script verifies the SHA-512 from Alpine's 3.24 packaging, applies the Vela changes in a fresh directory and builds the browser and its libraries. A native build targets the build machine. For a cross build put the target compiler named `$HOST-gcc` on PATH, set `HOST`, `LITE_CC`, `AR`, `RANLIB`, `STRIP` and configure pkg-config for the target libraries. Keep the native compiler available as `cc` for build tools. The release uses ARMv7 hard float, Cortex-A9, NEON and position-independent code. Do not ship an x86 build to the iPad.
+The optional second argument is a local `netsurf-all-3.11.tar.gz` archive. The script verifies the SHA-512 from Alpine's 3.24 packaging, applies the Vela changes in a fresh directory and builds the browser and its libraries. A native build targets the build machine. For a cross build put the target compiler named `$HOST-gcc` on PATH, set `HOST`, `LITE_CC`, `AR`, `RANLIB`, `STRIP` and configure pkg-config for the target libraries. Keep the native compiler available as `cc` for build tools. The release uses ARMv7 hard float, Cortex-A9, NEON and position-independent code. Set `SOURCE_DATE_EPOCH` to a UTC timestamp in seconds to fix the build date. The release date for 1.7.0 is 15 December 2026. The HTML entity generator uses a fixed order during compilation. Do not ship an x86 build to the iPad.
 
 For the Clang cross build, `scripts/ci-arm.sh` sets up an Alpine development tree. After that setup, use the same `ARM_SYSROOT` and run the following command with Clang, LLD and LLVM tools on the host.
 

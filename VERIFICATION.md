@@ -1,3 +1,44 @@
+# Vela 1.7.0 on the P105
+
+The original Wi-Fi mini ran the 1.7 desktop on its existing 8 GiB Linux installation and accelerated kernel. The touchscreen reports ten contacts. The repeatable input checks below injected Linux touch events on the iPad through a temporary virtual touchscreen. They test input handling, rendering and the running compositor. Physical finger feel and palm rejection still need human evaluation.
+
+## Gestures on the tablet
+
+* Home grouped Notes and Calculator as Productivity. Moving Notes out dissolved the folder. All 49 existing entries returned to their original cells. The three newly recorded apps included YouTube and Web Lite. No duplicate appeared.
+* Double Home and a slow upward swipe both opened recents. A single press returned to the same reader. Flicking its card up closed just that window. The existing minimized player remained open.
+* Full-screen Freeform stored 850 samples from ten simultaneous strokes. Undo removed the strokes independently, returning the fixture to an empty board. The Lua runner showed one, four and ten active contacts and released all markers.
+* Photos opened a generated 1024 × 768 test pattern. Its central marker measured 64 pixels at fit, 126 inside a nominal 2× crop and 158 after double-tap. A one-finger pan moved it 140 pixels. Pinching inward restored 64 pixels and the original center. Removing the fixture left the existing library entries and metadata unchanged.
+* Both camera devices connected and responded to pinch zoom. The check counted the selected control on the iPad, closed both devices and verified that the gallery was unchanged. It did not save or transfer sensor images. The synthetic encoder tests cover quarter-turn rotation and fractional crop with a reusable output surface.
+
+## Motion on the physical display
+
+The timing command samples Wayland callbacks from the actual launcher. The test performed four horizontal Home gestures and six horizontal gestures in recents after opening nine native views. The overview held recent previews and one minimized external video app. The first sideways drag previously had a 63.2 ms gap. Warming the neighboring column during entry brought the largest gap in the first drag down to 24.0 ms in the repeat.
+
+| Phase | Samples | Median interval | 90th percentile |
+| --- | ---: | ---: | ---: |
+| Home drag | 107 | 21.8 ms | 22.6 ms |
+| Home release | 37 | 22.1 ms | 22.5 ms |
+| Recents drag | 174 | 21.9 ms | 22.5 ms |
+| Recents release | 68 | 22.1 ms | 22.5 ms |
+
+Launcher proportional memory was 19.6 MiB on Home, 25.0 MiB in the preview grid and 22.2 MiB after returning to Home with the previews retained. The timing sampler runs only when requested. Four-finger navigation, horizontal scrolling in both directions and return to the previous app were also exercised through the display server.
+
+Sketch drew ten separate lines and restored the empty canvas after ten Undo operations. The GTK app runner test checked all ten marker positions after moving them simultaneously, then verified release. Both camera indicators changed before the fingers lifted.
+
+## Web Lite
+
+The GTK reader uses the NetSurf 3.11 engine with JavaScript disabled at build time. A generated page of colored article blocks allowed the same on-device test to compare proportional set size across the browser account's processes. These figures include the image helpers. They exclude compositor allocations, driver memory and shared buffers mapped only by other processes.
+
+| ARMv7 client | Approximate PSS with the fixture |
+| --- | ---: |
+| Stock NetSurf GTK | 36.5 MiB |
+| Vela’s WebKitGTK preview | 92.8 MiB |
+| Web Lite | 33 MiB |
+
+Public HTTPS checks included an example document, a news listing, a Wikipedia article and the Vela guide. Page content matters. The illustrated article reached approximately 65 MiB. Web Lite was able to return to the same window through Home and to use Vela's touch keyboard. The tests found and fixed a blank-page case involving vertical auto margins. Generated layout checks cover automatic horizontal and vertical margins.
+
+In the original GTK implementation a news listing took roughly 120 ms between redraws while dragging. Using temporary Wayland surfaces brought the median interval between submitted scroll updates to about 17 ms on the same listing. Four controlled drags reproduced the exact same colored boundaries on hold and after release. These figures describe client updates on one tablet. Display refresh and frame presentation can differ. Long or complex pages can still pause during layout. Use LibreWolf for web applications, video and sites requiring JavaScript.
+
 # Vela 1.6.0 on the P105
 
 These checks used one 32 GB Wi-Fi iPad mini 1, iOS 9.3.5 build 13G36 and its existing 8 GiB Cascadia Linux installation. The public desktop package contains no kernel, firmware, boot image or account. The [optional iOS manager](ios-storage/) and [media driver sources](kernel/BUILD.md) are separate.
