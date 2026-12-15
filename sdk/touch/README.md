@@ -39,6 +39,42 @@ The runner sets <code>ui.dark</code> at launch. The title must be the same in bo
 
 Controls draw in the callback’s own budget. Handle the same regions in the input callback and test them in both orientations. A complete check and install run the source in fresh VMs in both themes.
 
+## Scrolling, selection and editing
+
+Run the included [Field Notes example](components.lua) in a fresh project as codexmini. The notebook in this example saves to the project’s private state.
+
+    cd /home/mini/Projects
+    vela-app example components > fieldnotes.lua
+    vela-app check fieldnotes
+    vela-app install fieldnotes
+
+Use a stable, unique `id` and integer `x`, `y`, `width` and `height` inside `draw(w,h)`. Touches claimed by a control do not also trigger `tap` or `touch`. Keep the normal input handler for the rest of the screen. A control must be at least 44 points wide and tall. Keep up to five controls within the visible screen and leave room for the keyboard at compact heights. A control that leaves the layout gives up its cache.
+
+```lua
+local current, note = 1, state
+local function choose(index) current = index end
+local function cell(index,x,y,width,height)
+  local color = index == current and ui.accent or ui.label
+  text("Entry " .. index,x+18,y+height/2,17,color,550,"left",width-36)
+end
+function draw(w,h)
+  rect(0,0,w,h,0,ui.background)
+  local side=math.floor(w*.36)
+  ui.list{id="entries",x=12,y=28,width=side-20,height=h-56,
+    count=50000,rowHeight=56,revision=current,
+    displayCell=cell,didSelect=choose}
+  ui.textView{id="notebook",x=side+6,y=28,width=w-side-18,height=h-56,
+    text=note,fontSize=19,didChange=function(value) note=value;save(value) end}
+end
+function tap() end
+```
+
+* `ui.list` draws reusable rows. Set `columns` to build a grid. Use one-based item indexes, 44–512 point rows and up to 12 columns, with at least 44 points per column. Only visible rows and a bounded number of nearby rows stay in memory. Keep `displayCell` pure. The layout gives it the cell bounds in the current drawing surface. The y coordinate can start at zero for a cached row. Update the integer `revision` when row content or styling changes.
+* `didSelect(index)` runs on an intentional release. A touch on a moving list stops it. Dragging, cancelling or touching to stop never opens a row. The delegate has the same network permissions as a tap. A list accepts 0–1,000,000 records subject to the visible row memory budget. No Lua table of empty records is needed.
+* `ui.textView` lays out UTF-8 with a 12–42 point `fontSize`. Omit `didChange` for a selectable, read-only passage up to 16 KiB. Provide `didChange(text)` to edit up to 4 KiB. Update the value you pass back. The system keyboard follows focus and supports Undo, Redo and Paste. Double-tap to select a word. Hold and slide to position the cursor. Drag a handle near the edge to scroll. Use a native password field for secrets.
+* Both controls return their vertical offset in points. `background`, `color` and `accent` are RGB integers. The runner reads appearance and reduced motion at launch. `ui.reduceMotion` is true in Reduce Motion or Low Power Mode. A per-view `reduceMotion=true` also disables momentum.
+* `text(value,x,y,size,color,weight,alignment,maxWidth)` accepts optional `"left"`, `"center"` or `"right"` alignment and an ellipsis width. `polygon({x1,y1,x2,y2,x3,y3},color)` fills a closed outline of 3–128 points. Cell drawing shares the normal frame budget.
+
 ## Read the iPad and connect to a service
 
 [Vitals](vitals.lua) is a complete example. Its device readings stay on the iPad. Tapping **Check for Updates** requests a small version file from sabino.pro. For a fresh personal copy, run these commands in Projects as codexmini.

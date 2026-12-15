@@ -17,3 +17,23 @@ The first test counts three taps. The preview then demonstrates a reset. Look fo
 The build needs Bash, Zig or an ARM compiler, and GNU binutils. The local player needs a C compiler, pkg-config, Wayland scanner and protocols, plus development files for Wayland client, Pango, Cairo, Fontconfig, GLib, xkbcommon, libcurl, libjpeg-turbo and json-c. Use VELA_DARK=1 for a dark noninteractive preview. The starter uses the appearance-aware VELA_LABEL, VELA_CARD, VELA_ACCENT, VELA_BACKGROUND, VELA_GREEN and VELA_SECONDARY colors. The player runs native code as your own user. Only load trusted code.
 
 See [the SDK guide](https://sabino.pro/vela/sdk.html) for the C API, touch targets and review process. The store permits only reviewed modules pinned into a desktop release. This archive includes the player sources, C ABI, six sample apps, Inter and its license. It does not include an OS installer or private credentials.
+
+## VelaKit controls
+
+Include [VelaKit.h](VelaKit.h) in a C or Objective-C host with Cairo and Pango. The headers share the shell’s scroll recognizer, reusable rows, hit testing, cursor positions, selection shapes and menus. The module ABI stays at version 1. Lua projects use [ui.list and ui.textView](touch/README.md#scrolling-selection-and-editing) and need no compiler on the iPad.
+
+* Zero-initialize a `VelaCollectionView`. Call `vela_collection_reload` with bounds, count, column count and row height, a data source and a content revision. Native indexes start at zero. Draw cells using the provided Cairo context and bounds. Retain the data source until disposal.
+* Pass monotonic millisecond samples to `vela_collection_begin`, `vela_collection_move` and `vela_collection_end`. During coasting advance `view.scroll` from the display callback with `vela_scroll_advance`. Stop scheduling frames when `view.scroll.coast` clears. Draw with `vela_collection_draw`. Release pixels with `vela_collection_dispose`.
+* `VelaTextLayout` borrows the actual Pango layout, its drawing origin and the viewport. Keep the layout alive. Pass input to `vela_text_begin`, `vela_text_move` and `vela_text_lift`. At the pending deadline call `vela_text_hold`. Pass cancelled gestures to `vela_text_cancel`. The offsets given by `vela_text_start` and `vela_text_end` are UTF-8 bytes. The host owns editing, clipboard access and storage.
+* For long passages, build a `VelaTextLines` index after reflow and paint the visible lines with `vela_text_lines_draw`. Clear the table with `vela_text_lines_clear` on disposal. Supply GPU primitives through `vela_text_decorate`, or use `vela_text_shape`, `vela_text_paint_menu` and `vela_text_paint_loupe` with Cairo.
+
+### Objective-C example
+
+[The executable example](../tests/components.m) binds a data source and a delegate, then selects an item, scrolls through a collection of 50,000 entries and stops it with a tap. The caller owns the binding and both delegates. Use a Linux development machine with Clang, the GNU Objective-C runtime and Cairo and Pango development files.
+
+```sh
+clang tests/components.m -o components $(pkg-config --cflags --libs pangocairo) -l:libobjc.so.4 -lm
+./components
+```
+
+The tablet uses the same controls through C and Lua. The desktop installer adds no Objective-C runtime to the iPad.

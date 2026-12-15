@@ -1,3 +1,44 @@
+# Vela 1.8.0 on the P105
+
+The release work ran on the original Wi-Fi iPad mini, on the same 8 GiB Cascadia Linux installation, with labwc and the PowerVR SGX543MP2 render node open. Navigation tests used a temporary Linux multi-touch input device on the running iPad. It routes contacts through the kernel, libinput, the compositor and Vela. It cannot judge fingertip comfort or how glass friction feels.
+
+## Scrolling
+
+The timing probe collects Wayland frame callback times in memory. It stores no text, screenshots or input coordinates. The measurements below are ranges of the median spacing on repeated portrait swipes. A smaller interval means more frequent display callbacks. The measurement includes the compositor, so it is not a panel refresh-rate measurement.
+
+| View | Earlier interval | Drag with shared controls | After release |
+| --- | --- | --- | --- |
+| App Store | No paced callback or glide | 20.5–20.8 ms | 20.4–21.3 ms |
+| World Clock | 37.2–38.9 ms | 20.4–21.3 ms | 20.4 ms |
+| App Library | 187.8–205.1 ms | 20.4–21.5 ms | 20.4–21.3 ms |
+| Notes with the keyboard open | 28.0–29.3 ms | 20.6–21.3 ms | 21.3 ms |
+| Task Manager | 33.3–34.1 ms | 21.5–21.6 ms | 20.5–20.9 ms |
+| Settings → Services | 29.8–29.9 ms | 20.7–21.5 ms | 21.3 ms |
+| Settings → Apps | 21.2–21.3 ms | 20.6–21.0 ms | 21.3 ms |
+
+The Store, Clock and Library checks started at the top, swiped in both directions and added a faster flick. The indicator moved on all nine trials. In a separate six-swipe pass, the interval from the final drag callback to the first glide callback was 20.0–21.5 ms. A fast reverse Library swipe on an earlier build included one 41.4 ms interval. The later repeat had no intervals above 40 ms. Results vary with concurrent work and cold caches. Long Notes trials used generated multi-line text. The initial Notes comparison already had shared input and still rasterized the entire passage.
+
+Task Manager and Services first built their row cache on drag. That produced good steady motion and a slow start. The current renderer prepares visible rows when it first draws the view and drops them on exit or under memory pressure. In two trials, the first Task Manager callback arrived in 25.6 and 27.9 ms, down from 161.6 and 137.5 ms in that intermediate build. The corresponding Services readings fell from 118.3 and 105.4 to 30.0 and 28.6 ms. These timings are from the frame probe start immediately before synthetic input, not a glass-to-display latency measurement. The Apps pane already used cached rows in the earlier comparison.
+
+## Editing
+
+* In a temporary note on the tablet, hold and drag produced 34 magnifier callbacks, with typical moving intervals of about 21 ms. The check counted cursor and handle pixels on the device. Double-tapping selected a word. Dragging a handle extended the selection. Typing replaced it and Undo restored the reference pixels. The stored notes were unchanged.
+* The shell test exercises composed and decomposed accents, cursor movement, wrapped selections, long-press timing, scrolling while extending a selection, gesture interruption and selecting in Codex. It compares cached text with a single full layout, including a crossing at a strip boundary. Repeat from the desktop check scripts or the ARM workflow.
+* This release adds a shared implementation in the Vela shell and apps using its controls. External GTK, SDL and browser windows retain their own text and scrolling implementations. The tablet’s software keyboard is available to external apps. Password fields never enter the Vela text-selection registry.
+
+* In Search, entering a short query, hiding the keyboard and tapping the field restored the keyboard with the query intact. Both the tap path and the action path are covered. A local mock clipboard verified accented Cut and Paste, Undo, Redo and cancellation of an outstanding paste after moving the caret.
+* The keyboard sends only a fixed editing mode alongside the project title in the window metadata. The field value stays out of that channel. The SDK exposes no direct clipboard-read function to Lua.
+
+## App development
+
+The C and Lua tests request 50,000 items, verify a bounded row cache, select a visible row, interrupt a glide and verify that the stopping touch did not open another row. The native Objective-C test exercises both delegate callbacks with the same C control on the development host. The ARM package uses C and Lua without shipping an Objective-C runtime.
+
+The Field Notes sample also ran on the real Wayland seat as the project account. A flick moved the list after lift and left the detail unchanged. A new tap changed the entry. The text menu and lens reacted to synthetic touch input. The keyboard opened, entered a character, dismissed, reopened and entered another. The sample used about 18 MiB of proportional memory on this P105. The temporary project, state and input device were removed after the check. No account inference was needed.
+
+## Installed size
+
+Relative to the previous tablet installation, the launcher, Lua runner, builder instructions and Field Notes example together add about 70 KiB of file contents. Temporary rows and GPU textures consume additional RAM while a view is active. The launcher uses the existing graphics stack. It adds no background service, parallel account or second Codex runtime. The release keeps the compact, full and desktop-only installation choices.
+
 # Vela 1.7.0 on the P105
 
 The original Wi-Fi mini ran the 1.7 desktop on its existing 8 GiB Linux installation and accelerated kernel. The touchscreen reports ten contacts. The repeatable input checks below injected Linux touch events on the iPad through a temporary virtual touchscreen. They test input handling, rendering and the running compositor. Physical finger feel and palm rejection still need human evaluation.

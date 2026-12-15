@@ -34,6 +34,33 @@ static void shot(int id, const char *file) {
   go(id);
   save(file);
 }
+static void capture_text_controls(void) {
+  action(NAME);
+  assert(edit == NOTES);
+  g_strlcpy(input,
+    "Sunday plans\n\n"
+    "Meet at the station at eight, then walk to the café by the harbour.\n"
+    "Pack a picnic and bring the blue notebook.\n"
+    "Take the coastal path back through the pines.",sizeof input);
+  note.cursor=0;
+  cairo_surface_t *view=cairo_image_surface_create(CAIRO_FORMAT_RGB24,W,H);
+  draw(view);
+  cairo_surface_destroy(view);
+  VelaTextPosition p=vela_text_position(&text_current()->l,
+                          (int)(strstr(input,"café")-input)+2,false);
+  double x=p.x,y=p.y+p.height*.5;
+  begin(x,y);
+  text_tick(selection.view.due);
+  assert(selection.view.magnifying);
+  save("text-loupe");
+  end(x,y,false);
+  for(int i=0;i<2;i++){begin(x,y);end(x,y,false);}
+  assert(selection.view.menu && selection.view.anchor!=selection.view.caret);
+  dark=true;
+  save("text-word");
+  dark=false;
+  cancel_edit();
+}
 static void sample_time(void) {
   tm = (struct tm){
       .tm_year = 126, .tm_mon = 11, .tm_mday = 14, .tm_hour = 9, .tm_min = 41};
@@ -118,6 +145,7 @@ int main(void) {
   action(FINISH_EDIT);
   shot(LIBRARY, "library");
   shot(NOTES, "notes");
+  capture_text_controls();
   shot(CALENDAR, "calendar");
   shot(CLOCK, "clock");
   action(COUNTDOWN_TAB);

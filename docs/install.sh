@@ -4,13 +4,13 @@ set -eu
 umask 077
 check=
 name=vela-armv7.tar.gz
-sha=ea764441634419ae528396252f05008c48e8d44f12aae32028ac5146466c0df8
+sha=80bce953e03090db416688b904d15667923de160827804197963a579576956f8
 stage=/root
 for arg in "$@"; do
     case "$arg" in
         --check) check=--check ;;
-        --upgrade) test "$stage" = /root; name=vela-upgrade-armv7.tar.gz; sha=8f02bc5e17e95af1c708915bde640ebac2d2f651349f2b06e56960aeca33482c; stage=/tmp ;;
-        --compact) test "$stage" = /root; name=vela-compact-armv7.tar.gz; sha=545856cd9a1c5a9795a8e878eb111a1ef4b46a62ec95e611ace5f5709559ff8f; stage=/tmp ;;
+        --upgrade) test "$stage" = /root; name=vela-upgrade-armv7.tar.gz; sha=d427e4d9b7cac118a97ceccd95bd8f5a3b18afed9c490d99495173a4d8c43915; stage=/tmp ;;
+        --compact) test "$stage" = /root; name=vela-compact-armv7.tar.gz; sha=070cd0990378fbda8382a44e819b4c5cbab6e403526bc79b02149c4d2d6d3fba; stage=/tmp ;;
         *) echo 'Usage: sh install.sh [--upgrade|--compact] [--check]' >&2; exit 2 ;;
     esac
 done
@@ -77,7 +77,7 @@ extract_verified(){
     fi
 }
 
-url=https://github.com/sabino/vela/releases/download/v1.7.0/$name
+url=https://github.com/sabino/vela/releases/download/v1.8.0/$name
 python3 - "$url" <<'PYTHON' | save_archive
 import shutil, sys, urllib.request
 with urllib.request.urlopen(sys.argv[1], timeout=60) as response:

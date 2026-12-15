@@ -15,7 +15,7 @@ import urllib.request
 SHA = "RELEASE_HASH"
 UPGRADE = "UPGRADE_HASH"
 COMPACT = "COMPACT_HASH"
-URL = "https://github.com/sabino/vela/releases/download/v1.7.0/vela-armv7.tar.gz"
+URL = "https://github.com/sabino/vela/releases/download/v1.8.0/vela-armv7.tar.gz"
 CHECK = r"""
 set -eu
 test "$(id -u)" = 0 && test -f /etc/alpine-release &&
@@ -107,7 +107,7 @@ def verify(path, expected=SHA):
                     member_hash.update(chunk)
             if member_hash.hexdigest() != sha:
                 sys.exit("Invalid bundle member " + name)
-    print("Verified Vela 1.7.0 and its file manifest.", flush=True)
+    print("Verified Vela 1.8.0 and its file manifest.", flush=True)
 
 
 def main():
