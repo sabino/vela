@@ -894,8 +894,8 @@ static bool gpu_render(int64_t now) {
     return false;
   bool animated = animation.kind || home_moving() ||
                   selection.view.magnifying || rail.physics.coast ||
-                  tasks.coast || tasks.dragging || pm.physics.coast ||
-                  pm.physics.drag || lists.physics.coast || lists.physics.drag;
+                  tasks.coast || tasks.dragging || lists.physics.coast ||
+                  lists.physics.drag;
   if ((page == SKETCH && pressed == TOUCH) || board.down || animated ||
       media_transform || rail.physics.drag || desk.swipe ||
       (desk.tracking && desk.moved)) {

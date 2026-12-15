@@ -507,7 +507,9 @@ static void quick_status(void) {
     rf_start(1, false, NULL, NULL, NULL);
   }
 }
+static unsigned rf_revision;
 static void rf_replace(int w, const struct radios *data) {
+  ++rf_revision;
   // Keep a confirmation or a password attached to the same identity if a
   // pending scan from Control Center finishes while details are on screen.
   if (page == SETTINGS && section == (w ? BT : WIFI) && chosen >= 0) {
@@ -534,7 +536,9 @@ static void rf_replace(int w, const struct radios *data) {
 static void rf_poll(void) {
   // Keep the list and all hit targets fixed until this contact is released.
   // rf_replace then follows the selected SSID or device address after sorting.
-  if (!job || pressed >= 0)
+  if (!job || pressed >= 0 ||
+      (lists.focus.offset == &radio_offset &&
+       (lists.physics.tracking || lists.physics.coast)))
     return;
   int w = job->which;
   if (!g_atomic_int_get(&done_rf)) {
@@ -583,6 +587,29 @@ static void rf_poll(void) {
     quick_pending = 0;
     rf_start(1, false, NULL, NULL, NULL);
   }
+}
+static int visible_peers[RF_LIMIT];
+static void peer_cell(const VelaCell *cell) {
+  int i = visible_peers[cell->index], x = cell->bounds.x, y = cell->bounds.y,
+      w = cell->bounds.width - 9;
+  bool bt = section == BT;
+  if (i >= wireless[bt].count)
+    return;
+  struct peer *p = &wireless[bt].list[i];
+  box(x, y, w, 56, 14, WHITE, 1);
+  dot(x + 21, y + 28, 5, p->connected ? GREEN : p->known ? BLUE : 0xabb4c6, 1);
+  txt(x + 40, y + 18, 16, 610, INK, L, w - 80, p->name);
+  const char *kind = p->connected   ? "Connected"
+                     : p->known     ? (bt ? "Paired" : "Saved")
+                     : bt           ? "Nearby"
+                     : *p->security ? p->security
+                                    : "Nearby";
+  txt(x + 40, y + 39, 13, 510, MUTED, L, w - 82,
+      p->signal ? (bt ? fmt("%s    %d dBm", kind, p->signal)
+                      : fmt("%s    %d dBm    %d MHz", kind, p->signal, p->mhz))
+                : kind);
+  chevron(x + w - 21, y + 28, 1, MUTED);
+  hit(RF_CHOOSE + i, x, y, w, 56);
 }
 static void network_rows(int x, int w) {
   bool bt = section == BT;
@@ -656,38 +683,9 @@ static void network_rows(int x, int w) {
   int count = 0;
   for (int i = 0; i < n; i++)
     if (!saved_only || r->list[i].known)
-      count++;
-  list_begin(&radio_offset, x, 378, w + 9, H - 426, count * 60);
-  for (int i = 0, seen = 0; i < n; i++) {
-    struct peer *p = &r->list[i];
-    if (saved_only && !p->known)
-      continue;
-    int y = 378 + seen++ * 60 - radio_offset;
-    if (y + 56 <= 378)
-      continue;
-    if (y >= H - 48)
-      break;
-    box(x, y, w, 56, 14, WHITE, 1);
-    dot(x + 21, y + 28, 5,
-        p->connected ? GREEN
-        : p->known   ? BLUE
-                     : 0xabb4c6,
-        1);
-    txt(x + 40, y + 18, 16, 610, INK, L, w - 80, p->name);
-    const char *kind = p->connected   ? "Connected"
-                       : p->known     ? (bt ? "Paired" : "Saved")
-                       : bt           ? "Nearby"
-                       : *p->security ? p->security
-                                      : "Nearby";
-    txt(x + 40, y + 39, 13, 510, MUTED, L, w - 82,
-        p->signal
-            ? (bt ? fmt("%s    %d dBm", kind, p->signal)
-                  : fmt("%s    %d dBm    %d MHz", kind, p->signal, p->mhz))
-            : kind);
-    chevron(x + w - 21, y + 28, 1, MUTED);
-    hit(RF_CHOOSE + i, x, y, w, 56);
-  }
-  list_end();
+      visible_peers[count++] = i;
+  app_list(&radio_offset, (VelaRect){x, 378, w + 9, H - 426}, count, 1, 60,
+           (uint64_t)rf_revision * 4 + 2 * bt + saved_only, peer_cell, false);
   if (!count)
     txt(x + w / 2, 438, 17, 540, MUTED, C, w - 12,
         job                ? "Checking nearby devices…"

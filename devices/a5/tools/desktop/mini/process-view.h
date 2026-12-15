@@ -46,76 +46,32 @@ static struct {
   bool desc, paused, turn_on, want_on, live;
   PMRow selected;
   int64_t due, confirm_at, term_at, check_until;
-  int x, w, top, bottom, scroll, extent;
-  VelaScrollView physics;
+  int scroll;
+  unsigned revision;
 } pm = {.sort = 2, .desc = true};
 
-// Cache only the rows crossing the viewport during a drag or momentum.
-// Cached pixels live for the gesture, never for the life of the launcher.
-typedef struct {
-  cairo_surface_t *pixels;
-  int index, w, h, style;
-} PMStrip;
-static PMStrip pm_strips[14];
-static void pm_discard_rows(void) {
-  for (int i = 0; i < COUNT(pm_strips); i++)
-    if (pm_strips[i].pixels)
-      g_clear_pointer(&pm_strips[i].pixels, cairo_surface_destroy);
+static bool monitor_busy(void) {
+  // Hold the sampled process order still for a finger, including while
+  // coasting or pressing a service control that has no scroll range.
+  return (lists.focus.offset == &pm.scroll &&
+          (lists.physics.tracking || lists.physics.coast)) ||
+         (pressed >= PM_ROW && pressed < PM_LIMIT_ID);
 }
-static void pm_blit(PMStrip *strip, int x, int y) {
-  cairo_save(g);
-  cairo_set_source_surface(g, strip->pixels, x, y);
-  cairo_rectangle(g, x, y, strip->w, strip->h);
-  cairo_fill(g);
-  cairo_restore(g);
-}
-static bool pm_prepare_row(int index, int x, int y, int w, int h,
-                           cairo_t **dest) {
-  *dest = NULL;
-  if ((!pm.physics.drag && !pm.physics.coast) ||
-      (pm.data->snapshot->memory &&
-       pm.data->snapshot->available < 72u * 1024 * 1024))
-    return true;
-  int count = (pm.bottom - pm.top + h - 1) / h + 1;
-  if (count < 1 || count > COUNT(pm_strips) || w > 1024)
-    return true;
-  int style = dark | large_type << 1 | bold_type << 2 | contrast << 3 |
-              icon_mode << 4 | tint_index << 8;
-  PMStrip *strip = &pm_strips[index % count];
-  if (strip->pixels && strip->index == index && strip->style == style &&
-      strip->w == w && strip->h == h) {
-    pm_blit(strip, x, y);
-    return false;
+static void monitor_cancel(void) {
+  if (lists.focus.offset == &pm.scroll) {
+    vela_scroll_stop(&lists.physics);
+    lists.focus.offset = NULL;
   }
-  if (strip->pixels && (strip->w != w || strip->h != h))
-    g_clear_pointer(&strip->pixels, cairo_surface_destroy);
-  if (!strip->pixels) {
-    strip->pixels = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
-    if (cairo_surface_status(strip->pixels)) {
-      g_clear_pointer(&strip->pixels, cairo_surface_destroy);
-      return true;
-    }
-  }
-  strip->index = index;
-  strip->w = w;
-  strip->h = h;
-  strip->style = style;
-  *dest = g;
-  g = cairo_create(strip->pixels);
-  cairo_translate(g, -x, -y);
-  cairo_set_line_cap(g, CAIRO_LINE_CAP_ROUND);
-  cairo_set_line_join(g, CAIRO_LINE_JOIN_ROUND);
-  src(paper(WHITE), 1);
-  cairo_paint(g);
-  return true;
+  if (collection.offset == &pm.scroll)
+    forget_collection();
 }
-static void pm_finish_row(int index, int x, int y, int h, cairo_t *dest) {
-  if (!dest)
-    return;
-  cairo_destroy(g);
-  g = dest;
-  int count = (pm.bottom - pm.top + h - 1) / h + 1;
-  pm_blit(&pm_strips[index % count], x, y);
+static void monitor_list(VelaRect bounds, int n, int height, CellPainter cell) {
+  // Keep the visible rows ready for the first movement. Evict on exit or
+  // when the operating system is under memory pressure.
+  PMSample *s = pm.data->snapshot;
+  lists.uncached = s->memory && s->available < 72u * 1024 * 1024;
+  app_list(&pm.scroll, bounds, n, 1, height, pm.revision, cell, true);
+  lists.uncached = false;
 }
 static void pm_note(int x, int y, int w, int align, const char *text) {
   int maxchars = w / (large_type ? 10 : 9);
@@ -135,28 +91,6 @@ static void pm_note(int x, int y, int w, int align, const char *text) {
   *split = 0;
   txt(x, y - 11, 15, 510, MUTED, align, w, first);
   txt(x, y + 12, 15, 510, MUTED, align, w, split + 1);
-}
-static void pm_viewport(int x, int w, int top, int bottom, int height) {
-  pm.x = x;
-  pm.w = w;
-  pm.top = top;
-  pm.bottom = bottom;
-  pm.extent = MAX(0, height - (bottom - top));
-  pm.scroll = CLAMP(pm.scroll, 0, pm.extent);
-}
-static void pm_hit(int id, int x, int y, int w, int h) {
-  int a = MAX(y, pm.top), b = MIN(y + h, pm.bottom);
-  if (b > a)
-    hit(id, x, a, w, b - a);
-}
-static void pm_scrollbar(void) {
-  if (!pm.extent)
-    return;
-  int area = pm.bottom - pm.top - 16;
-  int length = MAX(25, area * area / (area + pm.extent));
-  double y = pm.top + 8 + (area - length) * (double)pm.scroll / pm.extent;
-  box(pm.x + pm.w - 6, y, 3, length, 1.5, lettering(MUTED),
-      pm.physics.drag ? .65 : .29);
 }
 static void pm_segments(int x, int y, int w, const char *const *labels, int n,
                         int choice, int base) {
@@ -448,7 +382,7 @@ static double pm_metric(const PMSample *s, int i) {
 }
 static void pm_update(PMSample *sample) {
   PMData *d = pm.data;
-  pm_discard_rows();
+  ++pm.revision;
   pm_delta(sample, d->snapshot);
   if (d->snapshot && sample->time - d->snapshot->time > 15000)
     d->points = 0;
@@ -502,10 +436,6 @@ static void pm_scan(int64_t now) {
   pm.scan = scan;
   g_thread_unref(t);
 }
-static void monitor_cancel(void) {
-  pm_discard_rows();
-  vela_scroll_stop(&pm.physics);
-}
 static void pm_drop(void) {
   monitor_cancel();
   if (pm.data) {
@@ -514,7 +444,7 @@ static void pm_drop(void) {
   }
   pm.selected = (PMRow){0};
   pm.token++;
-  pm.active = pm.view = pm.scroll = pm.extent = pm.detail = pm.confirm = 0;
+  pm.active = pm.view = pm.scroll = pm.detail = pm.confirm = 0;
   pm.due = pm.term_at = 0;
   pm.paused = pm.live = false;
 }
@@ -554,7 +484,7 @@ static void monitor_tick(int64_t now) {
     pm.confirm = 0;
     dirty = true;
   }
-  bool moving = pm.physics.tracking || pm.physics.coast;
+  bool moving = monitor_busy();
   if (pm.scan && g_atomic_int_get(&pm.scan->ready) && !moving) {
     if (pm.data && pm.scan->token == pm.token && !pm.paused)
       pm_update(pm.scan->snapshot);
@@ -568,68 +498,15 @@ static void monitor_tick(int64_t now) {
 }
 static int monitor_timeout(int timeout, int64_t now) {
   int wait = -1;
-  if (pm.scan && !pm.physics.tracking && !pm.physics.coast)
+  if (pm.scan && !monitor_busy())
     wait = 90;
-  else if (pm.active && pm.data && !offline && !pm.paused &&
-           !pm.physics.tracking)
+  else if (pm.active && pm.data && !offline && !pm.paused && !monitor_busy())
     wait = (int)CLAMP(pm.due - now, 32, 3000);
   if (pm.confirm && (wait < 0 || wait > 1000))
     wait = 1000;
   if (wait < 0)
     return timeout;
   return timeout < 0 ? wait : MIN(timeout, wait);
-}
-static void advance_monitor(int64_t now) {
-  if (!vela_scroll_advance(&pm.physics, now))
-    return;
-  pm.scroll = CLAMP((int)round(pm.physics.offset), 0, pm.extent);
-  if (!pm.physics.coast)
-    pm_discard_rows();
-  dirty = true;
-}
-static void monitor_down(double x, double y) {
-  if (!pm.active || !pm.data || !pm.data->snapshot || pm.confirm ||
-      pm.view != PM_LIST || pm.detail || x < pm.x || x >= pm.x + pm.w ||
-      y < pm.top || y >= pm.bottom) {
-    monitor_cancel();
-    return;
-  }
-  vela_scroll_configure(&pm.physics, pm.scroll, pm.extent + pm.bottom - pm.top,
-                        pm.bottom - pm.top);
-  vela_scroll_begin(&pm.physics, y, ms());
-  if (pm.physics.interrupt)
-    pressed = -1;
-}
-static bool monitor_dragging(void) { return pm.physics.tracking; }
-static bool monitor_move(double x, double y) {
-  (void)x;
-  if (!vela_scroll_move(&pm.physics, y, ms()))
-    return false;
-  pressed = -1;
-  pm.scroll = round(pm.physics.offset);
-  rail.only = false;
-  dirty = true;
-  return true;
-}
-static bool monitor_up(void) {
-  bool handled = vela_scroll_end(&pm.physics, ms(), false, reduce);
-  if (handled && !pm.physics.coast)
-    pm_discard_rows();
-  return handled;
-}
-static bool monitor_wheel(double x, double y, double delta) {
-  if (!pm.active || pm.view || pm.detail || pm.confirm || x < pm.x ||
-      x >= pm.x + pm.w || y < pm.top || y >= pm.bottom)
-    return false;
-  if (pm.physics.coast)
-    pm_discard_rows();
-  vela_scroll_configure(&pm.physics, pm.scroll, pm.extent + pm.bottom - pm.top,
-                        pm.bottom - pm.top);
-  vela_scroll_wheel(&pm.physics, delta);
-  pm.scroll = round(pm.physics.offset);
-  rail.only = false;
-  dirty = true;
-  return true;
 }
 static const char *const pm_labels[] = {"CPU", "Memory", "Disk", "Network"};
 static const Color pm_ink[] = {0x007aff, 0x9154e4, 0xef8721, 0x16a975};
@@ -828,6 +705,59 @@ static void pm_performance(void) {
   dot(x + 11, y + 182, 4.6, c, 1);
   txt(x + 25, y + 182, 15, 510, MUTED, L, w - 31, note);
 }
+static void process_cell(const VelaCell *cell) {
+  PMData *d = pm.data;
+  int i = cell->index, at = cell->bounds.y, h = cell->bounds.height,
+      x = cell->bounds.x, w = cell->bounds.width;
+  if (!d || i >= d->visible)
+    return;
+  int cols[] = {x, x + w - 387, x + w - 313, x + w - 232, x + w - 119, x + w};
+  hit(PM_ROW + i, x, at, w, h);
+  const PMRow *r = d->order[i];
+  int cy = at + h / 2;
+  Color tone = r->state == 'D'   ? 0xe1552f
+               : r->state == 'R' ? 0x13ae65
+               : r->state == 'T' ? 0xf5922a
+               : r->kernel       ? 0x9898a2
+               : r->service      ? 0x7662cd
+                                 : BLUE;
+  int symbol = pm_badge(r);
+  if (symbol >= 0)
+    icon(symbol, x + 29, cy, 31);
+  else
+    dot(x + 29, cy, 15, tone, .14);
+  if (symbol < 0) {
+    if (r->kernel) {
+      ring(x + 29, cy, 6, 1.7, 1, tone, 1);
+      dot(x + 29, cy, 2.1, tone, 1);
+    } else if (r->service) {
+      for (int k = -1; k <= 1; k++)
+        line(x + 29 + k * 4, cy - 4 + (k ? 2 : 0), x + 29 + k * 4,
+             cy + 4 - (k ? 2 : 0), 2.4, tone, 1);
+    } else {
+      box(x + 22, cy - 6, 14, 12, 3, tone, .95);
+      line(x + 25, cy - 2, x + 33, cy - 2, 1.2, WHITE, 1);
+    }
+  }
+  const char *title = pm_title(r);
+  txt(x + 55, cy - 10, 17, 600, INK, L, cols[1] - x - 61, title);
+  txt(x + 55, cy + 11, 13, 490, MUTED, L, cols[1] - x - 61,
+      title != r->name ? r->name
+      : r->kernel      ? "Kernel thread"
+      : r->service     ? "Session process"
+      : r->uid         ? "User process"
+                       : "System process");
+  txt((cols[1] + cols[2]) / 2, cy, 15, 490, MUTED, C, 70, fmt("%d", r->pid));
+  txt((cols[2] + cols[3]) / 2, cy, 16, 590, r->cpu > 30 ? BLUE : INK, C, 78,
+      pm_percent(r->cpu));
+  txt((cols[3] + cols[4]) / 2, cy, 16, 510, INK, C, 109,
+      r->kernel && !r->rss ? "—" : pm_size(r->rss, false));
+  txt(cols[4] + 43, cy, 14, 520, r->state == 'D' ? 0xdc6027 : MUTED, C, 88,
+      r->state == 'D' ? "I/O wait" : pm_state(r->state));
+  chevron(x + w - 20, cy, 1, lettering(MUTED));
+  if (i + 1 < d->visible)
+    line(x + 53, at + h - .5, x + w, at + h - .5, 1, lettering(MUTED), .14);
+}
 static void pm_table(void) {
   PMData *d = pm.data;
   PMSample *s = d->snapshot;
@@ -869,7 +799,6 @@ static void pm_table(void) {
         groups[i]);
     hit(PM_SCOPE + i, a, y, b - a, 49);
   }
-  pm_viewport(x, w, top, bottom, d->visible * h);
   if (!d->visible)
     txt(W / 2, (top + bottom) / 2, 17, 520, MUTED, C, w - 20,
         "No matching processes.");
@@ -877,64 +806,9 @@ static void pm_table(void) {
   cairo_save(g);
   path(x, top - 20, w, bottom - top + 20, 22);
   cairo_clip(g);
-  cairo_rectangle(g, x, top, w, bottom - top);
-  cairo_clip(g);
-  for (int i = pm.scroll / h; i < d->visible; i++) {
-    int at = top + i * h - pm.scroll;
-    if (at >= bottom)
-      break;
-    pm_hit(PM_ROW + i, x, at, w, h);
-    cairo_t *dest;
-    if (!pm_prepare_row(i, x, at, w, h, &dest))
-      continue;
-    const PMRow *r = d->order[i];
-    int cy = at + h / 2;
-    Color tone = r->state == 'D'   ? 0xe1552f
-                 : r->state == 'R' ? 0x13ae65
-                 : r->state == 'T' ? 0xf5922a
-                 : r->kernel       ? 0x9898a2
-                 : r->service      ? 0x7662cd
-                                   : BLUE;
-    int symbol = pm_badge(r);
-    if (symbol >= 0)
-      icon(symbol, x + 29, cy, 31);
-    else
-      dot(x + 29, cy, 15, tone, .14);
-    if (symbol < 0) {
-      if (r->kernel) {
-        ring(x + 29, cy, 6, 1.7, 1, tone, 1);
-        dot(x + 29, cy, 2.1, tone, 1);
-      } else if (r->service) {
-        for (int k = -1; k <= 1; k++)
-          line(x + 29 + k * 4, cy - 4 + (k ? 2 : 0), x + 29 + k * 4,
-               cy + 4 - (k ? 2 : 0), 2.4, tone, 1);
-      } else {
-        box(x + 22, cy - 6, 14, 12, 3, tone, .95);
-        line(x + 25, cy - 2, x + 33, cy - 2, 1.2, WHITE, 1);
-      }
-    }
-    const char *title = pm_title(r);
-    txt(x + 55, cy - 10, 17, 600, INK, L, cols[1] - x - 61, title);
-    txt(x + 55, cy + 11, 13, 490, MUTED, L, cols[1] - x - 61,
-        title != r->name ? r->name
-        : r->kernel      ? "Kernel thread"
-        : r->service     ? "Session process"
-        : r->uid         ? "User process"
-                         : "System process");
-    txt((cols[1] + cols[2]) / 2, cy, 15, 490, MUTED, C, 70, fmt("%d", r->pid));
-    txt((cols[2] + cols[3]) / 2, cy, 16, 590, r->cpu > 30 ? BLUE : INK, C, 78,
-        pm_percent(r->cpu));
-    txt((cols[3] + cols[4]) / 2, cy, 16, 510, INK, C, 109,
-        r->kernel && !r->rss ? "—" : pm_size(r->rss, false));
-    txt(cols[4] + 43, cy, 14, 520, r->state == 'D' ? 0xdc6027 : MUTED, C, 88,
-        r->state == 'D' ? "I/O wait" : pm_state(r->state));
-    chevron(x + w - 20, cy, 1, lettering(MUTED));
-    if (i + 1 < d->visible)
-      line(x + 53, at + h - .5, x + w, at + h - .5, 1, lettering(MUTED), .14);
-    pm_finish_row(i, x, at, h, dest);
-  }
+  monitor_list((VelaRect){x, top, w, bottom - top}, d->visible, h,
+               process_cell);
   cairo_restore(g);
-  pm_scrollbar();
 }
 static void pm_process_details(void) {
   const PMRow *r = pm_current();
@@ -1120,7 +994,8 @@ static bool monitor_action(int id) {
     return true;
   dirty = true;
   rail.only = false;
-  pm.physics.coast = 0;
+  monitor_cancel();
+  ++pm.revision;
   if (id == PM_APPLY) {
     pm_apply();
     return true;

@@ -9,7 +9,7 @@ static struct {
   struct list_area areas[4], focus, building;
   int count, base;
   VelaScrollView physics;
-  bool only;
+  bool only, uncached;
 } lists;
 
 typedef void (*CellPainter)(const VelaCell *);
@@ -18,7 +18,7 @@ static struct {
   CellPainter paint;
   struct cell_actions actions[VELA_ROW_LIMIT];
   int *offset;
-  int page, first, last;
+  int page, first, last, style;
   cairo_surface_t *plate;
   unsigned generation;
   bool registered;
@@ -256,7 +256,7 @@ static void app_list_content(int *offset, VelaRect b, int count, int columns,
              extent < 0 ? vela_list_extent(a) : extent);
   // One bounded cache follows the scrolling pane. A second static pane
   // never evicts the rows that are under the user's finger.
-  if (!lists.building.max ||
+  if (lists.uncached || !lists.building.max ||
       (collection.registered && lists.focus.offset != offset) ||
       (lists.focus.offset && lists.focus.offset != offset &&
        (lists.physics.tracking || lists.physics.coast))) {
@@ -273,11 +273,12 @@ static void app_list_content(int *offset, VelaRect b, int count, int columns,
   VelaListDataSource source = {.displayCell = paint_list_cell};
   revision = (revision * UINT64_C(0x100000001b3)) ^ (unsigned)home_style();
   if (collection.paint != painter || collection.offset != offset ||
-      collection.view.revision != revision || collection.page != page ||
+      collection.style != home_style() || collection.page != page ||
       memcmp(&collection.view.layout, &a, sizeof a)) {
     forget_collection();
     collection.paint = painter;
     collection.page = page;
+    collection.style = home_style();
   }
   if (vela_list_configure(&collection.view, a, source, revision)) {
     collection.offset = offset;

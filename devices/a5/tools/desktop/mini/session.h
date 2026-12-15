@@ -522,7 +522,6 @@ static void paint(void) {
   if (pending_frame)
     return;
   advance_rail(now);
-  advance_monitor(now);
   advance_tasks(now);
   list_advance(now);
   preview_step(now);
@@ -586,9 +585,8 @@ static void paint(void) {
       wl_surface_damage(surface, 0, 0, W, H);
     if ((page == SKETCH && pressed == TOUCH) || scaling || board.down ||
         selection.view.magnifying || tasks.coast || tasks.dragging ||
-        pm.physics.coast || pm.physics.drag || rail.physics.coast ||
-        lists.physics.coast || lists.physics.drag || rail.physics.drag ||
-        animation.kind || home_moving() || desk.swipe ||
+        rail.physics.coast || lists.physics.coast || lists.physics.drag ||
+        rail.physics.drag || animation.kind || home_moving() || desk.swipe ||
         (desk.tracking && desk.moved)) {
       pending_frame = wl_surface_frame(surface);
       wl_callback_add_listener(pending_frame, &on_frame, NULL);
@@ -678,7 +676,7 @@ static void leave(void *d, struct wl_pointer *p, uint32_t s,
                   struct wl_surface *a) {
   if (!contacts.count && pointed == a &&
       (pressed >= 0 || edge_pending || desk.tracking || navigation.edge ||
-       monitor_dragging() || lists.physics.tracking || selection.touching))
+       lists.physics.tracking || selection.touching))
     end(px, py, true);
   pointed = NULL;
 }
@@ -688,9 +686,8 @@ static void move_pointer(void *d, struct wl_pointer *p, uint32_t tm,
   py = wl_fixed_to_double(y);
   if (!contacts.count &&
       (pressed >= 0 || desk.tracking || inside.down || edge_pending ||
-       navigation.edge || rail.physics.tracking || monitor_dragging() ||
-       lists.physics.tracking || selection.touching ||
-       (page == SWITCHER && tasks.tracking)))
+       navigation.edge || rail.physics.tracking || lists.physics.tracking ||
+       selection.touching || (page == SWITCHER && tasks.tracking)))
     motion(px, py);
 }
 static void click(void *d, struct wl_pointer *p, uint32_t s, uint32_t time,
@@ -715,8 +712,6 @@ static void click(void *d, struct wl_pointer *p, uint32_t s, uint32_t time,
 static void axis(void *d, struct wl_pointer *p, uint32_t time, uint32_t ax,
                  wl_fixed_t v) {
   if (locked || panel || pointed != surface || ax || !v)
-    return;
-  if (monitor_wheel(px, py, wl_fixed_to_double(v) * 4))
     return;
   if (list_wheel(px, py, wl_fixed_to_double(v) * 4))
     return;
@@ -753,13 +748,64 @@ static void kin(void *d, struct wl_keyboard *k, uint32_t s,
                 struct wl_surface *w, struct wl_array *a) {}
 static void kout(void *d, struct wl_keyboard *k, uint32_t s,
                  struct wl_surface *w) {}
+static bool text_shortcut(xkb_keysym_t key, bool command, bool extend) {
+  struct text_target *target = text_current();
+  if (!target || edit == PASSWORD || locked || (covered && !panel))
+    return false;
+  if (command) {
+    switch (xkb_keysym_to_lower(key)) {
+    case XKB_KEY_a:
+      return perform_text_action(VELA_TEXT_SELECT_ALL);
+    case XKB_KEY_c:
+      return perform_text_action(VELA_TEXT_COPY);
+    case XKB_KEY_v:
+      return target->l.editable && perform_text_action(VELA_TEXT_PASTE);
+    case XKB_KEY_x:
+      return target->l.editable && perform_text_action(VELA_TEXT_CUT);
+    case XKB_KEY_z:
+      if (!target->l.editable)
+        return false;
+      edit_key((extend ? K_REDO : K_UNDO) - EDIT);
+      return true;
+    default:
+      return false;
+    }
+  }
+  if (!target->l.editable)
+    return false;
+  if (extend && (key == XKB_KEY_Left || key == XKB_KEY_Right)) {
+    editor_move(key == XKB_KEY_Left ? -1 : 1, true);
+    return true;
+  }
+  if (key == XKB_KEY_Delete) {
+    int lo = 0, hi = 0;
+    if (!text_range(&lo, &hi)) {
+      lo = note.cursor;
+      hi = editor_step(lo, 1);
+    }
+    if (hi > lo) {
+      remember_key();
+      text_remove(lo, hi);
+    }
+    return true;
+  }
+  return false;
+}
 static void kpress(void *d, struct wl_keyboard *k, uint32_t s, uint32_t t,
                    uint32_t key, uint32_t state) {
   if (!xs || !state || locked)
     return;
   char chars[32];
   xkb_state_key_get_utf8(xs, key + 8, chars, sizeof chars);
-  keypress(xkb_state_key_get_one_sym(xs, key + 8), chars);
+  xkb_keysym_t sym = xkb_state_key_get_one_sym(xs, key + 8);
+  bool command = xkb_state_mod_name_is_active(xs, XKB_MOD_NAME_CTRL,
+                                              XKB_STATE_MODS_EFFECTIVE) > 0 ||
+                 xkb_state_mod_name_is_active(xs, XKB_MOD_NAME_LOGO,
+                                              XKB_STATE_MODS_EFFECTIVE) > 0;
+  bool extend = xkb_state_mod_name_is_active(xs, XKB_MOD_NAME_SHIFT,
+                                             XKB_STATE_MODS_EFFECTIVE) > 0;
+  if (!text_shortcut(sym, command, extend))
+    keypress(sym, chars);
 }
 static void mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t dep,
                  uint32_t lat, uint32_t lock, uint32_t group) {

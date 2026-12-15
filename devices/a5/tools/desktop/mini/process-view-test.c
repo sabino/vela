@@ -38,13 +38,16 @@ static void pm_sample_test(void) {
                  "kB\nWriteback: 4 kB\n");
   assert(cur->memory == 480000 * 1024 && cur->available == 154000 * 1024 &&
          cur->dirty == 54 * 1024);
-  assert(!zram_kib("Filename Type Size Used Priority\n/dev/zram01 partition 123 0 -1\n"));
+  assert(!zram_kib(
+      "Filename Type Size Used Priority\n/dev/zram01 partition 123 0 -1\n"));
   assert(!zram_kib("/dev/ftl0p2 partition 2000 0 -2\n"));
-  assert(zram_kib("Filename Type Size Used Priority\n/dev/zram0 partition 262140 4 -2\n") == 262140);
+  assert(zram_kib("Filename Type Size Used Priority\n/dev/zram0 partition "
+                  "262140 4 -2\n") == 262140);
   pm_zram(cur, "512 256");
   assert(!cur->has_zram);
   pm_zram(cur, "16777216 7043900 7077888 0 7340032 0 0");
-  assert(cur->has_zram && cur->zram_bytes == 16777216 && cur->zram_allocated == 7077888);
+  assert(cur->has_zram && cur->zram_bytes == 16777216 &&
+         cur->zram_allocated == 7077888);
   pm_zram(cur, "0 0 0 0 0");
   assert(cur->has_zram && cur->zram_bytes == 0 && cur->zram_allocated == 0);
   char before[] = "251 0 ftl0 0 0 0 0 0 0 0 0 0 0 0\n251 2 ftl0p2 1 0 2 0 3 0 "
@@ -183,18 +186,19 @@ static void pm_controls(void) {
   assert(!pm_can_signal(pm.data->snapshot, pm_find(pm.data->snapshot, 10003)));
   assert(!pm_can_signal(pm.data->snapshot, pm_find(pm.data->snapshot, 10005)));
   assert(pm_can_signal(pm.data->snapshot, pm.data->order[0]));
-  monitor_down(150, 460);
-  assert(monitor_dragging());
-  assert(monitor_move(150, 365));
+  begin(150, 460);
+  assert(monitor_busy());
+  motion(150, 365);
+  assert(lists.physics.drag);
   pm_snapshot(NULL);
-  assert(monitor_move(150, 348));
+  motion(150, 348);
+  assert(lists.physics.drag);
   pm_snapshot(NULL);
-  assert(monitor_up());
+  end(150, 348, false);
   monitor_cancel();
   assert(pm.scroll > 0);
-  for (int i = 0; i < COUNT(pm_strips); i++)
-    assert(!pm_strips[i].pixels);
-  assert(monitor_wheel(150, 460, -300) && !pm.scroll);
+  assert(!collection.view.capacity);
+  assert(list_wheel(150, 460, -300) && !pm.scroll);
   assert(monitor_action(PM_ROW));
   pm_snapshot("process");
   assert(pm.view == PM_PROCESS);
@@ -231,11 +235,14 @@ static void pm_controls(void) {
   monitor_action(PM_BACK);
   pm_fixture_view(SETTINGS);
   pm_snapshot("services");
-  monitor_down(W - 100, 465);
-  assert(monitor_move(W - 100, 412));
+  begin(W - 100, 465);
+  motion(W - 100, 412);
+  assert(lists.physics.drag);
   pm_snapshot(NULL);
-  assert(monitor_move(W - 100, 402));
+  motion(W - 100, 402);
+  assert(lists.physics.drag);
   pm_snapshot(NULL);
+  end(W - 100, 402, true);
   monitor_cancel();
   pm.scroll = 0;
   assert(pm.data->units[PS_SSH - 1].count == 1);
@@ -257,7 +264,14 @@ static void pm_controls(void) {
   monitor_action(PM_CANCEL);
   monitor_action(PM_FILTER + 1);
   assert(pm.data->service_count == pm.data->running_services);
-  assert(monitor_wheel(W - 116, 340, 180));
+  // Dismissing the confirmation replaces the layer and its hit map.
+  pm_snapshot(NULL);
+  int range = MAX(0, pm.data->service_count * 68 - (H - 49 - 205));
+  assert(list_wheel(W - 116, 340, 180) == (range > 0));
+  assert(pm.scroll == MIN(range, 180));
+  monitor_action(PM_FILTER);
+  pm_snapshot(NULL);
+  assert(list_wheel(W - 116, 340, 180) && pm.scroll > 0);
   pm_snapshot(NULL);
   page = HOME;
   monitor_tick(ms());

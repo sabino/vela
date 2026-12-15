@@ -27,7 +27,7 @@
 #define BAT "/sys/class/power_supply/battery/"
 #define LOCK "/run/cascadia-screen-locked"
 #define CONFIG "/etc/cascadia"
-#define VELA_SERIES "1.7"
+#define VELA_SERIES "1.8"
 #define VELA_VERSION VELA_SERIES ".0"
 #define WHITE 0xffffff
 #define INK 0x151518
@@ -693,6 +693,7 @@ static char **application_environment(void) {
   char **env = g_get_environ();
   if (launcher_texture_mode)
     env = g_environ_unsetenv(env, "SGX_LINEAR_TEX");
+  env = g_environ_setenv(env, "VELA_REDUCE_MOTION", reduce ? "1" : "0", true);
   return g_environ_setenv(env, "VELA_DARK", dark ? "1" : "0", true);
 }
 #include "app-jobs.h"
@@ -1608,7 +1609,6 @@ static void begin(double x, double y) {
     begin_task(x, pressed, ms());
     return;
   }
-  monitor_down(x, y);
   start_rail(y, ms());
   if (page == SETTINGS && !edit && menu_choice(pressed))
     return;
@@ -1653,8 +1653,6 @@ static void motion(double x, double y) {
     move_task(x, y);
     return;
   }
-  if (monitor_move(x, y))
-    return;
   if (pressed == VOL_SLIDER) {
     volume_at(x, false);
     return;
@@ -1713,10 +1711,6 @@ static void end(double x, double y, bool cancel) {
     release_task(x, y, a, cancel);
     return;
   }
-  if (cancel)
-    monitor_cancel();
-  else if (monitor_up())
-    return;
   if (a == STROKE) {
     finish_stroke(cancel);
     return;

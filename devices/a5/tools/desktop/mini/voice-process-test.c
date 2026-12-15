@@ -5,6 +5,7 @@
 #define VELA_PLAYER "./speaker"
 #define VELA_TEST_PEER "./peer"
 #define VELA_WL_COPY "./clipboard"
+#define VELA_WL_PASTE "./paste"
 #define main vela_entry
 #include "mini.c"
 #undef main
@@ -132,11 +133,11 @@ static void test_audio_route(void) {
     // Pipe delivery wakes the reader before the media worker can finish
     // measuring the same frame. Synchronize the fixture with that commit.
     // Keep both the byte comparison and the actual UI assertion.
-    int64_t committed_by=ms()+1000;
-    while(g_atomic_int_get(&voice_bridge->playback_commits)<active+1 &&
-          ms()<committed_by)
+    int64_t committed_by = ms() + 1000;
+    while (g_atomic_int_get(&voice_bridge->playback_commits) < active + 1 &&
+           ms() < committed_by)
       usleep(500);
-    assert(g_atomic_int_get(&voice_bridge->playback_commits)==active+1);
+    assert(g_atomic_int_get(&voice_bridge->playback_commits) == active + 1);
     codex_maintenance(ms());
     assert(reply_audible() == !!active);
   }
@@ -285,6 +286,62 @@ static void check_clipboard_bytes(void) {
   assert(!copy_job.pid && copy_job.fd < 0);
   drain_voice_helpers();
 }
+static void fixture_selection(void) {
+  cairo_surface_t *canvas =
+      cairo_image_surface_create(CAIRO_FORMAT_RGB24, 440, 96);
+  draw_start(canvas);
+  text_begin_frame();
+  text_field(FIELD_INPUT, (VelaRect){0, 0, 420, 80}, input, 18, 500, INK, WHITE,
+             false, false);
+  text_end_frame();
+  draw_end();
+  cairo_surface_destroy(canvas);
+}
+static void check_selection_clipboard(void) {
+  // The fake selection owner is the same inert helper as in the byte test.
+  // Both directions use files in this fixture, never the live clipboard.
+  fake_helper("paste", "#!/bin/sh\nexec cat copied\n");
+  locked = covered = false;
+  W = 768;
+  H = 984;
+  page = edit = CODEX;
+  strcpy(input, "Café by the sea");
+  note.cursor = strlen("Café");
+  fixture_selection();
+  selection.view.anchor = 0;
+  assert(text_shortcut(XKB_KEY_x, true, false));
+  gint64 deadline = ms() + 3500;
+  while (ms() < deadline && (copy_job.fd >= 0 || access("copied", F_OK))) {
+    codex_maintenance(ms());
+    usleep(3000);
+  }
+  assert(!strcmp(input, " by the sea") && note.cursor == 0);
+  fixture_selection();
+  assert(text_shortcut(XKB_KEY_v, true, false));
+  while (ms() < deadline && paste_job.pid) {
+    codex_maintenance(ms());
+    usleep(3000);
+  }
+  assert(!paste_job.pid && !strcmp(input, "Café by the sea"));
+  assert(text_shortcut(XKB_KEY_z, true, false));
+  assert(!strcmp(input, " by the sea"));
+  assert(text_shortcut(XKB_KEY_z, true, true));
+  assert(!strcmp(input, "Café by the sea"));
+  fixture_selection();
+  assert(text_shortcut(XKB_KEY_a, true, false));
+  assert(text_shortcut(XKB_KEY_v, true, false));
+  editor_move(-1, false);
+  while (ms() < deadline && paste_job.pid) {
+    codex_maintenance(ms());
+    usleep(3000);
+  }
+  assert(!paste_job.pid && !strcmp(input, "Café by the sea"));
+  clipboard_stop(false);
+  drain_voice_helpers();
+  cancel_edit();
+  assert(!unlink("paste"));
+  puts("PASS UTF-8 cut, paste, undo, redo and changed-caret rejection");
+}
 static void check_serial_start(void) {
   page = CODEX;
   locked = covered = false;
@@ -342,6 +399,8 @@ int main(void) {
   test_audio_route();
   check_voice_lifecycle();
   check_clipboard_bytes();
+  assert(!unlink("copied"));
+  check_selection_clipboard();
   int status;
   assert(waitpid(unrelated, &status, 0) == unrelated && WIFEXITED(status) &&
          WEXITSTATUS(status) == 43);

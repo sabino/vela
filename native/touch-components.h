@@ -15,6 +15,8 @@ typedef struct {
   guint layoutSerial;
   VelaTextView text;
   VelaTextAction menu;
+  char *undo, *redo;
+  int undoAt, redoAt;
   int64_t autoscroll;
 } AppControl;
 static struct {
@@ -34,6 +36,8 @@ static void release_reference(int *ref) {
 static void release_control(AppControl *c) {
   release_reference(&c->callback);
   release_reference(&c->select);
+  g_clear_pointer(&c->undo, g_free);
+  g_clear_pointer(&c->redo, g_free);
   vela_collection_dispose(&c->collection);
   g_clear_object(&c->layout.layout);
   vela_text_lines_clear(&c->lines);
@@ -126,7 +130,7 @@ static AppControl *control_new(lua_State *L, bool list) {
   c->accent =
       control_option(L, "accent", night ? 0x67adff : 0x006eed, 0, 0xffffff);
   lua_getfield(L, 1, "reduceMotion");
-  c->reduce = lua_toboolean(L, -1);
+  c->reduce = reduced_motion || lua_toboolean(L, -1);
   lua_pop(L, 1);
   if (++shapes > 4096)
     luaL_error(L, "Drawing budget exceeded");
@@ -230,6 +234,8 @@ static int ui_text_view(lua_State *L) {
   }
   pango_layout_set_width(p, (b.width - 28) * PANGO_SCALE);
   if (first || strcmp(pango_layout_get_text(p), s)) {
+    g_clear_pointer(&c->undo, g_free);
+    g_clear_pointer(&c->redo, g_free);
     pango_layout_set_text(p, s, (int)n);
     vela_text_clear(&c->text, c->layout.editable ? (int)n : 0);
     c->collection.scroll = (VelaScrollView){0};
@@ -358,8 +364,34 @@ static bool control_replace(AppControl *c, const char *s, bool erase) {
   memcpy(value, old, lo);
   memcpy(value + lo, s, strlen(s));
   strcpy(value + lo + strlen(s), old + hi);
+  if (!strcmp(old, value))
+    return true;
+  g_clear_pointer(&c->undo, g_free);
+  g_clear_pointer(&c->redo, g_free);
+  c->undo = g_strdup(old);
+  c->undoAt = c->text.caret;
   pango_layout_set_text(c->layout.layout, value, -1);
   vela_text_clear(&c->text, lo + (int)strlen(s));
+  controls.epoch++;
+  c->willChange = true;
+  control_change(c);
+  if (app_canvas)
+    gtk_widget_queue_draw(app_canvas);
+  return true;
+}
+static bool control_undo(AppControl *c, bool redo) {
+  char **from = redo ? &c->redo : &c->undo, **dest = redo ? &c->undo : &c->redo;
+  if (!*from || !c->layout.editable)
+    return false;
+  g_free(*dest);
+  *dest = g_strdup(pango_layout_get_text(c->layout.layout));
+  if (redo)
+    c->undoAt = c->text.caret;
+  else
+    c->redoAt = c->text.caret;
+  pango_layout_set_text(c->layout.layout, *from, -1);
+  g_clear_pointer(from, g_free);
+  vela_text_clear(&c->text, redo ? c->redoAt : c->undoAt);
   controls.epoch++;
   c->willChange = true;
   control_change(c);
@@ -410,6 +442,8 @@ static gboolean control_key(GtkWidget *window, GdkEventKey *event,
     return FALSE;
   guint key = gdk_keyval_to_lower(event->keyval);
   if (event->state & (GDK_CONTROL_MASK | GDK_META_MASK | GDK_SUPER_MASK)) {
+    if (key == GDK_KEY_z && c->layout.editable)
+      return control_undo(c, !!(event->state & GDK_SHIFT_MASK));
     if (key == GDK_KEY_a)
       return control_command(c, VELA_TEXT_SELECT_ALL);
     if (key == GDK_KEY_c)

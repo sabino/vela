@@ -67,6 +67,44 @@ static void chat_bar(bool composing) {
             : models.title);
   hit(MODEL_MENU, cx - 149, 8, 298, 58);
 }
+static void model_cell(const VelaCell *cell) {
+  int i = cell->index, x = cell->bounds.x - 18, yy = cell->bounds.y,
+      dy = cell->bounds.height, left = cell->bounds.width + 8;
+  if (!models.items || i >= models.count)
+    return;
+  bool active = models.selected == i;
+  box(x + 18, yy, left - 15, dy - 3, 14, active ? 0xdceaff : WHITE, 1);
+  txt(x + 33, yy + dy * .47, 16, active ? 630 : 510, active ? BLUE : INK, L,
+      left - 72, models.items[i].name);
+  if (active) {
+    int xx = x + left - 26;
+    line(xx - 6, yy + dy * .47, xx - 1, yy + dy * .47 + 5, 2.4, lettering(BLUE),
+         1);
+    line(xx - 1, yy + dy * .47 + 5, xx + 8, yy + dy * .47 - 6, 2.4,
+         lettering(BLUE), 1);
+  }
+  hit(MODEL_SELECT + i, x + 18, yy, left - 15, dy - 2);
+}
+static void effort_cell(const VelaCell *cell) {
+  int i = cell->index, sp = cell->bounds.x, yy = cell->bounds.y,
+      dy = cell->bounds.height, ew = cell->bounds.width - 7;
+  if (!models.items || models.selected < 0 || models.selected >= models.count)
+    return;
+  struct model_info *m = &models.items[models.selected];
+  if (i >= m->count)
+    return;
+  bool active = models.level == i;
+  box(sp, yy, ew, dy - 3, 14, active ? 0xdceaff : WHITE, 1);
+  txt(sp + 16, yy + dy * .47, 16, active ? 630 : 510, active ? BLUE : INK, L,
+      ew - 94, level_title(m->levels[i].id));
+  if (i == m->normal)
+    txt(sp + ew - 49, yy + dy * .47, 13, 510, MUTED, R, 63, "Default");
+  ring(sp + ew - 23, yy + dy * .47, 8, 1.5, 1,
+       active ? lettering(BLUE) : lettering(MUTED), .75);
+  if (active)
+    dot(sp + ew - 23, yy + dy * .47, 5, lettering(BLUE), 1);
+  hit(EFFORT_SELECT + i, sp, yy, ew, dy - 2);
+}
 static void model_view(void) {
   int w = MIN(828, W - 56), x = (W - w) / 2, h = MIN(635, H - 56),
       y = (H - h) / 2;
@@ -101,48 +139,21 @@ static void model_view(void) {
     models.start = MAX(0, (-models.start - 3) * dy);
   if (models.level_start < 0)
     models.level_start = MAX(0, (-models.level_start - 3) * dy);
-  list_begin(&models.start, x + 18, y + 121, left - 8, 7 * dy,
-             models.count * dy);
-  for (int i = models.start / dy; i < models.count; i++) {
-    int yy = y + 121 + dy * i - models.start;
-    if (yy >= y + 121 + 7 * dy)
-      break;
-    bool active = models.selected == i;
-    box(x + 18, yy, left - 15, dy - 3, 14, active ? 0xdceaff : WHITE, 1);
-    txt(x + 33, yy + dy * .47, 16, active ? 630 : 510, active ? BLUE : INK, L,
-        left - 72, models.items[i].name);
-    if (active) {
-      int xx = x + left - 26;
-      line(xx - 6, yy + dy * .47, xx - 1, yy + dy * .47 + 5, 2.4,
-           lettering(BLUE), 1);
-      line(xx - 1, yy + dy * .47 + 5, xx + 8, yy + dy * .47 - 6, 2.4,
-           lettering(BLUE), 1);
-    }
-    hit(MODEL_SELECT + i, x + 18, yy, left - 15, dy - 2);
-  }
-  list_end();
+  uint64_t revision = models.selected;
+  for (int i = 0; i < models.count; i++)
+    revision = revision * 31 + g_str_hash(models.items[i].name);
+  app_list(&models.start, (VelaRect){x + 18, y + 121, left - 8, 7 * dy},
+           models.count, 1, dy, revision, model_cell, false);
   if (!m->count)
     txt(sp + 10, y + 150, 15, 510, MUTED, L, ew,
         "This model sets its own effort.");
-  list_begin(&models.level_start, sp, y + 121, ew + 7, 7 * dy, m->count * dy);
-  for (int i = models.level_start / dy; i < m->count; i++) {
-    int yy = y + 121 + dy * i - models.level_start;
-    if (yy >= y + 121 + 7 * dy)
-      break;
-    bool active = models.level == i;
-    box(sp, yy, ew, dy - 3, 14, active ? 0xdceaff : WHITE, 1);
-    txt(sp + 16, yy + dy * .47, 16, active ? 630 : 510, active ? BLUE : INK, L,
-        ew - 94, level_title(m->levels[i].id));
-    if (i == m->normal)
-      txt(sp + ew - 49, yy + dy * .47, 13, 510, MUTED, R, 63, "Default");
-    ring(sp + ew - 23, yy + dy * .47, 8, 1.5, 1,
-         active ? lettering(BLUE) : lettering(MUTED), .75);
-    if (active)
-      dot(sp + ew - 23, yy + dy * .47, 5, lettering(BLUE), 1);
-    hit(EFFORT_SELECT + i, sp, yy, ew, dy - 2);
-  }
+  revision = revision * 31 + models.level;
+  revision = revision * 31 + m->normal;
+  for (int i = 0; i < m->count; i++)
+    revision = revision * 31 + g_str_hash(m->levels[i].id);
+  app_list(&models.level_start, (VelaRect){sp, y + 121, ew + 7, 7 * dy},
+           m->count, 1, dy, revision, effort_cell, false);
   int info = y + 124 + dy * 7;
-  list_end();
   paragraph(x + 30, info + 6, w - 60, h - (info - y) - 97,
             m->count && *m->levels[models.level].hint
                 ? m->levels[models.level].hint

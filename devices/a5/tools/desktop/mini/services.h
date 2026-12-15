@@ -377,6 +377,52 @@ static void pm_service_confirm(int x, int w) {
          pm.turn_on ? BLUE : 0xd93345, WHITE,
          pm.turn_on ? "Start Service" : "Stop Service");
 }
+static void service_cell(const VelaCell *cell) {
+  PMData *d = pm.data;
+  int i = cell->index, y = cell->bounds.y, h = cell->bounds.height,
+      x = cell->bounds.x, w = cell->bounds.width;
+  if (!d || i >= d->service_count)
+    return;
+  const PMUnitRow *row = d->service_order[i];
+  int id = row->id;
+  const PMService *unit = pm_units + id;
+  bool managed = unit->path && row->count <= 1;
+  bool changing = id > 0 && pm.pending == id;
+  hit(PM_ROW + i, x, y, managed ? w - 100 : w, h);
+  if (managed && !changing)
+    hit(PM_TOGGLE + id, x + w - 98, y, 98, h);
+  const char *title = id ? unit->title : row->representative->name;
+  dot(x + 21, y + 34, 5,
+      changing     ? 0xff9300
+      : row->count ? 0x27bd6b
+                   : 0x96969d,
+      1);
+  txt(x + 39, y + 23, 17, 620, INK, L, w - 163, title);
+  char description[160];
+  if (row->count)
+    snprintf(description, sizeof description, "%s  ·  PID %d%s",
+             row->representative->name, row->representative->pid,
+             row->count > 1 ? "  + more" : "");
+  else
+    snprintf(description, sizeof description, "%s  ·  Off", unit->name);
+  txt(x + 39, y + 46, 14, 470, MUTED, L, w - 140, description);
+  if (changing)
+    txt(x + w - 19, y + 34, 15, 570, BLUE, R, 104,
+        pm.want_on ? "Starting…" : "Stopping…");
+  else if (managed) {
+    int count = recording_actions ? recording_actions->count : nh;
+    toggle(PM_TOGGLE + id, x + w - 20, y + 34, row->count > 0);
+    if (recording_actions)
+      recording_actions->count = count;
+    else
+      nh = count;
+  } else {
+    txt(x + w - 35, y + 34, 14, 510, MUTED, R, 98, "Protected");
+    chevron(x + w - 19, y + 34, 1, lettering(MUTED));
+  }
+  if (i + 1 < d->service_count)
+    line(x + 39, y + h - .5, x + w, y + h - .5, 1, lettering(MUTED), .16);
+}
 static void services_view(int x, int w) {
   PMData *d = pm.data;
   if (pm.confirm == PM_CHANGE_SERVICE && pm.service > 0) {
@@ -400,56 +446,11 @@ static void services_view(int x, int w) {
   const char *filters[] = {"All", "Running", "Switches"};
   pm_segments(x, 143, w, filters, 3, pm.filter, PM_FILTER);
   int top = 205, bottom = H - 49, h = 68;
-  pm_viewport(x, w, top, bottom, d->service_count * h);
   box(x, top, w, bottom - top, 21, WHITE, 1);
   cairo_save(g);
   path(x, top, w, bottom - top, 21);
   cairo_clip(g);
-  for (int i = pm.scroll / h; i < d->service_count; i++) {
-    int y = top + i * h - pm.scroll;
-    if (y >= bottom)
-      break;
-    const PMUnitRow *row = d->service_order[i];
-    int id = row->id;
-    const PMService *unit = pm_units + id;
-    bool managed = unit->path && row->count <= 1;
-    bool changing = id > 0 && pm.pending == id;
-    pm_hit(PM_ROW + i, x, y, managed ? w - 100 : w, h);
-    if (managed && !changing)
-      pm_hit(PM_TOGGLE + id, x + w - 98, y, 98, h);
-    cairo_t *dest;
-    if (!pm_prepare_row(i, x, y, w, h, &dest))
-      continue;
-    const char *title = id ? unit->title : row->representative->name;
-    dot(x + 21, y + 34, 5,
-        changing     ? 0xff9300
-        : row->count ? 0x27bd6b
-                     : 0x96969d,
-        1);
-    txt(x + 39, y + 23, 17, 620, INK, L, w - 163, title);
-    char description[160];
-    if (row->count)
-      snprintf(description, sizeof description, "%s  ·  PID %d%s",
-               row->representative->name, row->representative->pid,
-               row->count > 1 ? "  + more" : "");
-    else
-      snprintf(description, sizeof description, "%s  ·  Off", unit->name);
-    txt(x + 39, y + 46, 14, 470, MUTED, L, w - 140, description);
-    if (changing)
-      txt(x + w - 19, y + 34, 15, 570, BLUE, R, 104,
-          pm.want_on ? "Starting…" : "Stopping…");
-    else if (managed) {
-      int count = nh;
-      toggle(PM_TOGGLE + id, x + w - 20, y + 34, row->count > 0);
-      nh = count;
-    } else {
-      txt(x + w - 35, y + 34, 14, 510, MUTED, R, 98, "Protected");
-      chevron(x + w - 19, y + 34, 1, lettering(MUTED));
-    }
-    if (i + 1 < d->service_count)
-      line(x + 39, y + h - .5, x + w, y + h - .5, 1, lettering(MUTED), .16);
-    pm_finish_row(i, x, y, h, dest);
-  }
+  monitor_list((VelaRect){x, top, w, bottom - top}, d->service_count, h,
+               service_cell);
   cairo_restore(g);
-  pm_scrollbar();
 }

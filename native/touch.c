@@ -19,7 +19,7 @@ static lua_State *vm;
 static cairo_t *cr;
 static int budget, shapes;
 static size_t used;
-static bool running, accepts_touch, night;
+static bool running, accepts_touch, night, reduced_motion;
 
 static void fail(const char *reason) {
   fprintf(stderr, "vela-app: %s\n", reason);
@@ -408,6 +408,7 @@ int main(int argc, char **argv) {
   const char *op = argc > 1 ? argv[1] : "help", *id = argc > 2 ? argv[2] : "";
   running = !strcmp(op, "open");
   night = !g_strcmp0(getenv("VELA_DARK"), "1");
+  reduced_motion=!g_strcmp0(getenv("VELA_REDUCE_MOTION"),"1");
   char sidecar[64];
   snprintf(sidecar, sizeof sidecar, VELA_APPS "/%s.night", id);
   if (!geteuid()) {

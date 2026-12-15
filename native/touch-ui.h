@@ -41,6 +41,8 @@ static void register_controls(void) {
   lua_newtable(vm);
   lua_pushboolean(vm, night);
   lua_setfield(vm, -2, "dark");
+  lua_pushboolean(vm,reduced_motion);
+  lua_setfield(vm,-2,"reduceMotion");
   lua_setglobal(vm, "ui");
   if (luaL_loadbufferx(vm, source, sizeof source - 1, "ui", "t"))
     fail("Invalid control library");

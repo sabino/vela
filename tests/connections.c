@@ -147,6 +147,12 @@ static void component_checks(void) {
   GdkEventKey key = {.keyval = GDK_KEY_a};
   assert(control_key(NULL, &key, NULL));
   evaluate("assert(note=='a Paulo')");
+  key = (GdkEventKey){.keyval = GDK_KEY_z, .state = GDK_CONTROL_MASK};
+  assert(control_key(NULL, &key, NULL));
+  evaluate("assert(note=='São Paulo')");
+  key.state |= GDK_SHIFT_MASK;
+  assert(control_key(NULL, &key, NULL));
+  evaluate("assert(note=='a Paulo')");
   assert(control_input(2, true, false, 366, 32, 1100));
   assert(vela_text_hold(&c->text, &c->layout, 1500));
   assert(control_input(2, false, false, 402, 32, 1520));

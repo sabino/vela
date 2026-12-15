@@ -47,8 +47,15 @@ static inline bool vela_list_configure(VelaListView *v, VelaListLayout a,
       a.count > INT32_MAX / a.rowHeight)
     return false;
   if (v->capacity && v->source.displayCell == source.displayCell &&
-      v->source.context == source.context && v->revision == revision &&
+      v->source.context == source.context &&
       !memcmp(&v->layout, &a, sizeof a)) {
+    if (v->revision != revision) {
+      // Refresh the pixels without allocating another set of same-sized
+      // surfaces. Serial changes on repaint invalidate the GPU texture.
+      for (int i = 0; i < v->capacity; i++)
+        v->row[i].row = -1;
+      v->revision = revision;
+    }
     v->source = source;
     return true;
   }
