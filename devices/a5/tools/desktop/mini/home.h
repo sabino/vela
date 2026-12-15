@@ -143,6 +143,7 @@ static void library(void) {
   int cols = H > W ? 5 : 6, step = H > W ? 126 : 121;
   app_list(&library_page, (VelaRect){22, 162, W - 44, H - 218}, n, cols, step,
            catalog_revision(list, n), library_cell, true);
+  list_header(&library_page, 82);
   txt(W * .5, H - 35, 16, 560, WHITE, C, W - 110, fmt("%d apps", n));
   box(W * .5 - 71, H - 14, 142, 5, 3, WHITE, .82);
   hit(HOME, W * .5 - 120, H - 30, 240, 30);

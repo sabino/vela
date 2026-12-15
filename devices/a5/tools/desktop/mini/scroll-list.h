@@ -3,7 +3,7 @@
 #include "../../../../../sdk/list-view.h"
 
 struct list_area {
-  int *offset, x, y, w, h, max, owner, overlay;
+  int *offset, x, y, w, h, max, owner, overlay, drag_top;
 };
 static struct {
   struct list_area areas[4], focus, building;
@@ -51,7 +51,7 @@ static void list_begin(int *offset, int x, int y, int w, int h, int extent) {
   h = MAX(1, h);
   int limit = MAX(0, extent - h);
   *offset = CLAMP(*offset, 0, limit);
-  struct list_area area = {offset, x, y, w, h, limit, page, panel};
+  struct list_area area = {offset, x, y, w, h, limit, page, panel, y};
   if (lists.count < COUNT(lists.areas))
     lists.areas[lists.count++] = area;
   if (lists.focus.offset == offset) {
@@ -94,11 +94,18 @@ static void list_end(void) {
             : .30);
   }
 }
+// The adjoining banner can participate in a vertical pan while the row
+// clip stays fixed. Header buttons still own a press without movement.
+static void list_header(int *offset, int top) {
+  for (int i = 0; i < lists.count; i++)
+    if (lists.areas[i].offset == offset)
+      lists.areas[i].drag_top = CLAMP(top, 0, lists.areas[i].y);
+}
 static struct list_area list_at(double x, double y) {
   for (int i = lists.count - 1; i >= 0; --i) {
     struct list_area a = lists.areas[i];
     if (page == a.owner && panel == a.overlay && a.max && x >= a.x &&
-        y >= a.y && x < a.x + a.w && y < a.y + a.h)
+        y >= a.drag_top && x < a.x + a.w && y < a.y + a.h)
       return a;
   }
   return (struct list_area){0};

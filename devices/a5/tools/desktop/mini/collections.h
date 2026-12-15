@@ -106,6 +106,7 @@ static void games_view(void) {
     icon(GAMES, x + w - 95, 235, 91);
   app_list(&game_page, (VelaRect){x, 333, w + 10, H - 383}, n, 2, 94,
            catalog_revision(ids, n), game_cell, false);
+  list_header(&game_page, 150);
 }
 static const struct quick {
   int icon;

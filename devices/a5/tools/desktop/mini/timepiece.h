@@ -227,6 +227,7 @@ static void clock_view(void) {
     app_list(&clock_app.start, (VelaRect){x, 154, w + 16, H - 274},
              COUNT(world_cities), 1, step, (uint64_t)time(NULL) / 60,
              world_clock_cell, false);
+    list_header(&clock_app.start, 72);
   } else if (tab == STOPWATCH_TAB) {
     int64_t total = elapsed + (watch_at ? ms() - watch_at : 0);
     txt(W / 2, cy - 91, MIN(95, w * .14), 310, WHITE, C, w,

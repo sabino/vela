@@ -231,6 +231,7 @@ static void appstore(void) {
   app_list(&shop.offset,
            (VelaRect){x, shop.start, w + 16, shop.rows * shop.step}, shop.n, 1,
            shop.step, revision, store_cell, false);
+  list_header(&shop.offset, 88);
   const char *footer =
       pending_remove >= 0 ? "Tap Confirm to remove the package."
       : *shop.removal ? "Remove from Vela? Shared files and personal data stay "

@@ -107,6 +107,25 @@ static void store_checks(void) {
   assert(lists.physics.drag && lists.focus.offset == &shop.offset);
   end(W / 2, shop.start + 184, false);
   assert(!lists.physics.drag);
+  // The return stroke in landscape can land on the bottom of the banner.
+  // It must move the list even though no row can be tapped there.
+  shop.offset = 220;
+  paint_fixture("");
+  assert(at(W / 2, 225) < 0 && list_at(W / 2, 225).offset == &shop.offset);
+  begin(W / 2, 225);
+  motion(W / 2, 359);
+  assert(lists.physics.drag && shop.offset == 86);
+  end(W / 2, 359, true);
+  assert(!lists.physics.coast && page == STORE);
+  double bx = (W + MIN(888, W - 60)) / 2 - 71;
+  int featured = shop_primary(shop.featured);
+  assert(at(bx, 163) == featured);
+  begin(bx, 163);
+  assert(pressed == featured);
+  motion(bx, 81);
+  assert(pressed < 0 && lists.physics.drag);
+  end(bx, 81, true);
+  assert(page == STORE && !shop.confirm_browser);
 }
 static int faces;
 static void count_face(int i, double x, double y, double angle, double scale,
