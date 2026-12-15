@@ -57,5 +57,6 @@ for suffix in sh py; do
         "site/install.$suffix.in" >"docs/install.$suffix"
 done
 cp dist/SHA256SUMS docs/
+python3 scripts/staging-check.py dist docs/install.sh docs/install.py
 echo "Staged $bundle"
 cat dist/SHA256SUMS

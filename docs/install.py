@@ -12,10 +12,10 @@ import tarfile
 import tempfile
 import urllib.request
 
-SHA = "43c7ab5a8b1d7870b9b3dd3606c2b035c5e2cfb2875c88bc498b834b552cf258"
-UPGRADE = "7ec4c4b1132869bd994f7e84c02307ce574e6544caa5ab5d93bb6fbf0301ace0"
-COMPACT = "6a924712cf397fb67862d505de4ad12e572096ca4a01531af1b90f4b4b1893f5"
-URL = "https://github.com/sabino/vela/releases/download/v1.6.0/vela-armv7.tar.gz"
+SHA = "ea764441634419ae528396252f05008c48e8d44f12aae32028ac5146466c0df8"
+UPGRADE = "8f02bc5e17e95af1c708915bde640ebac2d2f651349f2b06e56960aeca33482c"
+COMPACT = "545856cd9a1c5a9795a8e878eb111a1ef4b46a62ec95e611ace5f5709559ff8f"
+URL = "https://github.com/sabino/vela/releases/download/v1.7.0/vela-armv7.tar.gz"
 CHECK = r"""
 set -eu
 test "$(id -u)" = 0 && test -f /etc/alpine-release &&
@@ -25,8 +25,16 @@ tr '\000' '\n' < /proc/device-tree/compatible | grep -qx 'apple,p105ap' ||
 """
 TRANSFER = r"""
 umask 077
+# On the P105 the verified input and output share a RAM filesystem.
+# As the tar reader consumes an input segment, release its pages.
+chunked=0
 if [ "PROFILE" = "compact" ]; then
-    test "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -gt 265000 ||
+    minimum=265000
+    if command -v split >/dev/null 2>&1; then
+        chunked=1
+        minimum=188416
+    fi
+    test "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -gt "$minimum" ||
         { echo "Close apps before preparing the compact install." >&2; exit 1; }
 fi
 work=$(mktemp -d STAGE_DIR/vela-stage.XXXXXX)
@@ -40,17 +48,44 @@ cleanup(){
     fi
 }
 trap cleanup EXIT
-# P105 /tmp is normally 128 MiB. The verified archive and extracted
-# image briefly coexist. A private, capped tmpfs avoids staging in NAND.
 if [ "PROFILE" = "compact" ]; then
-    mount -t tmpfs -o size=236m,mode=0700,nosuid,nodev tmpfs "$work"
+    if [ "$chunked" = 1 ];then
+        mount -t tmpfs -o size=152m,mode=0700,nosuid,nodev tmpfs "$work"
+    else
+        mount -t tmpfs -o size=244m,mode=0700,nosuid,nodev tmpfs "$work"
+    fi
     scratch=1
 fi
 cd "$work"
-cat > bundle
-echo 'BUNDLE_SHA  bundle' | sha256sum -c -
-tar -xzf bundle
-rm bundle
+set -o pipefail
+save_archive(){
+    if [ "$chunked" = 1 ]; then
+        LC_ALL=C split -b 2097152 - part-
+    else
+        cat > bundle
+    fi
+}
+extract_verified(){
+    if [ "$chunked" = 1 ]; then
+        export LC_ALL=C
+        set -- part-??
+        test -f "$1"
+        digest=$(cat "$@" | sha256sum)
+        test "${digest%% *}" = "BUNDLE_SHA" ||
+            { echo 'Checksum mismatch. Installation cancelled.' >&2; exit 1; }
+        for part in "$@"; do
+            cat "$part"
+            rm "$part"
+        done | tar -xzf -
+    else
+        echo "BUNDLE_SHA  bundle" | sha256sum -c -
+        tar -xzf bundle
+        rm bundle
+    fi
+}
+
+save_archive
+extract_verified
 sh ./install
 """
 
@@ -72,7 +107,7 @@ def verify(path, expected=SHA):
                     member_hash.update(chunk)
             if member_hash.hexdigest() != sha:
                 sys.exit("Invalid bundle member " + name)
-    print("Verified Vela 1.6.0 and its file manifest.", flush=True)
+    print("Verified Vela 1.7.0 and its file manifest.", flush=True)
 
 
 def main():

@@ -47,12 +47,14 @@ async function printGuide(){
     await page.emulateMedia({media:'print'})
     await page.addStyleTag({content:css})
     const apps=JSON.parse(fs.readFileSync(root+'/apps/index.json','utf8'))
-    const count=await page.evaluate(async ({apps,publicURL})=>{
+    const {version}=JSON.parse(fs.readFileSync(root+'/version.json','utf8'))
+    if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('Missing guide version')
+    const count=await page.evaluate(async ({apps,publicURL,version})=>{
       const chapters=[...document.querySelectorAll('.split')].map(el=>el.outerHTML)
       const pages=[]
       pages.push(`<div><span class="eyebrow">User guide &nbsp; / &nbsp; Hardware preview</span><h1>Vela for<br>iPad mini.</h1>
       <p>A touch desktop for the original mini running Cascadia Linux.</p>
-      <p class="edition">Version 1.6.0 &nbsp; · &nbsp; ARMv7 &nbsp; · &nbsp; P105<br>14 December 2026</p></div>
+      <p class="edition">Version ${version} &nbsp; · &nbsp; ARMv7 &nbsp; · &nbsp; P105<br>15 December 2026</p></div>
       <figure><img src="images/home.png" alt="Vela Home"></figure>`)
       const chapter=(title,sub,body,img)=>`<section class="split"><div><span class="eyebrow">${sub}</span><h2>${title}</h2>${body}</div><figure><img src="images/${img}.png" alt="${title}"></figure></section>`
       pages.push(chapter("Get started","Installation",`<p>Use an original Wi-Fi iPad mini with Cascadia Alpine ARMv7 and labwc already running. Allow roughly 850 MiB for the installation and backup, plus space for optional browsers.</p><p>Download install.py and run it with Python 3 and OpenSSH. Replace IPAD_ADDRESS with the tablet’s address. Use --compact to save 132 MiB. Use --upgrade only with a matching Codex executable.</p><pre>python3 install.py IPAD_ADDRESS --compact</pre><p>For on-device setup or preflight, see the <a href="install.html">installation page</a>. The installer leaves existing windows open. Start a new labwc session to activate Vela.</p>`,'library'))
@@ -63,8 +65,8 @@ async function printGuide(){
       pages.push(chapter("Make a native app","Developer tools",`<p>Use the <a href="sdk.html">C SDK</a> on a Linux workstation. Clone the <a href="https://github.com/sabino/vela">source repository</a> and follow the SDK page to install dependencies. In the checkout, run</p><pre>sdk/vela new counter<br>sdk/vela test counter 920 920 920</pre><p>The player creates both orientation previews and verifies each control. The counter should show 3. The ARM build requires a hard-float cross compiler. Only reviewed builds can enter the store.</p>`,'sdk'))
       pages.push(chapter("Return to an earlier setup","Recovery",`<p>Keep the recovery command printed during installation. To roll back, use that exact command as root. The suffix below is a placeholder.</p><pre>sh /root/mini-before.XXXXXX/restore</pre><p>Start a new session after restoration. Revert the most recent update first. Accounts, notes, projects, settings and optional Alpine packages remain on disk. Sign out of Codex separately before sharing the tablet.</p><p><a href="install.html">Installer and checksums</a> · <a href="https://github.com/sabino/vela/releases">Releases</a></p>`,'about'))
       pages.push(document.querySelector('#checks').outerHTML)
-      document.title='Vela for iPad mini • User guide 1.6.0'
-      document.body.innerHTML=pages.map((content,i)=>`<div class="page ${i?'':'cover'}"><div class="mast"><b><img src="vela.svg" alt="">Vela</b><span>iPad mini 1 &nbsp; / &nbsp; Cascadia Linux</span></div>${content}<div class="folio"><a href="index.html">sabino.pro/vela</a><span>Vela 1.4 &nbsp; · &nbsp; Hardware preview</span><span>${String(i+1).padStart(2,'0')} / ${pages.length}</span></div></div>`).join('')
+      document.title='Vela for iPad mini • User guide '+version
+      document.body.innerHTML=pages.map((content,i)=>`<div class="page ${i?'':'cover'}"><div class="mast"><b><img src="vela.svg" alt="">Vela</b><span>iPad mini 1 &nbsp; / &nbsp; Cascadia Linux</span></div>${content}<div class="folio"><a href="index.html">sabino.pro/vela</a><span>Vela ${version} &nbsp; · &nbsp; Hardware preview</span><span>${String(i+1).padStart(2,'0')} / ${pages.length}</span></div></div>`).join('')
       for(const a of document.querySelectorAll('a'))a.href=new URL(a.getAttribute('href'),publicURL)
       await Promise.all([...document.images].map(i=>{i.loading='eager';return i.decode()}))
       await document.fonts.ready
@@ -77,7 +79,7 @@ async function printGuide(){
         }
       }
       return pages.length
-    },{apps,publicURL})
+    },{apps,publicURL,version})
     console.log('Verified',count,'page layouts')
     await page.pdf({path:root+'/Vela-Guide.pdf',preferCSSPageSize:true,printBackground:true,tagged:true,outline:true})
   }finally{await browser.close()}

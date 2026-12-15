@@ -2,7 +2,7 @@
 
 A native touch desktop and app platform for the first Wi-Fi iPad mini running Cascadia Linux. Vela keeps labwc for window composition and supplies the Home screen, system bar, a resident gesture lock, Settings, a small app store and a Codex workspace. This independent project builds on [Project Cascadia](https://github.com/rzxvx/Project-Cascadia).
 
-[Install](https://sabino.pro/vela/install.html) · [App Store](https://sabino.pro/vela/store.html) · [Illustrated guide](https://sabino.pro/vela/guide.html) · [PDF](https://sabino.pro/vela/Vela-Guide.pdf) · [SDK](https://sabino.pro/vela/sdk.html) · [Release](https://github.com/sabino/vela/releases/tag/v1.6.0)
+[Install](https://sabino.pro/vela/install.html) · [App Store](https://sabino.pro/vela/store.html) · [Illustrated guide](https://sabino.pro/vela/guide.html) · [PDF](https://sabino.pro/vela/Vela-Guide.pdf) · [SDK](https://sabino.pro/vela/sdk.html) · [Release](https://github.com/sabino/vela/releases/tag/v1.7.0)
 
 ![Landscape Home, ARM test capture](docs/images/home.png)
 
@@ -10,16 +10,22 @@ A native touch desktop and app platform for the first Wi-Fi iPad mini running Ca
 
 The target is P105, Alpine ARMv7 hard-float and a working Cascadia labwc session. Existing iOS installations, partitioning, boot firmware and kernel deployment are outside the installer. See the P105 [test record](VERIFICATION.md#vela-160-on-the-p105). Treat the slide lock as a gesture guard. It has no passcode.
 
-## Vela 1.6.0
+## Vela 1.7.0
 
-Download the [ARMv7 release](https://github.com/sabino/vela/releases/tag/v1.6.0) or [build from source](devices/a5/tools/desktop/mini/README.md). Use **--compact** to install the compressed executable, or **--upgrade** if this release’s executable is already on the iPad.
+Download the [ARMv7 release](https://github.com/sabino/vela/releases/tag/v1.7.0) or [build from source](devices/a5/tools/desktop/mini/README.md). Use **--compact** to install the compressed executable, or **--upgrade** if this release’s executable is already on the iPad.
 
 The separate [Vela manager for iOS 9.3.5](ios-storage/) opens Linux, shows startup checks and storage, and can switch between two verified kernels on a provisioned P105. It shares the existing Cascadia app registration. Device-specific boot images, credentials and firmware stay on the owner's equipment. See [the driver build notes](kernel/BUILD.md) for hardware decoding.
 
 ![Vela on iOS with example storage and startup status](docs/images/vela-manager.png)
 
+* **Multi-touch.** Use up to ten fingers in Freeform or Sketch. Expand the Freeform canvas with the diagonal arrows. Pinch in Photos, Camera, Magnifier and YouTube. In Photos, double-tap to zoom and drag to pan. Individual apps decide which gestures they support.
+* **Folders.** Hold an app on the grid until it moves. Pause over another icon and lift when it expands. Tap the suggested name to rename the folder. Reorder apps, swipe through pages or drag an app out. A second finger can change Home pages while you carry an icon.
+* **Web Lite.** The included [NetSurf build](lite/) handles simple reading and search in about 3 MB of installed files on a system with GTK. The optional LibreWolf browser handles sites that require JavaScript.
+
+![Web Lite running on the P105](docs/images/web-lite.png)
+
 * **Home and the status bar.** Press Home to return to the page you left. A separate press while on the grid glides back to page one. Swipe across pages, drag icons or tap the clock and battery. The first five positions belong to the dock. App Library and Search share the same catalog as Home. It includes trusted Linux desktop entries, installed store modules and validated personal apps. When both SuperTux launchers are available, Home uses touch controls. The separate keyboard version remains in App Library.
-* **App Switcher.** Double-press Home or slowly swipe up. The current screen shrinks into its card. Home waits 340 ms for a second press. Press it once in the switcher to return to the same view. Flick a card up to dismiss it or choose Close All. The green mark means running, amber means paused. Swipe in from the left edge to alternate between apps. [Watch the gesture demo](https://sabino.pro/vela/Switcher.mp4).
+* **App Switcher.** Double-press Home or slowly swipe up. The current screen shrinks into its card. Home waits 340 ms for a second press. Swipe sideways through the previews. Press Home once in the switcher to return to the same view. Flick a card up to dismiss it or choose Close All. The green mark means running, amber means paused. Swipe in from the left edge to alternate between apps. [Watch the gesture demo](https://sabino.pro/vela/Switcher.mp4).
 * **Live indicators.** Settings → Status Bar controls RAM use, CPU load, storage busy time and running user apps independently. Tap a reading for Task Manager. Settings → General → About shows the actual renderer, kernel and available H.264 hardware. A recent card alone does not count as a running app. A busy flash queue can delay even a small save.
 * **YouTube.** This [native ARMv7 player](opaline/) adapts the iOS 9 Opaline layout. Tap YouTube or find it in App Store. Search public videos, follow channels, queue clips and resume playback. Choose **Quality** for 720p and 1080p when the video offers a compatible H.264 stream. Quality also shows the active decoder. Compatible P105 kernels can use VXD390. The player can lower the resolution if video falls behind the audio. Scroll beneath the mini-player without covering the picture. Video stays in view above the details in portrait and beside Up next in landscape. History and the optional passcode verifier stay on this device.
 * **Task Manager.** See live process, CPU, memory, disk and network data. Memory reports the size of compressed swap and the RAM it uses. Settings → Services lists session and system services. Switches control six supported helpers. Remote access and essential hardware remain protected.
@@ -65,7 +71,7 @@ For extensions and downloads, choose **••• → Desktop LibreWolf**. This c
 
 ![LibreWolf with the touch toolbar on an isolated P105 test display](docs/images/browser-touch.png)
 
-## Install Vela 1.6.0
+## Install Vela 1.7.0
 
 The next normal labwc session starts one Vela shell. It does not start Waybar, the star wallpaper or a second keyboard. Installation preserves the previous session configuration and any original Settings program.
 
@@ -75,11 +81,11 @@ From a Windows, macOS or Linux host, download [install.py](https://sabino.pro/ve
 python3 install.py IPAD_ADDRESS --compact
 ```
 
-The **--compact** option uses a 94.1 MiB read-only SquashFS image in place of the 226.3 MiB executable. It requires loop support and free staging memory. The launcher mounts it on startup. The same code, sign-in, history and project files are used. Omit the flag for a conventional installation. If the matching CLI from 1.4.1, 1.4.2 or 1.5.0 is already present, choose `--upgrade` to transfer only the desktop package. The same flags work with `install.sh`. A prior 1.4.0 CLI requires one full or compact installation of 1.6.0.
+The **--compact** option uses a 94.1 MiB read-only SquashFS image in place of the 226.3 MiB executable. It requires loop support and free staging memory. The launcher mounts it on startup. The same code, sign-in, history and project files are used. Omit the flag for a conventional installation. If the matching CLI from 1.4.1, 1.4.2 or 1.5.0 is already present, choose `--upgrade` to transfer only the desktop package. The same flags work with `install.sh`. A prior 1.4.0 CLI requires one full or compact installation of 1.7.0.
 
 Use `--check` to run only the device preflight or `--verify-only` to check the download locally. Supply `-i PATH` to select an SSH key. Confirm the iPad’s host key. On the tablet itself, download [install.sh](https://sabino.pro/vela/install.sh) and run `sh install.sh` as root. Both installers check the pinned release digest. The next normal labwc session picks up the desktop. Save the recovery command printed during installation.
 
-## What ships in 1.6.0
+## What ships in 1.7.0
 
 | Component | Runtime behavior |
 | --- | --- |
@@ -87,6 +93,7 @@ Use `--check` to run only the device preflight or `--verify-only` to check the d
 | [Store](docs/apps/index.json) | Convert, Sketch, Focus, Pairs, Glow and Trio. The six ARMv7 modules total 23,644 bytes and have build-time SHA-256 pins and local copies. |
 | [SDK](sdk/) | Lua touch apps with device status, tap-triggered HTTP and JSON, plus a C ABI, starter, two-orientation player and ARM package command. See the [app sources](apps/). |
 | [Codex](devices/a5/tools/desktop/mini/port/) | Independent ARM build of Codex 0.177.4. Chat starts the local app server on demand as codexmini. Model access and transcription use an online service. Use mini-check before sign-in. |
+| [Web Lite](lite/) | The included GTK and NetSurf reader supports links, search, tabs, touch scrolling and pinch. Its JavaScript engine is disabled. Use LibreWolf for script-heavy sites. |
 | [Browser and voice](native/) | Browser → Get installs the optional Alpine ARMv7 LibreWolf engine in a read-only image. Website previews use the separate WebKit view. Dictation and live voice need audio, connectivity and eligible account access. |
 | [Cascadia integration](UPSTREAM.md) | Network, time, Bluetooth, keyboard, shutdown, rotation and charging helpers. A separate build overlay covers the microphone, sensors, SGX, zram, USB and cache changes. |
 

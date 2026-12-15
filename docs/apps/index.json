@@ -18,14 +18,14 @@
     "name": "Sketch",
     "kind": "Tool",
     "color": "#cb325b",
-    "about": "Draw with six colors on a blank, distraction-free canvas.",
+    "about": "Draw with up to ten fingers and six ink colors.",
     "tip": "Undo removes a stroke. This is a scratchpad for the current session.",
-    "sha256": "f06fdee3a13913861b3f9d5ad4d3fde79f62f58aaefb8b481d06e89cbbb85b38",
-    "bytes": 2736,
+    "sha256": "1cf2d893cbe42616e5bb80b098f889bf622658c944ae1c85d3aa526250b0bf99",
+    "bytes": 3668,
     "file": "apps/sketch.pkg",
     "abi": 1,
     "architecture": "armv7-musleabihf",
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   {
     "id": "focus",

@@ -18,8 +18,16 @@ test "$(id -u)" = 0 && test -f /etc/alpine-release &&
 test "$(uname -m)" = armv7l && test -f /etc/xdg/labwc/autostart &&
 tr '\000' '\n' < /proc/device-tree/compatible | grep -qx 'apple,p105ap' ||
     { echo 'Requires root on an iPad mini P105 running Cascadia Alpine and labwc.' >&2; exit 1; }
+# On the P105 the verified input and output share a RAM filesystem.
+# As the tar reader consumes an input segment, release its pages.
+chunked=0
 if [ "$name" = vela-compact-armv7.tar.gz ]; then
-    test "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -gt 265000 ||
+    minimum=265000
+    if command -v split >/dev/null 2>&1; then
+        chunked=1
+        minimum=188416
+    fi
+    test "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -gt "$minimum" ||
         { echo "Close apps before preparing the compact install." >&2; exit 1; }
 fi
 work=$(mktemp -d "$stage/vela-stage.XXXXXX")
@@ -33,22 +41,49 @@ cleanup(){
     fi
 }
 trap cleanup EXIT
-# P105 /tmp is normally 128 MiB. The verified archive and extracted
-# image briefly coexist. A private, capped tmpfs avoids staging in NAND.
 if [ "$name" = vela-compact-armv7.tar.gz ]; then
-    mount -t tmpfs -o size=236m,mode=0700,nosuid,nodev tmpfs "$work"
+    if [ "$chunked" = 1 ];then
+        mount -t tmpfs -o size=152m,mode=0700,nosuid,nodev tmpfs "$work"
+    else
+        mount -t tmpfs -o size=244m,mode=0700,nosuid,nodev tmpfs "$work"
+    fi
     scratch=1
 fi
 cd "$work"
-url=https://github.com/sabino/vela/releases/download/v1.6.0/$name
-python3 - "$url" <<'PYTHON'
+set -o pipefail
+save_archive(){
+    if [ "$chunked" = 1 ]; then
+        LC_ALL=C split -b 2097152 - part-
+    else
+        cat > bundle
+    fi
+}
+extract_verified(){
+    if [ "$chunked" = 1 ]; then
+        export LC_ALL=C
+        set -- part-??
+        test -f "$1"
+        digest=$(cat "$@" | sha256sum)
+        test "${digest%% *}" = "$sha" ||
+            { echo 'Checksum mismatch. Installation cancelled.' >&2; exit 1; }
+        for part in "$@"; do
+            cat "$part"
+            rm "$part"
+        done | tar -xzf -
+    else
+        echo "$sha  bundle" | sha256sum -c -
+        tar -xzf bundle
+        rm bundle
+    fi
+}
+
+url=https://github.com/sabino/vela/releases/download/v1.7.0/$name
+python3 - "$url" <<'PYTHON' | save_archive
 import shutil, sys, urllib.request
-with urllib.request.urlopen(sys.argv[1], timeout=60) as response, open('bundle','wb') as out:
+with urllib.request.urlopen(sys.argv[1], timeout=60) as response:
     if not response.url.startswith('https://'):
         sys.exit('HTTPS required')
-    shutil.copyfileobj(response, out)
+    shutil.copyfileobj(response, sys.stdout.buffer)
 PYTHON
-echo "$sha  bundle" | sha256sum -c -
-tar -xzf bundle
-rm bundle
+extract_verified
 sh ./install ${check:+"$check"}
