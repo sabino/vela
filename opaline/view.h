@@ -596,7 +596,9 @@ static void mini_player(void) {
 }
 static void choose_row(int id, int x, int y, int w, const char *name,
                        bool chosen) {
-  label(x + 21, y + 26, w - 76, 17, 550, ui.ink, name);
+  if (chosen)
+    box(x + 6, y + 2, w - 12, 49, 15, ui.accent, ui.night ? .15 : .075);
+  label(x + 21, y + 26, w - 76, 17, chosen ? 640 : 490, ui.ink, name);
   if (chosen) {
     segment(x + w - 38, y + 27, x + w - 33, y + 32, 2.6, ui.accent);
     segment(x + w - 33, y + 32, x + w - 21, y + 19, 2.6, ui.accent);
@@ -764,7 +766,7 @@ static void sheet(int kind) {
   int W = ui.W, H = ui.H, w = MIN(W - 58, 516), height = 396;
   const char *title = "Options";
   if (kind == QUALITY_SHEET) {
-    height = 165 + 53 * (ui.stream ? ui.stream->count : 0);
+    height = 197 + 53 * (ui.stream ? ui.stream->count : 0);
     title = "Video quality";
   } else if (kind == DETAILS) {
     height = MIN(606, H - 78);
@@ -795,16 +797,37 @@ static void sheet(int kind) {
   circle(CANCEL, x + w - 41, y + 41, 18, ui.fill, ui.sub);
   if (kind == QUALITY_SHEET && ui.stream) {
     choose_row(CHOOSE_QUALITY, x + 6, top, w - 12, "Auto", !ui.lib.quality);
-    for (int i = 0; i < ui.stream->count; i++) {
+    if (!ui.lib.quality && ui.quality >= 0 && ui.quality < ui.stream->count) {
+      char active[42];
+      snprintf(active, sizeof active, "Playing at %dp",
+               ui.stream->actual[ui.quality]);
+      label(x + 106, top + 26, w - 176, 15, 470, ui.sub, active);
+    }
+    for (int i = ui.stream->count - 1; i >= 0; i--) {
       char label[58];
       int px = ui.stream->actual[i];
-      snprintf(label, sizeof label, "%dp%s", px,
-               px <= 144   ? "   ·   Data saver"
-               : px <= 240 ? "   ·   Balanced"
-                           : "");
-      choose_row(CHOOSE_QUALITY + i + 1, x + 6, top + (i + 1) * 53, w - 12,
-                 label, ui.lib.quality == ui.stream->quality[i]);
+      snprintf(label, sizeof label, "%dp", px);
+      int cy = top + (ui.stream->count - i) * 53 + 26;
+      choose_row(CHOOSE_QUALITY + i + 1, x + 6,
+                 top + (ui.stream->count - i) * 53, w - 12, label,
+                 ui.lib.quality && ui.quality == i);
+      if (px >= 720) {
+        int badge = px == 1080 ? 68 : 36;
+        box(x + 105, cy - 11, badge, 22, 7, ui.accent, ui.night ? .17 : .08);
+        center(x + 105 + badge / 2, cy, badge - 2, 12, 670, ui.accent,
+               px == 1080 ? "Full HD" : "HD");
+      }
+      if (ui.stream->fps[i] > 30 && w > 365) {
+        char fps[40];
+        snprintf(fps, sizeof fps, "%d fps source", ui.stream->fps[i]);
+        text_box(x + 188, cy - 10, w - 251, 20, 14, 465, ui.sub, 0, 1, fps);
+      }
+      if (px <= 144)
+        text_box(x + 106, cy - 10, w - 173, 20, 15, 465, ui.sub, 0, 1,
+                 "Data saver");
     }
+    center(W / 2, y + height - 29, w - 36, 14, 475, ui.sub,
+           "Playback may step down to keep audio in sync.");
   } else if (kind == PREFERENCES) {
     switch_row(PREF_AUTO, x + 6, top, w - 12, "Autoplay up next",
                ui.lib.autoplay);

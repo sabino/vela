@@ -315,7 +315,12 @@ static void handle_request(int id) {
   }
   if (covered || H < 680)
     launch("mini-hide-keyboard", NULL);
-  action(id);
+  // A separate Wayland client often covers a HOME canvas. Its first Home
+  // press is still a return, even if the client closed during the preview.
+  if (id == HOME && (covered || delivering_preview))
+    go(HOME);
+  else
+    action(id);
 }
 static void open_target(int id) {
   if (offline) {
@@ -431,6 +436,9 @@ static void lock_changed(bool state) {
   locked = state;
   lock_wall_ready = false;
   if (locked) {
+    rf_wanted[0] = rf_wanted[1] = -1;
+    requested_scan = -1;
+    quick_pending = 0;
     if (grab.frame)
       end_preview(false, false);
     purge_previews();
@@ -448,7 +456,6 @@ static void lock_changed(bool state) {
         zwlr_foreign_toplevel_handle_v1_set_minimized(w->top);
     if (page != HOME)
       go(HOME);
-    desk.position = desk.sheet = 0;
     *notice = 0;
     edge_pending = false;
   }
@@ -1009,8 +1016,8 @@ static int session(void) {
       timeout = timeout < 0 ? 1000 : MIN(1000, timeout);
     f[3].fd = chat.out;
     f[4].fd = chat.tx && chat.tx->len ? chat.in : -1;
-    f[5].fd = voice.mic;
-    f[6].fd = voice.speaker;
+    f[5].fd = voice_bridge ? -1 : voice.mic;
+    f[6].fd = voice_bridge ? -1 : voice.speaker;
     f[6].events = voice.sound && voice.sound->len ? POLLOUT : 0;
     f[7].fd = device.fd;
     if (bubble.until && !locked)
@@ -1034,7 +1041,7 @@ static int session(void) {
       timeout = timeout < 0 ? wait : MIN(timeout, wait);
     }
     timeout = codex_poll_timeout(timeout, ms());
-    f[11].fd = peer_voice.out;
+    f[11].fd = peer_voice.ready ? -1 : peer_voice.out;
     f[12].fd = peer_voice.tx && peer_voice.tx->len ? peer_voice.in : -1;
     timeout = client_poll(f + 13, timeout, ms());
     if (poll(f, COUNT(f), timeout) < 0) {

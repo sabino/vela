@@ -256,6 +256,30 @@ static void check_size(int w, int h) {
   assert(panel == CONTROL && pop.drag);
   end(W - 20, 161, false);
   preview("center");
+  // Both the switch and the icon toggle power. The chevron alone
+  // expands the list, including when the adapter is off.
+  int rx = control_x() + 16, ry = control_top() + 79;
+  for (int bt = 0; bt < 2; bt++) {
+    int id = bt ? POWER_BT : POWER_WIFI;
+    int row = ry + bt * 82;
+    assert(at(rx + 41, row + 38) == id && at(rx + 280, row + 38) == id);
+    assert(at(rx + 352, row + 38) == (bt ? EXPAND_BT : EXPAND_WIFI));
+    assert(rf_display_on(bt));
+    press_key(id, 0);
+    assert(!rf_display_on(bt) && rf_display_on(!bt) && panel == CONTROL &&
+           !expanded);
+    preview("");
+    press_key(bt ? EXPAND_BT : EXPAND_WIFI, 0);
+    assert(expanded == (bt ? BT : WIFI));
+    preview("");
+    press_key(id, 0);
+    assert(rf_display_on(bt));
+    preview("");
+    press_key(EXPAND_BACK, 0);
+    assert(!expanded);
+    fixture();
+    preview("");
+  }
   for (int i = 0; i < nh; i++)
     if (hits[i].id == VOL_SLIDER) {
       struct Hit v = hits[i];

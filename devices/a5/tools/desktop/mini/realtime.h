@@ -3,7 +3,7 @@
 static struct {
   int mic, speaker, serial, level;
   GPid rec, play;
-  bool active, muted;
+  bool active, muted, recovering;
   int64_t speaking_until, mic_due, output_due;
   GString *sound, *pcm;
   char transcript[512];
@@ -30,6 +30,7 @@ static void stop_voice_pipe(int *fd, GPid *pid) {
   *pid = 0;
 }
 static void end_voice(void) {
+  bridge_stop();
   peer_stop();
   stop_voice_pipe(&voice.mic, &voice.rec);
   stop_voice_pipe(&voice.speaker, &voice.play);
@@ -63,7 +64,7 @@ static bool pcm_pipe(bool capture, GPid *child, int *fd, bool video) {
                   "raw",
                   video && capture ? "--buffer-time=240000"
                                    : "--buffer-time=120000",
-                  video ? "--period-time=20000" : NULL,
+                  "--period-time=20000",
                   NULL};
   if (!video)
     return launch_helper(args, capture ? NULL : fd, capture ? fd : NULL, child,
@@ -117,21 +118,26 @@ static bool reply_audible(void) {
 static void mic_toggle(void) {
   if (!voice.active || !foreground_chat())
     return;
+  bridge_pause(voice_bridge);
   if (!voice.muted) {
     stop_voice_pipe(&voice.mic, &voice.rec);
     explicit_bzero(voice.pcm->str, voice.pcm->len);
     g_string_truncate(voice.pcm, 0);
-    peer_mute();
+    voice.level = 0;
     voice.muted = true;
     status_line("Microphone off.");
   } else if (open_audio_pipe(true)) {
     voice.muted = false;
     status_line("Listening…");
-  } else
+  } else {
     disconnect_chat("Could not reopen the microphone.");
+    return;
+  }
+  if (voice_bridge && !bridge_resume(voice_bridge, voice.mic))
+    disconnect_chat("Couldn’t resume live audio.");
 }
 static void live_io(short in, short out) {
-  if (!voice.active)
+  if (!voice.active || voice_bridge)
     return;
   if (!foreground_chat() || panel || mic_disabled) {
     disconnect_chat("Voice ended.");
@@ -172,25 +178,6 @@ static void live_io(short in, short out) {
       ms() < voice.speaking_until + 180 || device.key)
     memset(chunk, 0, n); // Maintain the remote clock without acoustic feedback.
   g_string_append_len(voice.pcm, (char *)chunk, n);
-  if (peer_enabled()) {
-    int level = 0;
-    for (int j = 0; j < n / 2; j++)
-      level = MAX(level, abs(chunk[j]));
-    level = MIN(28, level / 270);
-    if (abs(level - voice.level) > 1 || (!level && voice.level)) {
-      voice.level = level;
-      if (!reduce)
-        stream_paint(false);
-    }
-    while (voice.pcm->len >= VOICE_FRAME) {
-      if (!peer_send(voice.pcm->str, VOICE_FRAME)) {
-        disconnect_chat("Voice uplink couldn’t keep up.");
-        return;
-      }
-      g_string_erase(voice.pcm, 0, VOICE_FRAME);
-    }
-    return;
-  }
   if (voice.pcm->len < sizeof chunk)
     return;
   if (chat.tx->len > 128 * 1024) {
@@ -234,6 +221,16 @@ static void voice_ready(void) {
     return;
   }
   chat.deadline = ms() + 120000;
+  if (peer_enabled()) {
+    if (!peer_voice.ready || !peer_voice.started ||
+        !bridge_start(voice.mic, voice.speaker, peer_voice.in, peer_voice.out,
+                      peer_voice.rx, device.key != NULL)) {
+      disconnect_chat("Couldn’t open live audio.");
+      return;
+    }
+    wipe_wire(&peer_voice.rx);
+    wipe_wire(&peer_voice.tx);
+  }
   voice.active = true;
   voice.sound = g_string_new(NULL);
   voice.pcm = g_string_new(NULL);

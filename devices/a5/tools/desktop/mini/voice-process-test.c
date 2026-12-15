@@ -85,6 +85,12 @@ static void poll_peer(void) {
 static void test_audio_route(void) {
   // The account selects the transport. A signalling acknowledgement
   // alone must never turn on the microphone.
+  assert(mkfifo("mic-in", 0600) == 0 && mkfifo("out-pcm", 0600) == 0);
+  int mic = open("mic-in", O_RDWR | O_NONBLOCK | O_CLOEXEC);
+  int sink = open("out-pcm", O_RDWR | O_NONBLOCK | O_CLOEXEC);
+  assert(mic >= 0 && sink >= 0);
+  fake_helper("microphone", "#!/bin/sh\nexec cat mic-in\n");
+  fake_helper("speaker", "#!/bin/sh\nexec cat >out-pcm\n");
   fake_voice(false);
   g_string_truncate(chat.tx, 0);
   J *account = json_tokener_parse("{\"account\":{\"type\":\"chatgpt\"}}");
@@ -111,27 +117,36 @@ static void test_audio_route(void) {
   while (peer_enabled() && !voice.active && ms() < deadline)
     poll_peer();
   assert(peer_voice.ready && voice.active && voice.rec && voice.play);
-  int16_t tone[VOICE_FRAME / 2] = {0};
-  assert(peer_send(tone, sizeof tone));
-  while (peer_enabled() && voice.sound->len < VOICE_FRAME && ms() < deadline)
-    poll_peer();
-  assert(voice.sound->len == VOICE_FRAME && !reply_audible());
-  tone[0] = 3240;
-  assert(peer_send(tone, sizeof tone));
-  while (peer_enabled() && voice.sound->len < 2 * VOICE_FRAME &&
-         ms() < deadline)
-    poll_peer();
-  assert(voice.sound->len == 2 * VOICE_FRAME && reply_audible());
-  assert(!memcmp(voice.sound->str + VOICE_FRAME, tone, sizeof tone));
-  assert(peer_send(tone, sizeof tone));
+  assert(voice_bridge && voice_bridge->thread && !peer_voice.tx &&
+         !peer_voice.rx);
+  // The Wayland loop does no media work. Simulate a busy UI while both
+  // directions continue to run and the first audio packet is delivered.
+  int16_t tone[PCM_SAMPLES] = {0}, received[PCM_SAMPLES];
+  for (int active = 0; active <= 1; active++) {
+    tone[0] = active ? 3240 : 0;
+    struct pollfd f = {sink, POLLIN, 0};
+    assert(write(mic, tone, PCM_BYTES) == PCM_BYTES);
+    assert(poll(&f, 1, 2500) == 1);
+    assert(read(sink, received, PCM_BYTES) == PCM_BYTES);
+    assert(!memcmp(received, tone, PCM_BYTES));
+    codex_maintenance(ms());
+    assert(reply_audible() == !!active);
+  }
   mic_toggle();
-  assert(!peer_voice.tx->len && voice.muted && !voice.rec);
+  assert(voice.muted && !voice.rec && voice_bridge && voice_bridge->mic == -1);
+  assert(voice_bridge->thread);
   locked = true;
   codex_maintenance(ms());
   assert(!chat.task && !voice.active && !peer_enabled() && !voice.play);
   locked = false;
   drain_voice_helpers();
   assert(waitpid(pid, NULL, WNOHANG) == -1 && errno == ECHILD);
+  assert(!voice_bridge);
+  close(mic);
+  close(sink);
+  assert(!unlink("mic-in") && !unlink("out-pcm"));
+  fake_helper("microphone", "#!/bin/sh\nexec sleep 30\n");
+  fake_helper("speaker", "#!/bin/sh\nexec sleep 30\n");
   puts("PASS WebRTC v3, readiness, silent and audible replies, mute and lock");
 }
 static void check_voice_lifecycle(void) {

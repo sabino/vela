@@ -14,10 +14,12 @@ enum {
   EXPAND_BT,
   EXPAND_BACK,
   EXPAND_RESCAN,
+  POWER_WIFI,
+  POWER_BT,
   QUICK_PEER = 1670,
   RESULT = 1700
 };
-static int expanded, first_result;
+static int first_result;
 static bool edge_pending, hide_keys;
 static void show_panel(int kind, bool drag);
 static void close_panel(void);
@@ -81,13 +83,18 @@ static void cross_button(int id, int x, int y) {
 static int control_x(void) { return W - 436; }
 static int control_top(void) { return H > W ? 48 : 26; }
 static int control_bottom(void) { return control_top() + 556; }
-static const char *radio_label(int radio) {
-  struct radios *r = &wireless[radio];
-  if (*r->linked)
-    return r->linked;
-  if (radio)
-    return r->online ? "On" : "Off";
-  return connected ? "Connected" : "Not connected";
+static void control_power(int bt, int right, int y) {
+  bool active = rf_display_on(bt);
+  box(right - 54, y - 16, 54, 32, 16,
+      active ? BLUE
+      : dark ? 0x56565b
+             : 0xc5c7cf,
+      1);
+  int knob = right - (active ? 16 : 38);
+  dot(knob, y + 1, 14, 0x111119, .12);
+  dot(knob, y, 13.5, WHITE, 1);
+  if (rf_wanted[bt] >= 0)
+    ring(knob, y, 7, 2.3, .72, active ? BLUE : MUTED, 1);
 }
 static int card_state(int bt, bool on) { return dark * 4 + bt * 2 + on; }
 static void radio_card(int x, int top, int bt, bool on) {
@@ -185,12 +192,12 @@ static void control(void) {
     chevron(x + 24, y + 116, -1, BLUE);
     hit(EXPAND_BACK, x, y + 79, 52, 75);
     icon(expanded, x + 75, y + 116, 42);
-    txt(x + 107, y + 104, 17, 640, INK, L, w - 205, names[expanded]);
-    txt(x + 107, y + 129, 14, 510, MUTED, L, w - 205, radio_label(bt));
-    txt(x + w - 16, y + 116, 15, 610, BLUE, R, 85,
-        job ? "Scanning…" : "Refresh");
-    hit(EXPAND_RESCAN, x + w - 95, y + 79, 95, 75);
-    int count = MIN(4, r->count);
+    txt(x + 107, y + 104, 17, 640, INK, L, w - 193, names[expanded]);
+    txt(x + 107, y + 129, 14, 510, MUTED, L, w - 193, rf_label(bt));
+    control_power(bt, x + w - 17, y + 116);
+    hit(bt ? POWER_BT : POWER_WIFI, x + w - 88, y + 79, 88, 75);
+    bool on = rf_display_on(bt);
+    int count = on ? MIN(4, r->count) : 0;
     for (int i = 0; i < count; i++) {
       int t = y + 168 + i * 68;
       struct peer *p = r->list + i;
@@ -211,20 +218,28 @@ static void control(void) {
     }
     if (!count)
       txt(x + w / 2, y + 279, 17, 530, MUTED, C, w - 20,
-          job                ? "Looking nearby…"
-          : bt && !r->online ? "Bluetooth is off"
+          rf_wanted[bt] >= 0 ? rf_label(bt)
+          : !on              ? (bt ? "Bluetooth is off" : "Wi-Fi is off")
+          : job              ? "Looking nearby…"
                              : "No connections found");
-    button(expanded, x, y + 465, w, 56, BLUE, WHITE,
+    if (on)
+      button(EXPAND_RESCAN, x, y + 437, w, 43, WHITE, BLUE,
+             job ? "Scanning…" : "Refresh");
+    button(expanded, x, y + 487, w, 49, BLUE, WHITE,
            bt ? "Bluetooth Settings" : "Wi-Fi Settings");
   } else {
     if (!generating_ui) {
       for (int i = 0; i < 2; i++) {
         int top = y + 79 + 82 * i;
-        bool on = i ? wireless[1].online : connected;
+        bool on = rf_display_on(i);
         radio_card(x, top, i, on);
-        txt(x + 79, top + 50, 15, 510, on ? BLUE : MUTED, L, w - 125,
-            radio_label(i));
-        hit(i ? EXPAND_BT : EXPAND_WIFI, x, top, w, 75);
+        txt(x + 79, top + 50, 15, 510, on ? BLUE : MUTED, L, w - 211,
+            rf_label(i));
+        control_power(i, x + w - 69, top + 37);
+        line(x + w - 53, top + 17, x + w - 53, top + 58, 1, lettering(MUTED),
+             .22);
+        hit(i ? POWER_BT : POWER_WIFI, x, top, w - 53, 75);
+        hit(i ? EXPAND_BT : EXPAND_WIFI, x + w - 53, top, 53, 75);
       }
       panel_slider(BRIGHT, x, y + 248, bright / (double)MAX(blmax, 1));
       panel_slider(VOL_SLIDER, x + 92, y + 248, volume / 100.);
@@ -309,7 +324,9 @@ static bool panel_action(int id) {
       external_key(id, false);
     return true;
   }
-  if (id == EXPAND_WIFI || id == EXPAND_BT || id == EXPAND_RESCAN) {
+  if (id == POWER_WIFI || id == POWER_BT) {
+    rf_toggle(id == POWER_BT);
+  } else if (id == EXPAND_WIFI || id == EXPAND_BT || id == EXPAND_RESCAN) {
     if (id != EXPAND_RESCAN)
       expanded = id == EXPAND_BT ? BT : WIFI;
     rf_scan(expanded == BT);

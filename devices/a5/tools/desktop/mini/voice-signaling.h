@@ -98,39 +98,13 @@ static void peer_description(const char *line) {
   } else if (peer_voice.answered && !peer_voice.ready && !peer_voice.tx->len &&
              !strcmp(str(data, "transport"), "ready")) {
     peer_voice.ready = true;
-    if (peer_voice.started)
-      voice_ready();
   } else
     disconnect_chat("Couldn’t negotiate voice.");
   if (data)
     json_object_put(data);
 }
-static void peer_audio(const void *data, size_t length) {
-  if (!length || !voice.active || !voice.sound)
-    return;
-  if (voice.sound->len + length > VOICE_BACKLOG * 2) {
-    disconnect_chat("Voice playback couldn’t keep up.");
-    return;
-  }
-  if (!voice.sound->len)
-    voice.output_due = ms() + 5000;
-  g_string_append_len(voice.sound, data, length);
-  // A remote peer can keep sending digital silence between utterances.
-  // Only audible output should duck the microphone and animate the orb.
-  const uint8_t *p = data;
-  for (size_t i = 0; i + 1 < length; i += 2) {
-    int16_t sample;
-    memcpy(&sample, p + i, 2);
-    if (abs((int)sample) > 180) {
-      if (ms() >= voice.speaking_until)
-        dirty = true;
-      voice.speaking_until = ms() + (voice.sound->len + 47) / 48 + 65;
-      break;
-    }
-  }
-}
 static void peer_io(short input, short output) {
-  if (!peer_enabled())
+  if (!peer_enabled() || peer_voice.ready)
     return;
   if (chat.task != LIVE_VOICE || !foreground_chat() || panel || mic_disabled ||
       session_lock()) {
@@ -155,10 +129,6 @@ static void peer_io(short input, short output) {
       disconnect_chat("Voice connection closed.");
       break;
     }
-    if (peer_voice.ready) {
-      peer_audio(data, n);
-      continue;
-    }
     g_string_append_len(peer_voice.rx, (const char *)data, n);
     if (peer_voice.rx->len > 96000) {
       disconnect_chat("Voice response was too large.");
@@ -173,11 +143,14 @@ static void peer_io(short input, short output) {
     peer_description(line);
     if (!peer_enabled())
       break;
-    if (peer_voice.ready && consumed < peer_voice.rx->len)
-      peer_audio(line + consumed, peer_voice.rx->len - consumed);
-    if (peer_enabled()) {
-      explicit_bzero(peer_voice.rx->str, peer_voice.rx->len);
-      g_string_truncate(peer_voice.rx, 0);
+    // A single read can include the first audio packet. Preserve those bytes
+    // even if the app server's started notification is still in flight.
+    explicit_bzero(peer_voice.rx->str, consumed);
+    g_string_erase(peer_voice.rx, 0, consumed);
+    if (peer_voice.ready) {
+      if (peer_voice.started)
+        voice_ready();
+      return;
     }
   }
 }

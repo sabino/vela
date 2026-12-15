@@ -223,9 +223,14 @@ static bool in_atlas(int i) {
          (slots[i].sheet >= atlas_first && slots[i].sheet <= atlas_last) ||
          i == desk.held;
 }
+static int atlas_page(void) {
+  return desk.returning ? CLAMP((int)round(desk.position), 0, page_count - 1)
+                        : desk.sheet;
+}
 static void create_atlas(void) {
-  atlas_first = slot_count <= 78 ? 0 : MAX(0, desk.sheet - 1);
-  atlas_last = slot_count <= 78 ? MAX_PAGES : desk.sheet + 1;
+  int center_page = atlas_page();
+  atlas_first = slot_count <= 78 ? 0 : MAX(0, center_page - 1);
+  atlas_last = slot_count <= 78 ? MAX_PAGES : center_page + 1;
   int u = 0, v = CHROME_Y + CHROME_H * 2 + 2;
   memset(cells, 0, sizeof cells);
   for (int i = 0; i < slot_count; i++) {
@@ -363,8 +368,8 @@ static void prepare_home(void) {
   bool rebuild = !gpu.atlas.id || changed ||
                  atlas_generation != catalog_generation ||
                  atlas_count != slot_count || atlas_pages != page_count ||
-                 atlas_first > MAX(0, desk.sheet - 1) ||
-                 atlas_last < MIN(page_count - 1, desk.sheet + 1);
+                 atlas_first > MAX(0, atlas_page() - 1) ||
+                 atlas_last < MIN(page_count - 1, atlas_page() + 1);
   if (!rebuild)
     for (int i = 0; i < slot_count; i++)
       if (in_atlas(i) && !cells[image_index(slots[i].id)].w) {

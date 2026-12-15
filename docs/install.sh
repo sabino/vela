@@ -4,13 +4,13 @@ set -eu
 umask 077
 check=
 name=vela-armv7.tar.gz
-sha=90658ca73092a5fb0c58ac75c86020be372fd4e93e162ef348ddb5be15bd0878
+sha=811a63d28fee6e5b3bf24d86696ad15bdaf85f28fa5d503e19e7b6a6f72875e8
 stage=/root
 for arg in "$@"; do
     case "$arg" in
         --check) check=--check ;;
-        --upgrade) test "$stage" = /root; name=vela-upgrade-armv7.tar.gz; sha=cef4cb1eb8fc32f37972cf976ae96b723878870326d01b6fab4a4bbfef762b64; stage=/tmp ;;
-        --compact) test "$stage" = /root; name=vela-compact-armv7.tar.gz; sha=331aa3896d45f5bf9f10ee6247c42c01d0824a3441c2d25757204869525a87ab; stage=/tmp ;;
+        --upgrade) test "$stage" = /root; name=vela-upgrade-armv7.tar.gz; sha=7643286d5c1c603a5960513830cba25f4ee64d0ccc14113b2f827f38d77fc9bc; stage=/tmp ;;
+        --compact) test "$stage" = /root; name=vela-compact-armv7.tar.gz; sha=58c70da065b535134483bdfb88a530b93c7968b93ce0661b5670912f1b2f0acf; stage=/tmp ;;
         *) echo 'Usage: sh install.sh [--upgrade|--compact] [--check]' >&2; exit 2 ;;
     esac
 done
@@ -40,7 +40,7 @@ if [ "$name" = vela-compact-armv7.tar.gz ]; then
     scratch=1
 fi
 cd "$work"
-url=https://github.com/sabino/vela/releases/download/v1.4.2/$name
+url=https://github.com/sabino/vela/releases/download/v1.5.0/$name
 python3 - "$url" <<'PYTHON'
 import shutil, sys, urllib.request
 with urllib.request.urlopen(sys.argv[1], timeout=60) as response, open('bundle','wb') as out:

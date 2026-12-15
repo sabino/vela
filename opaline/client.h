@@ -6,7 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-enum { OP_RESULTS = 32, OP_LEVELS = 4, OP_TOKEN = 4096, OP_MEDIA_URL = 16384 };
+enum { OP_RESULTS = 32, OP_LEVELS = 6, OP_TOKEN = 4096, OP_MEDIA_URL = 16384 };
 typedef struct {
   char id[12], title[300], by[120], channel[25], duration[32], detail[112];
 } OpVideo;
@@ -19,7 +19,7 @@ typedef struct {
   OpVideo video;
   char picture[OP_LEVELS][OP_MEDIA_URL], sound[OP_MEDIA_URL];
   char description[2500], views[96];
-  int quality[OP_LEVELS], actual[OP_LEVELS], count;
+  int quality[OP_LEVELS], actual[OP_LEVELS], fps[OP_LEVELS], count;
   int64_t length;
   bool muxed[OP_LEVELS];
 } OpStream;

@@ -859,6 +859,34 @@ static void codex_maintenance(int64_t now) {
   }
   if (chat.task != LIVE_VOICE)
     return;
+  if (voice_bridge) {
+    VoiceBridge *r = voice_bridge;
+    g_atomic_int_set(&r->blocked, device.key != NULL);
+    int error = g_atomic_int_get(&r->error);
+    if (error) {
+      disconnect_chat(
+          error == CALL_CAPTURE    ? "No microphone data. Check the microphone."
+          : error == CALL_PLAYBACK ? "Speaker stopped responding."
+          : error == CALL_LOCKED   ? "Voice ended."
+          : error == CALL_LINK     ? "Audio connection stalled. Check Wi-Fi."
+                                   : "Voice connection closed.");
+      return;
+    }
+    bool talking = g_atomic_int_get(&r->speaking);
+    bool recovering = g_atomic_int_get(&r->recovering);
+    int level = voice.muted ? 0 : g_atomic_int_get(&r->level);
+    bool repaint =
+        voice.recovering != recovering || talking != !!voice.speaking_until;
+    voice.recovering = recovering;
+    voice.speaking_until = talking ? now + 200 : 0;
+    if (talking)
+      chat.deadline = now + 120000;
+    if (repaint || (!reduce && (abs(voice.level - level) > 1 ||
+                                (!level && voice.level)))) {
+      voice.level = level;
+      stream_paint(false);
+    }
+  }
   if (now >= chat.deadline) {
     disconnect_chat(
         voice.active ? "Voice timed out. Tap Start live voice to reconnect."
@@ -871,7 +899,7 @@ static void codex_maintenance(int64_t now) {
     voice.speaking_until = 0;
     dirty = true;
   }
-  if (voice.active && !voice.muted && now >= voice.mic_due) {
+  if (voice.active && !voice_bridge && !voice.muted && now >= voice.mic_due) {
     disconnect_chat("No microphone data. Check the microphone and try again.");
     return;
   }
@@ -888,11 +916,13 @@ static int codex_poll_timeout(int timeout, int64_t now) {
   if (!chat.task)
     return timeout;
   int64_t due = chat.deadline;
+  if (voice_bridge)
+    due = MIN(due, now + 80);
   if (chat.pid > 1 && chat.memory_check)
     due = MIN(due, chat.memory_check);
   if (voice.active && voice.speaking_until && !voice.sound->len)
     due = MIN(due, voice.speaking_until + 180);
-  if (voice.active && !voice.muted)
+  if (voice.active && !voice_bridge && !voice.muted)
     due = MIN(due, voice.mic_due);
   if (voice.active && voice.output_due)
     due = MIN(due, voice.output_due);

@@ -89,7 +89,10 @@ bool op_restore(OpLibrary *l) {
     return false;
   }
   int q = json_object_get_int(get(j, "quality"));
-  l->quality = (q == 144 || q == 240 || q == 360 || q == 480) ? q : 0;
+  l->quality =
+      (q == 144 || q == 240 || q == 360 || q == 480 || q == 720 || q == 1080)
+          ? q
+          : 0;
   l->private_mode = json_object_get_boolean(get(j, "private"));
   l->autoplay = json_object_get_boolean(get(j, "autoplay"));
   l->locked = json_object_get_boolean(get(j, "locked"));

@@ -2,22 +2,22 @@
 
 A native touch desktop and app platform for the first Wi-Fi iPad mini running Cascadia Linux. Vela keeps labwc for window composition and supplies the Home screen, system bar, a resident gesture lock, Settings, a small app store and a Codex workspace. This independent project builds on [Project Cascadia](https://github.com/rzxvx/Project-Cascadia).
 
-[Install](https://sabino.pro/vela/install.html) · [App Store](https://sabino.pro/vela/store.html) · [Illustrated guide](https://sabino.pro/vela/guide.html) · [PDF](https://sabino.pro/vela/Vela-Guide.pdf) · [SDK](https://sabino.pro/vela/sdk.html) · [Release](https://github.com/sabino/vela/releases/tag/v1.4.2)
+[Install](https://sabino.pro/vela/install.html) · [App Store](https://sabino.pro/vela/store.html) · [Illustrated guide](https://sabino.pro/vela/guide.html) · [PDF](https://sabino.pro/vela/Vela-Guide.pdf) · [SDK](https://sabino.pro/vela/sdk.html) · [Release](https://github.com/sabino/vela/releases/tag/v1.5.0)
 
 ![Landscape Home, ARM test capture](docs/images/home.png)
 
 ## Hardware preview
 
-The target is P105, Alpine ARMv7 hard-float and a working Cascadia labwc session. Existing iOS installations, partitioning, boot firmware and kernel deployment are outside the installer. Vela 1.4.1 ran on a physical P105. See the [test record](VERIFICATION.md#vela-141-on-the-p105). Treat the slide lock as a gesture guard. It has no passcode.
+The target is P105, Alpine ARMv7 hard-float and a working Cascadia labwc session. Existing iOS installations, partitioning, boot firmware and kernel deployment are outside the installer. Vela 1.5.0 ran on a physical P105. See the [test record](VERIFICATION.md#vela-150-on-the-p105). Treat the slide lock as a gesture guard. It has no passcode.
 
-## Vela 1.4.2
+## Vela 1.5.0
 
-Download the [ARMv7 release](https://github.com/sabino/vela/releases/tag/v1.4.2) or [build from source](devices/a5/tools/desktop/mini/README.md). Use **--compact** to install the compressed executable, or **--upgrade** if this release’s executable is already on the iPad.
+Download the [ARMv7 release](https://github.com/sabino/vela/releases/tag/v1.5.0) or [build from source](devices/a5/tools/desktop/mini/README.md). Use **--compact** to install the compressed executable, or **--upgrade** if this release’s executable is already on the iPad.
 
-* **Home and the status bar.** Swipe across pages, drag and swap icons, or tap the clock and battery. The first five positions belong to the dock. App Library and Search share the same catalog as Home. It includes trusted Linux desktop entries, installed store modules and validated personal apps. When both SuperTux launchers are available, Home uses touch controls. The separate keyboard version remains in App Library.
+* **Home and the status bar.** Press Home to return to the page you left. A separate press while on the grid glides back to page one. Swipe across pages, drag icons or tap the clock and battery. The first five positions belong to the dock. App Library and Search share the same catalog as Home. It includes trusted Linux desktop entries, installed store modules and validated personal apps. When both SuperTux launchers are available, Home uses touch controls. The separate keyboard version remains in App Library.
 * **App Switcher.** Double-press Home or slowly swipe up. The current screen shrinks into its card. Home waits 340 ms for a second press. Press it once in the switcher to return to the same view. Flick a card up to dismiss it or choose Close All. The green mark means running, amber means paused. Swipe in from the left edge to alternate between apps. [Watch the gesture demo](https://sabino.pro/vela/Switcher.mp4).
 * **Live indicators.** Settings → Status Bar controls RAM use, CPU load, storage busy time and running user apps independently. Tap a reading for Task Manager. A recent card alone does not count as a running app. A busy flash queue can delay even a small save.
-* **YouTube.** This [native ARMv7 player](opaline/) adapts the iOS 9 Opaline layout. Tap YouTube or find it in App Store. Search public videos, follow channels, queue clips, save links and resume playback. Scroll beneath the mini-player without covering the picture. Video stays in view above the details in portrait and beside Up next in landscape. History and the optional passcode verifier stay on this device.
+* **YouTube.** This [native ARMv7 player](opaline/) adapts the iOS 9 Opaline layout. Tap YouTube or find it in App Store. Search public videos, follow channels, queue clips and resume playback. Choose **Quality** for 720p and 1080p when the video offers a compatible H.264 stream. The player can lower the resolution if video falls behind the audio. Scroll beneath the mini-player without covering the picture. Video stays in view above the details in portrait and beside Up next in landscape. History and the optional passcode verifier stay on this device.
 * **Task Manager.** See live process, CPU, memory, disk and network data. Settings → Services lists session and system services. Switches control six supported helpers. Remote access and essential hardware remain protected.
 * **App Store.** Find installed Linux programs, including SuperTux, Neverball and Screenpad where available. A minus sign and confirmation remove apps from Vela. Get puts them back without losing their documents.
 * **Widgets.** Hold an icon or empty space and tap Add Widget. Clock, Batteries, Codex, Calendar, Notes, Storage, Wi-Fi and Weather use the same gesture system. Move, resize or remove a widget in edit mode. Layout changes go through an ordered save queue.
@@ -31,7 +31,7 @@ Vela is an independent Linux desktop. Apple-only apps and services such as iMess
 
 ## Search, Control Center and the keyboard
 
-Pull down in the middle of Home for [Search](https://sabino.pro/vela/guide.html#search). Type a few letters or a calculation. Pull down from the top edge for [Control Center](https://sabino.pro/vela/guide.html#controls), even over another app. Tap Wi-Fi or Bluetooth to see nearby connections. Tap an entry for details in Settings. Swipe up or tap outside to dismiss either panel.
+Pull down in the middle of Home for [Search](https://sabino.pro/vela/guide.html#search). Type a few letters or a calculation. Pull down from the top edge for [Control Center](https://sabino.pro/vela/guide.html#controls), even over another app. Tap the Wi-Fi or Bluetooth switch to change power. Tap the chevron for nearby connections. Auto-join and start-at-boot settings stay unchanged. Tap an entry for details in Settings. Swipe up or tap outside to dismiss either panel.
 
 In **Settings → Display &amp; Brightness**, choose Light, Dark or Automatic and set the keyboard separately. Turn **Settings → Keyboard → Character preview** on or off. Hold a letter to see a larger keycap. Flick down to type its small upper symbol. Vela hides previews in its Wi-Fi password editor and for recognized password, one-time-code and card fields in its touch browser. For other Linux apps and sites with custom fields, switch previews off before sensitive typing. The globe switches between number and punctuation hints and Portuguese alternatives. Vela uses a native Linux keyboard. The microphone shortcut opens Codex Voice and waits for your input.
 
@@ -49,7 +49,7 @@ Use Voice to choose experimental live audio or dictation with review. System sta
 
 The Vela app server turns off automatic plugin and cloud connector discovery on this low-memory system. Project, device and local app-building tools stay available. Terminal launches keep their own configuration. A fresh live voice session and a model refresh avoid initializing SQLite history. Text conversations and resumed sessions still use the same account and project directory.
 
-Fresh Voice sessions can reuse the existing text-model catalog. Helper aliases use a capped 256 KiB memory filesystem when the launcher finds an empty, private per-user folder. ChatGPT sign-in uses WebRTC with a temporary Opus audio helper. If prompted, tap **Get voice support** for a one-time installation of four pinned Alpine libraries. API-key connections use the app server’s WebSocket route. The microphone opens only after negotiation. Mute, leaving the app and locking all stop capture.
+Fresh Voice sessions can reuse the existing text-model catalog. Helper aliases use a capped 256 KiB memory filesystem when the launcher finds an empty, private per-user folder. ChatGPT sign-in uses WebRTC with a temporary Opus audio helper. If prompted, tap **Get voice support** for a one-time installation of four pinned Alpine libraries. API-key connections use the app server’s WebSocket route. A call-only worker keeps the microphone and speaker moving independently of redraws. It bounds each queue and uses SpeexDSP echo cancellation where available. The microphone opens only after negotiation. Mute, leaving the app and locking all stop capture.
 
 ## LibreWolf on a 512 MiB tablet
 
@@ -61,7 +61,7 @@ For extensions and downloads, choose **••• → Desktop LibreWolf**. This c
 
 ![LibreWolf with the touch toolbar on an isolated P105 test display](docs/images/browser-touch.png)
 
-## Install Vela 1.4.2
+## Install Vela 1.5.0
 
 The next normal labwc session starts one Vela shell. It does not start Waybar, the star wallpaper or a second keyboard. Installation preserves the previous session configuration and any original Settings program.
 
@@ -71,11 +71,11 @@ From a Windows, macOS or Linux host, download [install.py](https://sabino.pro/ve
 python3 install.py IPAD_ADDRESS --compact
 ```
 
-The **--compact** option uses a 94.1 MiB read-only SquashFS image in place of the 226.3 MiB executable. It requires loop support and free staging memory. The launcher mounts it on startup. The same code, sign-in, history and project files are used. Omit the flag for a conventional installation. If the exact CLI from 1.4.1 is already present, choose `--upgrade` to transfer only the desktop package. The same flags work with `install.sh`. A prior 1.4.0 CLI requires one full or compact installation of 1.4.2.
+The **--compact** option uses a 94.1 MiB read-only SquashFS image in place of the 226.3 MiB executable. It requires loop support and free staging memory. The launcher mounts it on startup. The same code, sign-in, history and project files are used. Omit the flag for a conventional installation. If the matching CLI from 1.4.1 or 1.4.2 is already present, choose `--upgrade` to transfer only the desktop package. The same flags work with `install.sh`. A prior 1.4.0 CLI requires one full or compact installation of 1.5.0.
 
 Use `--check` to run only the device preflight or `--verify-only` to check the download locally. Supply `-i PATH` to select an SSH key. Confirm the iPad’s host key. On the tablet itself, download [install.sh](https://sabino.pro/vela/install.sh) and run `sh install.sh` as root. Both installers check the pinned release digest. The next normal labwc session picks up the desktop. Save the recovery command printed during installation.
 
-## What ships in 1.4.2
+## What ships in 1.5.0
 
 | Component | Runtime behavior |
 | --- | --- |

@@ -21,6 +21,50 @@ static void home_button_test(void) {
   assert(home_click_expired(&h, 3100 + HOME_CLICK_GAP));
   assert(!home_click_expired(&h, 4000));
 }
+static void page_return_test(void) {
+  // The canvas can still be HOME when a separate Wayland app is in front.
+  // Returning from it is different from pressing Home on a visible grid.
+  int saved_count = page_count;
+  bool saved_reduce = reduce;
+  page_count = 4;
+  reduce = false;
+  for (int external = 0; external <= 1; external++) {
+    desk.position = desk.sheet = 3;
+    if (!external)
+      go(CALC);
+    covered = external;
+    handle_request(HOME);
+    covered = false;
+    assert(page == HOME && desk.sheet == 3 && desk.position == 3 &&
+           !desk.settle);
+    action(HOME);
+    assert(desk.returning && desk.settle && desk.sheet == 0 &&
+           desk.position == 3);
+    int64_t start = desk.settle;
+    double prev = desk.position;
+    for (int i = 16; i <= 432; i += 16) {
+      home_advance(start + i);
+      assert(desk.position <= prev && prev - desk.position < .25 &&
+             desk.position >= 0);
+      prev = desk.position;
+    }
+    assert(!desk.settle && !desk.returning && !desk.position);
+  }
+  desk.sheet = 2;
+  desk.position = 1.7;
+  home_shortcut(4000);
+  assert(desk.from == 1.7 && desk.sheet == 0 && desk.settle);
+  home_advance(4700);
+  desk.position = desk.sheet = 2;
+  lock_changed(true);
+  lock_changed(false);
+  assert(desk.position == 2 && desk.sheet == 2);
+  reduce = true;
+  action(HOME);
+  assert(!desk.settle && !desk.sheet && !desk.position);
+  page_count = saved_count;
+  reduce = saved_reduce;
+}
 static cairo_surface_t *output(void) { return images[(++seq) & 1]; }
 static void frame(void) { present(output(), ms()); }
 static void snapshot(const char *what) {
@@ -231,6 +275,8 @@ static void exercise(int w, int h) {
   action(CALC);
   frame();
   assert(!animation.kind && page == CALC);
+  go(HOME);
+  page_return_test();
   reset_motion();
   for (int i = 0; i < 2; i++)
     cairo_surface_destroy(images[i]);

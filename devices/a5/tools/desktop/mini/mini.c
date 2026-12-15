@@ -26,8 +26,8 @@
 #define BAT "/sys/class/power_supply/battery/"
 #define LOCK "/run/cascadia-screen-locked"
 #define CONFIG "/etc/cascadia"
-#define VELA_SERIES "1.4"
-#define VELA_VERSION VELA_SERIES ".1"
+#define VELA_SERIES "1.5"
+#define VELA_VERSION VELA_SERIES ".0"
 #define WHITE 0xffffff
 #define INK 0x151518
 #define MUTED 0x67676e
@@ -859,8 +859,6 @@ static void go(int id) {
     if (id != HOME)
       note_launch(id);
     home_cancel();
-    if (id == HOME)
-      turn_page(0, ms());
   }
   if (page == SETTINGS && id != SETTINGS) {
     confirm_direct = false;
@@ -960,7 +958,9 @@ static void action(int id) {
     return;
   }
   if (id == HOME && !panel) {
-    if (page == SWITCHER)
+    if (page == HOME && !covered)
+      home_shortcut(ms());
+    else if (page == SWITCHER)
       dismiss_switcher();
     else if (page == LIBRARY)
       go(library_source);

@@ -3,25 +3,25 @@
 // authentication, tool requests and transcripts stay with the app server.
 // Neither the microphone nor the speaker is opened by this process.
 #define _GNU_SOURCE
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <json-c/json.h>
+#include <limits.h>
+#include <opus/opus.h>
+#include <poll.h>
+#include <rtc/rtc.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/prctl.h>
 #include <sys/random.h>
-#include <unistd.h>
-#include <signal.h>
-#include <errno.h>
-#include <poll.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <stdatomic.h>
-#include <string.h>
-#include <stdbool.h>
 #include <time.h>
-#include <stdio.h>
-#include <json-c/json.h>
-#include <rtc/rtc.h>
-#include <opus/opus.h>
-#include <fcntl.h>
-#include <arpa/inet.h>
-#include <limits.h>
+#include <unistd.h>
 static atomic_int connected, gathered;
 static void gather(int p, rtcGatheringState state, void *data) {
   if (state == RTC_GATHERING_COMPLETE)
@@ -121,6 +121,9 @@ static void incoming(int track, const char *data, int len, void *ctx) {
   if (len > 0 && data && unwrap((const uint8_t *)data, (size_t)len, &pkt))
     (void)!write(channel_pipe[1], &pkt, sizeof pkt);
 }
+// The Codex app server consumes the sideband events. Drain the duplicate
+// data channel locally so an idle receive queue cannot grow through a call.
+static void event_received(int dc, const char *data, int len, void *context) {}
 struct queue {
   struct packet slot[WINDOW];
   int count, previous;
@@ -167,11 +170,17 @@ static int playout(struct queue *q, OpusDecoder *decoder, int64_t at) {
     q->due = at;
   int bytes = n * 2;
   for (int offset = 0; offset < bytes;) {
-    ssize_t sent =
-        write(STDOUT_FILENO, (uint8_t *)samples + offset, bytes - offset);
+    // Keep every PCM write atomic. A stalled playback pipe must never
+    // stop us reading the user's speech or servicing the RTP clock.
+    int part = bytes - offset;
+    if (part > FRAME * 2)
+      part = FRAME * 2;
+    ssize_t sent = write(STDOUT_FILENO, (uint8_t *)samples + offset, part);
     if (sent < 0 && errno == EINTR)
       continue;
-    if (sent <= 0)
+    if (sent < 0 && errno == EAGAIN)
+      break;
+    if (sent != part)
       return -1;
     offset += sent;
   }
@@ -206,6 +215,9 @@ static int exchange(int track, uint32_t ssrc) {
   memcpy(rtp + 8, &id, sizeof id);
   alarm(0);
   if (output("transport", "ready") == EOF)
+    return 17;
+  int flags = fcntl(STDOUT_FILENO, F_GETFL);
+  if (flags < 0 || fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK) < 0)
     return 17;
   while (atomic_load(&connected) < RTC_FAILED) {
     int64_t delay = jitter.count ? jitter.due - now() : 800;
@@ -329,6 +341,8 @@ int main(int argc, char **argv) {
       return 8;
     usleep(16000);
   }
+  if (rtcSetMessageCallback(dc, event_received) < 0)
+    return 22;
   int status = exchange(tr, ssrc);
   rtcClosePeerConnection(pc);
   rtcDeletePeerConnection(pc);

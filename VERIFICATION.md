@@ -1,3 +1,31 @@
+# Vela 1.5.0 on the P105
+
+The first three changes installed on the physical iPad mini were the launcher, the Voice peer and the native player. All 170 files in the runtime manifest matched. The tests below used the same compositor and the existing account and profiles on Cascadia Linux 6.12. Screen content used to check page dots and switch colors was measured on the tablet.
+
+## Home and Control Center
+
+* On page two, one Home press from Calculator returned to page two. The next press moved the indicator back to the first page with 16 observed display updates. Repeating the sequence with YouTube in its own Wayland window gave 17 updates. The player minimized and its saved library was unchanged. Input used the normal GPIO key handler. The counts include compositor activity.
+* The Wi-Fi control disabled the radio and took the link down. It reconnected with the same address and DNS configuration about 6.7 seconds after the second tap. The existing network and a single supplicant were retained. USB SSH stayed available.
+* The Bluetooth control powered the adapter on in about 0.45 seconds and off in 0.29 seconds. The tile and the adapter agreed after a quick reversal too. This tests power control. It does not measure accessory pairing or audio routing.
+
+## Voice
+
+The relay moves 20 ms audio frames independently of the drawing loop. When one side stalls, it bounds the queue and drops stale audio. A synthetic check on the iPad resumed after two 1.44-second stalls. A 155-second two-way WebRTC test offered 7,750 frames in each direction. With playback paused deliberately for two intervals totaling 5.5 seconds, the other direction still received 274 frames during those intervals. Both peers shut down normally.
+
+In one signed-in session on the iPad, three short synthetic prompts produced three matching replies including recall of the first answer. There were 1,089 outgoing frames and zero waits for the transport to accept one. A separate six-second microphone check produced 288,000 bytes at 24 kHz mono with silence playing. The account test used synthetic input. These checks do not measure real-room echo, accent recognition or conversational latency for a person.
+
+## HD video
+
+Here are short playback samples with the compact software decoder, the installed SGX renderer and audio muted. The test build counted submissions through the real player on the portrait display. It skipped history writes. Video frames submitted and panel refreshes are different measurements.
+
+| H.264 source | Playback position | Frames submitted | Observed result |
+| --- | ---: | ---: | --- |
+| 1280 × 720 at 24 fps | 10.01 s | 239 | Two dropped frames, no buffering after startup |
+| 1920 × 1080 at 24 fps | 14.04 s | 279 | 55 dropped frames, no buffering after startup |
+| 1920 × 1080 at 60 fps | 14.02 s | 278 across sizes | Switched to 720p at 6.74 s with a gap of about 3.1 s |
+
+Auto favors up to 720p for regular frame rates. The menu lists compatible available streams. A higher resolution can cost smoothness on this CPU, especially for 60 fps video. See the [quality menu](docs/images/quality.png).
+
 # Vela 1.4.2
 
 The installer manifest differs from 1.4.1 in one file, the native YouTube player. The ARMv7 executable grew by 940 bytes. The other 169 installed files, including the Codex executable, have the same digests.

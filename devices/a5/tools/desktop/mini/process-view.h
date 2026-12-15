@@ -249,6 +249,23 @@ static bool pm_signal_exact(const PMRow *target, int sig, int unit) {
 }
 static void pm_service_details(int, int);
 #include "services.h"
+static void stop_blue_owner(guint32 pid) {
+  // The worker uses only a local sample. The managed-service path checks
+  // executable, UID and start time before signalling the pinned process.
+  PMRow r;
+  if (pid <= 1 || pid > INT_MAX || !pm_process((int)pid, &r, 4096))
+    return;
+  r.service = pm_identify(&r);
+  if (r.service != PS_BLUE || !pm_signal_exact(&r, SIGTERM, PS_BLUE))
+    return;
+  for (int i = 0; i < 24; i++) {
+    PMRow check;
+    if (!pm_process((int)pid, &check, 4096) || !pm_same(&r, &check) ||
+        check.state == 'Z')
+      break;
+    g_usleep(50000);
+  }
+}
 static bool pm_can_signal(const PMSample *s, const PMRow *r) {
   if (!s || !r || r->pid <= 1 || r->pid == getpid() || r->kernel ||
       r->service || r->terminal || !r->birth || r->state == 'D' ||

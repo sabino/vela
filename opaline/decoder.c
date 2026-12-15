@@ -5,6 +5,7 @@
 #define _GNU_SOURCE
 #endif
 #include "decoder.h"
+#include "video-size.h"
 #include <SDL2/SDL.h>
 #include <curl/curl.h>
 #include <errno.h>
@@ -58,6 +59,7 @@ typedef struct {
   AVCodecContext *codec;
   AVStream *stream;
   int64_t start, next;
+  bool high_rate;
 } Track;
 struct OpDecoder {
   pthread_mutex_t lock;
@@ -70,9 +72,11 @@ struct OpDecoder {
   OpAgent agent;
   bool split;
   Track picture, sound;
+  char *pending_video;
+  bool replacing;
   AVFrame *q[OPC_FRAMES], *display, *scratch;
   AVPacket *packet;
-  int count, head;
+  int count, head, capacity, late_ms;
   unsigned dropped;
   int64_t position, duration, target, clock_at, audio_end;
   bool paused, started, ended, seeking, ready, audio_eof, muted;
@@ -133,7 +137,7 @@ static bool allowed_url(const char *url) {
 }
 static bool interrupted(const OpDecoder *d) {
   return atomic_load(&d->stop) ||
-         (d->ready && atomic_load(&d->requested) != d->epoch);
+         (d->ready && !d->replacing && atomic_load(&d->requested) != d->epoch);
 }
 static bool input_cancelled(void *token) { return interrupted(token); }
 static int io_abort(void *opaque) { return interrupted(opaque); }
@@ -374,7 +378,8 @@ static bool prepare_source(Source *s, OpDecoder *d) {
   {
     s->cache = malloc(OPC_RANGE);
     s->resident = malloc(OPC_RANGE);
-    s->multi = curl_multi_init();
+    if (!s->multi)
+      s->multi = curl_multi_init();
     s->curl = curl_easy_init();
     if (!s->cache || !s->resident || !s->multi || !s->curl)
       return false;
@@ -469,9 +474,7 @@ static bool open_track(Track *t, Source *s, AVStream *st) {
     return false;
   AVCodecParameters *p = st->codecpar;
   if (p->codec_id == AV_CODEC_ID_H264) {
-    if (p->width <= 0 || p->height <= 0 ||
-        (int64_t)p->width * p->height > 1280 * 720 || p->width > 1280 ||
-        p->height > 1280)
+    if (!op_dimensions(p->width, p->height))
       return false;
   } else if (p->sample_rate < 8000 || p->sample_rate > 96000 ||
              p->ch_layout.nb_channels > 2)
@@ -483,12 +486,29 @@ static bool open_track(Track *t, Source *s, AVStream *st) {
   if (!codec || !(t->codec = avcodec_alloc_context3(codec)) ||
       avcodec_parameters_to_context(t->codec, p) < 0)
     return false;
-  t->codec->thread_count = 1;
-  t->codec->thread_type = 0;
-  t->codec->max_pixels = 1280 * 736;
+  bool hd = p->codec_id == AV_CODEC_ID_H264 &&
+            (int64_t)p->width * p->height > 960 * 540;
+  t->codec->thread_count = hd ? 2 : 1;
+  t->codec->thread_type = hd ? FF_THREAD_FRAME : 0;
+  t->codec->max_pixels = OP_MAX_CODED_PIXELS;
   t->codec->pkt_timebase = st->time_base;
-  if (p->codec_id == AV_CODEC_ID_H264)
-    t->codec->skip_loop_filter = AVDISCARD_NONREF;
+  if (p->codec_id == AV_CODEC_ID_H264) {
+    AVRational rate =
+        st->avg_frame_rate.num > 0 ? st->avg_frame_rate : st->r_frame_rate;
+    t->high_rate = hd && rate.den > 0 && (int64_t)rate.num > 30LL * rate.den;
+    // Keep the original timestamps. On high-rate sources the A5 can
+    // discard pictures which are not needed to decode any future picture.
+    if (t->high_rate)
+      t->codec->skip_frame = AVDISCARD_NONREF;
+    // For Full HD the A5 is decode-bound. Keep reference frames but
+    // trade the in-loop smoothing pass for shorter frame times.
+    if (t->high_rate || (int64_t)p->width * p->height > 1280 * 720) {
+      t->codec->skip_loop_filter = AVDISCARD_ALL;
+      t->codec->flags2 |= AV_CODEC_FLAG2_FAST;
+    } else {
+      t->codec->skip_loop_filter = AVDISCARD_NONREF;
+    }
+  }
   return avcodec_open2(t->codec, codec, NULL) >= 0;
 }
 static const char *prepare(OpDecoder *d) {
@@ -497,6 +517,7 @@ static const char *prepare(OpDecoder *d) {
   AVStream *video = find_stream(&d->video, AV_CODEC_ID_H264);
   if (!open_track(&d->picture, &d->video, video))
     return "Choose a smaller H.264 MP4 video.";
+  d->capacity = d->picture.codec->thread_count > 1 ? 3 : OPC_FRAMES;
   int64_t length =
       video->duration > 0
           ? av_rescale_q(video->duration, video->time_base, milliseconds)
@@ -530,7 +551,7 @@ static const char *prepare(OpDecoder *d) {
     SDL_AudioSpec desired = {.freq = OPC_RATE,
                              .format = AUDIO_S16SYS,
                              .channels = 2,
-                             .samples = 1024};
+                             .samples = d->capacity < OPC_FRAMES ? 2048 : 1024};
     device = SDL_OpenAudioDevice(NULL, 0, &desired, NULL, 0);
     if (!device)
       return "Audio output is unavailable.";
@@ -560,8 +581,7 @@ static int queued_ms(OpDecoder *d) {
 static bool queue_picture(OpDecoder *d, AVFrame *f, int64_t pts) {
   if (f->format != AV_PIX_FMT_YUV420P && f->format != AV_PIX_FMT_YUVJ420P)
     return false;
-  if (f->width <= 0 || f->height <= 0 || f->width > 1280 || f->height > 1280 ||
-      f->width * f->height > 1280 * 720)
+  if (!op_dimensions(f->width, f->height))
     return false;
   d->picture.next =
       pts + (f->duration > 0
@@ -569,12 +589,14 @@ static bool queue_picture(OpDecoder *d, AVFrame *f, int64_t pts) {
                                 milliseconds)
                  : 33);
   pthread_mutex_lock(&d->lock);
-  while (!interrupted(d) && d->count == OPC_FRAMES)
+  while (!interrupted(d) && d->count == d->capacity)
     pthread_cond_wait(&d->wake, &d->lock);
   if (!interrupted(d) && pts >= d->target - 10) {
-    if (d->started && pts < d->position - 92)
+    if (d->started && pts < d->position - 92) {
+      d->late_ms = (int)FFMIN(60000, d->position - pts);
       d->dropped++;
-    else {
+    } else {
+      d->late_ms = 0;
       f->pts = pts;
       av_frame_move_ref(d->q[(d->head + d->count) % OPC_FRAMES], f);
       d->count++;
@@ -707,6 +729,31 @@ static bool reposition(OpDecoder *d, int64_t ms) {
   return seek_track(&d->picture, ms) &&
          (!d->split || seek_track(&d->sound, ms));
 }
+// Called on the decode worker only. Keep the allowed-host HTTP connection
+// pool and the existing audio track. Release old H.264 reference pictures
+// before opening the new decoder, never allocate two HD frame pools.
+static bool replace_picture(OpDecoder *d, char *url) {
+  avcodec_free_context(&d->picture.codec);
+  d->picture = (Track){0};
+  Source *s = &d->video;
+  cancel_fetch(s);
+  CURLM *pool = s->multi;
+  s->multi = NULL;
+  release_source(s);
+  *s = (Source){.url = url, .multi = pool};
+  // A second seek or quality tap is handled immediately after opening.
+  // Shutdown still interrupts every network wait.
+  d->replacing = true;
+  bool ok = prepare_source(s, d) &&
+            open_track(&d->picture, s, find_stream(s, AV_CODEC_ID_H264));
+  d->replacing = false;
+  if (ok) {
+    pthread_mutex_lock(&d->lock);
+    d->capacity = d->picture.codec->thread_count > 1 ? 3 : OPC_FRAMES;
+    pthread_mutex_unlock(&d->lock);
+  }
+  return ok;
+}
 static void *worker(void *opaque) {
   OpDecoder *d = opaque;
   const char *failure = prepare(d);
@@ -719,7 +766,7 @@ static void *worker(void *opaque) {
     }
     while (!interrupted(d) &&
            ((d->paused && !d->seeking) || finished ||
-            (d->count == OPC_FRAMES && (!d->split || queued_ms(d) > 280)) ||
+            (d->count == d->capacity && (!d->split || queued_ms(d) > 280)) ||
             (queued_ms(d) > 950 && (d->count > 0 || d->started))))
       pthread_cond_wait(&d->wake, &d->lock);
     if (atomic_load(&d->stop)) {
@@ -730,19 +777,24 @@ static void *worker(void *opaque) {
       d->epoch = atomic_load(&d->requested);
       int64_t target = d->target;
       d->ended = d->audio_eof = false;
+      char *video = d->pending_video;
+      d->pending_video = NULL;
       pthread_mutex_unlock(&d->lock);
-      if (!reposition(d, target) && !interrupted(d))
+      if (video && !replace_picture(d, video))
+        failure = "Couldn’t switch quality. Try a smaller picture.";
+      else if (!interrupted(d) && !reposition(d, target) && !interrupted(d))
         failure = "Cannot seek in this video.";
       continue;
     }
     int ahead = queued_ms(d);
     bool audio = d->split && !d->audio.eof &&
                  (d->video.eof || ahead < 270 ||
-                  (d->count == OPC_FRAMES && ahead < 450));
-    if (!audio && d->started)
-      d->picture.codec->skip_frame = d->picture.next < d->position - 140
-                                         ? AVDISCARD_NONREF
-                                         : AVDISCARD_DEFAULT;
+                  (d->count == d->capacity && ahead < 450));
+    if (!audio && !d->picture.high_rate)
+      d->picture.codec->skip_frame =
+          d->seeking || (d->started && d->picture.next < d->position - 70)
+              ? AVDISCARD_NONREF
+              : AVDISCARD_DEFAULT;
     pthread_mutex_unlock(&d->lock);
     if (!read_packet(d, audio ? &d->audio : &d->video) && !interrupted(d))
       failure = "The stream stopped or has an unsupported format.";
@@ -768,6 +820,7 @@ static void *worker(void *opaque) {
   swr_free(&d->swr);
   release_source(&d->video);
   release_source(&d->audio);
+  free(d->pending_video);
   if (d->input.destroy)
     d->input.destroy(d->input.context);
   pthread_cond_destroy(&d->wake);
@@ -887,12 +940,10 @@ void op_decoder_pause(OpDecoder *d, bool pause) {
   }
   pthread_mutex_unlock(&d->lock);
 }
-void op_decoder_seek(OpDecoder *d, int64_t ms) {
-  if (!d)
-    return;
-  pthread_mutex_lock(&d->lock);
+static void queue_seek(OpDecoder *d, int64_t ms) {
   int64_t limit = d->duration ? d->duration : OPC_MAX_TIME;
   d->position = d->target = FFMAX(0, FFMIN(ms, limit));
+  d->late_ms = d->dropped = 0;
   d->seeking = true;
   d->started = d->ended = false;
   d->audio_end = 0;
@@ -905,7 +956,30 @@ void op_decoder_seek(OpDecoder *d, int64_t ms) {
   }
   atomic_fetch_add(&d->requested, 1);
   pthread_cond_signal(&d->wake);
+}
+void op_decoder_seek(OpDecoder *d, int64_t ms) {
+  if (!d)
+    return;
+  pthread_mutex_lock(&d->lock);
+  queue_seek(d, ms);
   pthread_mutex_unlock(&d->lock);
+}
+bool op_decoder_quality(OpDecoder *d, const char *video, int64_t ms) {
+  if (!d || !d->split || d->input.read_at || !allowed_url(video))
+    return false;
+  char *copy = strdup(video);
+  if (!copy)
+    return false;
+  pthread_mutex_lock(&d->lock);
+  bool ok = d->ready && !d->error && !atomic_load(&d->stop);
+  if (ok) {
+    free(d->pending_video);
+    d->pending_video = copy;
+    queue_seek(d, ms);
+  } else
+    free(copy);
+  pthread_mutex_unlock(&d->lock);
+  return ok;
 }
 OpStatus op_decoder_poll(OpDecoder *d, OpFrame *f) {
   if (!f)
@@ -921,7 +995,7 @@ OpStatus op_decoder_poll(OpDecoder *d, OpFrame *f) {
   int audio = queued_ms(d);
   bool ready = d->count >= 2 && (!d->device || audio >= 65 || d->audio_eof);
   if (!d->started && !d->paused && !d->seeking && !d->error &&
-      (ready || d->count == OPC_FRAMES || d->ended)) {
+      (ready || (d->ready && d->count == d->capacity) || d->ended)) {
     d->started = true;
     d->clock_at = now;
     if (d->device)
@@ -977,6 +1051,7 @@ OpStatus op_decoder_poll(OpDecoder *d, OpFrame *f) {
     d->position = FFMIN(d->duration, d->position);
   f->position_ms = d->position;
   f->dropped = d->dropped;
+  f->late_ms = d->late_ms;
   f->has_audio = d->device != 0;
   f->error = d->error;
   OpStatus status = d->error                          ? OP_ERROR

@@ -71,7 +71,16 @@ static void check_media(const char *kind, const char *video, const char *audio,
       int64_t pos = f.position_ms;
       SDL_Delay(125);
       assert(poll_decoder(d, &f) == OP_PAUSED && f.position_ms == pos);
-      op_decoder_seek(d, 1180);
+      // A rapid quality change and scrub must resolve to the last target,
+      // with the same audio device and pause state.
+      assert(!op_decoder_quality(d, "file:///movie", 100));
+      if (audio && !source) {
+        assert(op_decoder_quality(d, video,1180));
+        assert(op_decoder_quality(d, video,2010));
+      } else {
+        assert(!op_decoder_quality(d,"https://r1.googlevideo.com/test",1180));
+        op_decoder_seek(d, 1180);
+      }
       op_decoder_seek(d, 2130);
       int64_t deadline = now() + 4500;
       do {

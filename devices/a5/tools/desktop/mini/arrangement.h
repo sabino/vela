@@ -42,7 +42,8 @@ static const int defaults[] = {
     NOTES,   CALC,      STORE,     WEB,      CONTROL, WIFI,      BT,
     CONVERT, SKETCH,    FOCUS,     PAIRS,    GLOW,    TRIO,      CAMERA,
     PHOTOS,  MAGNIFIER, REMINDERS, CONTACTS, JOURNAL, MUSIC,     MEMOS,
-    BOOKS,   WEATHER,   FREEFORM,  GAMES,    TIPS,    SHORTCUTS, MAPS, TASKS, OPALINE};
+    BOOKS,   WEATHER,   FREEFORM,  GAMES,    TIPS,    SHORTCUTS, MAPS,
+    TASKS,   OPALINE};
 struct slot {
   int id, x, y, size, sheet, cell, w, h;
   bool small;
@@ -51,7 +52,7 @@ static struct slot slots[MAX_SLOTS];
 static int slot_count, apps_mask = -1, page_count = 2, layout_catalog;
 static struct {
   int sheet, held, target, landing, exchanged, launching, edge_dir, gallery;
-  bool tracking, arranging, swipe, moved, compressing;
+  bool tracking, arranging, swipe, moved, compressing, returning;
   double x, y, position, from, start_x, start_y;
   int64_t down, hold, edge, settle, drop, entrance, pulse;
 } desk = {.held = -1, .target = -1, .landing = -1, .exchanged = -1};
@@ -91,8 +92,10 @@ static int free_cell(int start, bool wide) {
   return -1;
 }
 static bool available(int id) {
-  if (is_widget(id))return registered(widget_dest[id-WIDGET]);
-  return id>0 && registered(id) && (id < CONVERT || id > TRIO || installed[id-CONVERT]);
+  if (is_widget(id))
+    return registered(widget_dest[id - WIDGET]);
+  return id > 0 && registered(id) &&
+         (id < CONVERT || id > TRIO || installed[id - CONVERT]);
 }
 static const char *identity(int id) {
   if (is_widget(id))
@@ -174,7 +177,8 @@ static void arrange_apps(void) {
           (small != 0 && small != 1))
         continue;
       int id = item_id(line + n);
-      if (id <= 0 || !available(id) || (is_widget(id) && (cell < 0 || (!small && cell % 4))))
+      if (id <= 0 || !available(id) ||
+          (is_widget(id) && (cell < 0 || (!small && cell % 4))))
         continue;
       tmp[count++] = (struct slot){
           .id = id, .cell = cell, .small = is_widget(id) && small};
@@ -238,7 +242,7 @@ static void arrange_apps(void) {
       if (!dup)
         order[n++] = id;
     }
-    for (int i = 0; i < MIN(DOCK,n); i++)
+    for (int i = 0; i < MIN(DOCK, n); i++)
       append_app(order[i], 0);
     for (int i = DOCK; i < n; i++) {
       int cell = i < DOCK + FIRST_PAGE
@@ -249,7 +253,7 @@ static void arrange_apps(void) {
       slots[slot_count++] = (struct slot){.id = order[i], .cell = cell};
     }
     for (int i = 0; i < 3; i++)
-      if(available(WIDGET+i))
+      if (available(WIDGET + i))
         slots[slot_count++] = (struct slot){.id = WIDGET + i, .cell = i * 4};
   }
   g_free(saved);
@@ -303,7 +307,8 @@ static void modify_widget(int id, int op) {
   if (op == WIDGET_REMOVE && i >= DOCK) {
     memmove(slots + i, slots + i + 1, (slot_count - i - 1) * sizeof *slots);
     slot_count--;
-  } else if (op == WIDGET_ADD && available(id) && i < 0 && slot_count < MAX_SLOTS) {
+  } else if (op == WIDGET_ADD && available(id) && i < 0 &&
+             slot_count < MAX_SLOTS) {
     int c = free_cell(desk.sheet * PER_PAGE, true);
     if (c < 0)
       c = free_cell(0, true);
@@ -367,6 +372,7 @@ static int slot_at(double x, double y, bool drop) {
   return best;
 }
 static void home_cancel(void) {
+  desk.returning = false;
   desk.gallery = 0;
   desk.tracking = desk.swipe = desk.arranging = desk.moved = desk.compressing =
       false;
@@ -376,12 +382,26 @@ static void home_cancel(void) {
   desk.held = desk.target = desk.landing = desk.exchanged = -1;
 }
 static void turn_page(int sheet, int64_t now) {
+  desk.returning = false;
   desk.from = desk.position;
   desk.sheet = CLAMP(sheet, 0, page_count - 1);
   desk.settle = reduce || fabs(desk.position - desk.sheet) < .001 ? 0 : now;
   if (!desk.settle)
     desk.position = desk.sheet;
   key_focus = -1;
+  dirty = true;
+}
+// Returning from an app only uncovers the current page. This command is
+// reserved for a single Home action made while the grid itself is in front.
+static void home_shortcut(int64_t now) {
+  bool editing = desk.arranging || desk.gallery;
+  double here = desk.position;
+  home_cancel();
+  if (!editing) {
+    desk.position = here;
+    turn_page(0, now);
+    desk.returning = desk.settle != 0;
+  }
   dirty = true;
 }
 static void home_down(double x, double y, int64_t now) {
@@ -515,10 +535,15 @@ static void home_advance(int64_t now) {
   if (desk.compressing && now - desk.down >= 100)
     desk.compressing = false;
   if (desk.settle) {
-    double t = (now - desk.settle) / 210.;
-    desk.position = desk.from + (desk.sheet - desk.from) * ease(t);
-    if (t >= 1)
+    double duration =
+        desk.returning ? 255. + MIN(180., fabs(desk.from) * 45.) : 210.;
+    double t = CLAMP((now - desk.settle) / duration, 0., 1.);
+    double k = desk.returning ? t * t * (3. - 2. * t) : ease(t);
+    desk.position = desk.from + (desk.sheet - desk.from) * k;
+    if (t >= 1) {
       desk.settle = 0;
+      desk.returning = false;
+    }
   }
   if (desk.entrance && now - desk.entrance >= 420)
     desk.entrance = 0;

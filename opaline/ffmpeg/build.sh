@@ -32,14 +32,16 @@ esac
 # No FFmpeg protocols: the player owns URL validation, byte ranges, and TLS.
 flags=(--disable-all --disable-autodetect --disable-network --disable-doc
        --disable-programs --disable-debug --disable-shared --enable-static
-       --disable-pthreads --disable-w32threads --disable-os2threads
+       --enable-pthreads --disable-w32threads --disable-os2threads
        --enable-small --enable-avutil --enable-avformat --enable-avcodec --enable-swresample
        --enable-demuxer=mov --enable-parser=h264,aac --enable-decoder=h264,aac
        --extra-cflags=-ffunction-sections --extra-cflags=-fdata-sections)
-if [[ ! -f ffbuild/config.mak || "$here/build.sh" -nt ffbuild/config.mak || "$here/arm-cc" -nt ffbuild/config.mak ]];then
+if [[ ! -f ffbuild/config.mak || "$here/build.sh" -nt ffbuild/config.mak || "$here/arm-cc" -nt ffbuild/config.mak ]] ||
+   ! grep -q '^#define HAVE_PTHREADS 1$' config.h; then
    "../ffmpeg-$version/configure" "${platform[@]}" "${flags[@]}"
 fi
 grep -q '^#define CONFIG_GPL 0$' config.h
 grep -q '^#define CONFIG_NONFREE 0$' config.h
+grep -q '^#define HAVE_PTHREADS 1$' config.h
 if [[ $mode == arm ]];then grep -q '^#define HAVE_NEON 1$' config.h;fi
 make -j1 libavformat/libavformat.a libavcodec/libavcodec.a libswresample/libswresample.a libavutil/libavutil.a

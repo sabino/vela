@@ -3,6 +3,8 @@
 #include <ifaddrs.h>
 #include <arpa/inet.h>
 #include <dirent.h>
+#include <net/if.h>
+#include <sys/ioctl.h>
 enum {
   RF_REFRESH = 1500,
   RF_POWER,
@@ -27,7 +29,7 @@ struct peer {
 struct radios {
   struct peer list[RF_LIMIT];
   int count;
-  bool online, automatic;
+  bool online, automatic, powered;
   char ip[64], linked[112], adapter[96];
 };
 static struct radios wireless[2];
@@ -35,16 +37,44 @@ struct request {
   int which;
   char verb[28], target[112], password[80];
   bool scan, failed, cancel_on_lock;
-  int ready;
+  int ready, cancel_scan;
   struct radios interim;
   struct radios result;
 };
 static struct request *job;
 static int done_rf;
-static int chosen = -1, radio_offset, confirm_rf;
+static int chosen = -1, radio_offset, confirm_rf, expanded;
 static bool saved_only;
 static int64_t scan_at[2];
 static int quick_pending, requested_scan = -1;
+// One worker serializes scans, joins and power changes. Taps during a scan
+// or an in-flight power change update the desired state, never start a
+// second supplicant or discovery session.
+static int rf_wanted[2] = {-1, -1};
+static int64_t rf_warning[2];
+static bool rf_is_on(int bt) {
+  struct radios *r = &wireless[bt];
+  return r->online || (!bt && (r->powered || connected));
+}
+static bool rf_display_on(int bt) {
+  return rf_wanted[bt] >= 0 ? rf_wanted[bt] != 0 : rf_is_on(bt);
+}
+static const char *rf_label(int bt) {
+  struct radios *r = &wireless[bt];
+  if (rf_wanted[bt] >= 0)
+    return rf_wanted[bt] ? "Turning on…" : "Turning off…";
+  if (rf_warning[bt] > ms())
+    return "Couldn’t switch. Try again.";
+  if (!rf_is_on(bt))
+    return "Off";
+  if (*r->linked)
+    return r->linked;
+  return bt ? "On" : connected ? "Connected" : "On · Not connected";
+}
+static bool rf_power_job(const struct request *q) {
+  return q && (!strcmp(q->verb, "enable-radio") ||
+               !strcmp(q->verb, "disable-radio"));
+}
 static bool valid_label(const char *s) {
   if (!*s || strlen(s) > 110 || !g_utf8_validate(s, -1, NULL))
     return false;
@@ -159,7 +189,7 @@ static void wifi_link(struct radios *r, char *link) {
   if (!p)
     return;
   p->connected = true;
-  r->online = true;
+  r->powered = r->online = true;
   g_strlcpy(r->linked, ssid, sizeof r->linked);
   sscanf(link, "Connected to %47s", p->address);
   char *s = strstr(link, "freq:");
@@ -194,8 +224,74 @@ static void publish_status(struct request *q) {
   q->interim = q->result;
   g_atomic_int_set(&q->ready, 1);
 }
+// The stock "wifi down" leaves wlan0 administratively up. Use its regular
+// disconnect path first, then stop the interface and soft-block only its PHY.
+// This never touches the Bluetooth controller, USB link or saved networks.
+static int wlan_flags(bool change, bool up) {
+  int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  if (fd < 0)
+    return -1;
+  struct ifreq req = {.ifr_name = "wlan0"};
+  int rc = ioctl(fd, SIOCGIFFLAGS, &req);
+  if (!rc && change && !!(req.ifr_flags & IFF_UP) != up) {
+    if (up)
+      req.ifr_flags |= IFF_UP;
+    else
+      req.ifr_flags &= ~IFF_UP;
+    rc = ioctl(fd, SIOCSIFFLAGS, &req);
+  }
+  close(fd);
+  return rc ? -1 : !!(req.ifr_flags & IFF_UP);
+}
+static bool wlan_block(bool block) {
+  DIR *d = opendir("/sys/class/net/wlan0/phy80211");
+  if (!d)
+    return true; // Some kernels expose only the link flags.
+  bool ok = true;
+  struct dirent *e;
+  while ((e = readdir(d))) {
+    if (strncmp(e->d_name, "rfkill", 6) || !g_ascii_isdigit(e->d_name[6]) ||
+        strspn(e->d_name + 6, "0123456789") != strlen(e->d_name + 6))
+      continue;
+    int rf = openat(dirfd(d), e->d_name, O_DIRECTORY | O_CLOEXEC | O_RDONLY);
+    if (rf < 0) {
+      ok = false;
+      break;
+    }
+    int fd = openat(rf, "soft", O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd >= 0) {
+      ok = write(fd, block ? "1" : "0", 1) == 1;
+      close(fd);
+    } else if (errno != ENOENT)
+      ok = false;
+    close(rf);
+    break;
+  }
+  closedir(d);
+  return ok;
+}
+static bool wifi_enable(void) {
+  if (wlan_flags(false, false) < 0 &&
+      !tool_call(NULL, NULL, "/usr/local/bin/wifi", "chip", NULL, NULL))
+    return false;
+  return wlan_block(false) && wlan_flags(true, true) == 1;
+}
+static bool wifi_power(bool on) {
+  if (!on) {
+    if (!tool_call(NULL, NULL, "/usr/local/bin/wifi", "down", NULL, NULL))
+      return false;
+    bool off = wlan_flags(true, false) == 0;
+    return wlan_block(true) && off;
+  }
+  if (!wifi_enable())
+    return false;
+  // No known network in range is a valid powered-on, disconnected state.
+  (void)tool_call(NULL, NULL, "/usr/local/bin/wifi", "up", NULL, NULL);
+  return wlan_flags(false, false) == 1;
+}
 static void read_wifi(struct request *q) {
   struct radios *r = &q->result;
+  r->powered = wlan_flags(false, false) == 1;
   r->automatic = !access("/etc/wifi/auto", F_OK);
   char *link = NULL;
   if (tool_call(&link, NULL, "iw", "dev", "wlan0", "link"))
@@ -212,7 +308,7 @@ static void read_wifi(struct request *q) {
   }
   saved_wifi(r);
   publish_status(q);
-  if (q->scan) {
+  if (q->scan && r->powered) {
     char *text = NULL;
     if (tool_call(&text, NULL, "/usr/local/bin/wifi", "scan", NULL, NULL))
       wifi_list(r, text);
@@ -295,7 +391,12 @@ static gpointer wireless_worker(gpointer arg) {
   struct request *q = arg;
   if (*q->verb) {
     bool secure = *q->password != 0;
-    if (q->which && !strcmp(q->verb, "pair")) {
+    if (rf_power_job(q)) {
+      bool on = !strcmp(q->verb, "enable-radio");
+      q->failed = q->which ? !blue_power(on) : !wifi_power(on);
+    } else if (!q->which && !strcmp(q->verb, "connect") && !wifi_enable()) {
+      q->failed = true;
+    } else if (q->which && !strcmp(q->verb, "pair")) {
       q->failed = !valid_address(q->target) ||
                   !tool_call(NULL, NULL, "/usr/local/bin/bt-pair", q->target,
                              NULL, NULL);
@@ -316,6 +417,11 @@ static gpointer wireless_worker(gpointer arg) {
     read_bt(q);
   else
     read_wifi(q);
+  if (rf_power_job(q)) {
+    bool on = q->which ? q->result.online : q->result.powered;
+    if (on != !strcmp(q->verb, "enable-radio"))
+      q->failed = true;
+  }
   qsort(q->result.list, q->result.count, sizeof(struct peer), sort_peer);
   g_atomic_int_set(&done_rf, 1);
   return NULL;
@@ -338,6 +444,44 @@ static void rf_start(int which, bool scan, const char *verb, const char *target,
   g_thread_unref(g_thread_new("vela-radios", wireless_worker, job));
   dirty = true;
 }
+static bool rf_dispatch_power(void) {
+  if (job || locked || offline)
+    return false;
+  for (int bt = 0; bt < 2; bt++) {
+    if (rf_wanted[bt] < 0)
+      continue;
+    if (rf_is_on(bt) == (rf_wanted[bt] != 0)) {
+      rf_wanted[bt] = -1;
+      continue;
+    }
+    rf_start(bt, false, rf_wanted[bt] ? "enable-radio" : "disable-radio", NULL,
+             NULL);
+    return job != NULL;
+  }
+  return false;
+}
+static void rf_toggle(int bt) {
+  if (locked || (!offline && !access(LOCK, F_OK)))
+    return;
+  bool on = !rf_display_on(bt);
+  rf_warning[bt] = 0;
+  if (offline) {
+    wireless[bt].powered = on;
+    wireless[bt].online = bt && on;
+    if (!bt)
+      connected = false;
+    if (!on)
+      *wireless[bt].linked = 0;
+  } else {
+    rf_wanted[bt] = on;
+    if (job && job->scan && !job->verb[0])
+      g_atomic_int_set(&job->cancel_scan, 1);
+    if (requested_scan == bt && !on)
+      requested_scan = -1;
+    rf_dispatch_power();
+  }
+  dirty = true;
+}
 static void rf_scan(int which) {
   quick_pending = 0;
   if (!job)
@@ -353,7 +497,7 @@ static void rf_open(int which) {
   rf_scan(which);
 }
 static void quick_status(void) {
-  if (offline || job || (page == SETTINGS && chosen >= 0))
+  if (offline || job)
     return;
   quick_pending = ms() - scan_at[1] > 8000 || !scan_at[1];
   if (ms() - scan_at[0] > 8000 || !scan_at[0])
@@ -383,6 +527,8 @@ static void rf_replace(int w, const struct radios *data) {
     confirm_rf = 0;
   }
   wireless[w] = *data;
+  if (!w)
+    connected = data->online;
   dirty = true;
 }
 static void rf_poll(void) {
@@ -398,7 +544,21 @@ static void rf_poll(void) {
   }
   rf_replace(w, &job->result);
   scan_at[w] = ms();
-  if (*job->verb && !locked)
+  bool power = rf_power_job(job);
+  if (power) {
+    bool goal = !strcmp(job->verb, "enable-radio");
+    if (rf_wanted[w] == goal) {
+      rf_wanted[w] = -1;
+      if (job->failed && !locked) {
+        rf_warning[w] = ms() + 4500;
+        message(w ? "Couldn’t switch Bluetooth. Try again."
+                  : "Couldn’t switch Wi-Fi. Try again.");
+      } else if (goal && !locked &&
+                 ((!panel && page == SETTINGS && section == (w ? BT : WIFI)) ||
+                  (panel == CONTROL && expanded == (w ? BT : WIFI))))
+        requested_scan = w;
+    }
+  } else if (*job->verb && !locked)
     message(job->failed ? "Could not complete the change. Check the connection."
                         : "Updated");
   else if (job->failed && !locked)
@@ -408,10 +568,13 @@ static void rf_poll(void) {
   job = NULL;
   dirty = true;
   if (locked) {
+    rf_wanted[0] = rf_wanted[1] = -1;
     requested_scan = -1;
     quick_pending = 0;
     return;
   }
+  if (rf_dispatch_power())
+    return;
   if (requested_scan >= 0) {
     int next = requested_scan;
     requested_scan = -1;
@@ -478,34 +641,18 @@ static void network_rows(int x, int w) {
   }
   box(x, 151, w, 81, 18, WHITE, 1);
   icon(section, x + 34, 191, 43);
-  txt(x + 70, 177, 18, 650, INK, L, w - 175,
-      *r->linked ? r->linked
-      : bt       ? (r->online ? "Bluetooth on" : "Bluetooth off")
-                 : "Wi-Fi");
-  txt(x + 70, 205, 14, 500, MUTED, L, w - 175,
-      *r->linked ? bt ? "Connected" : fmt("Connected  ·  %s", r->ip)
-      : job      ? (job->scan ? "Looking nearby…" : "Updating…")
-      : bt       ? (r->online ? "Available" : "Off")
-                 : "Not connected");
-  button(RF_POWER, x + w - 103, 169, 91, 45, r->online ? BG : BLUE,
-         r->online ? BLUE : WHITE,
-         r->online ? (bt ? "Turn off" : "Leave")
-                   : (bt ? "Turn on" : "Join saved"));
-  if (confirm_rf == RF_POWER) {
-    txt(x + 4, 273, 17, 620, INK, L, w - 4,
-        bt ? "Turn off Bluetooth?" : "Disconnect from Wi-Fi?");
-    button(RF_CANCEL, x, 316, w / 2 - 4, 50, WHITE, BLUE, "Cancel");
-    button(RF_POWER, x + w / 2 + 4, 316, w / 2 - 4, 50, 0xd33546, WHITE,
-           "Disconnect");
-    return;
-  }
+  txt(x + 70, 177, 18, 650, INK, L, w - 163, bt ? "Bluetooth" : "Wi-Fi");
+  txt(x + 70, 205, 14, 500, MUTED, L, w - 163, rf_label(bt));
+  toggle(RF_POWER, x + w - 18, 191, rf_display_on(bt));
   sw(x, 241, w, bt ? "Start at boot" : "Auto-join at boot", RF_AUTO,
      r->automatic);
   segment(RF_ALL, x, 319, w * .29, "All", !saved_only);
   segment(RF_SAVED, x + w * .29, 319, w * .36, bt ? "Paired" : "Known",
           saved_only);
   button(RF_REFRESH, x + w * .67, 319, w * .33, 46, WHITE, BLUE,
-         job ? "Working…" : "Refresh");
+         !rf_display_on(bt) ? "Turn on"
+         : job              ? "Working…"
+                            : "Refresh");
   int count = 0;
   for (int i = 0; i < n; i++)
     if (!saved_only || r->list[i].known)
@@ -589,6 +736,11 @@ static void rf_action(int id) {
     chosen = id - RF_CHOOSE;
     return;
   }
+  if (id == RF_POWER || (id == RF_REFRESH && !rf_display_on(bt))) {
+    confirm_rf = 0;
+    rf_toggle(bt);
+    return;
+  }
   if (job && id != RF_BACK && id != RF_CANCEL && id != RF_SAVED &&
       id != RF_ALL) {
     message("Waiting for the connection check…");
@@ -614,17 +766,6 @@ static void rf_action(int id) {
   }
   if (id == RF_AUTO) {
     rf_start(bt, true, "auto", r->automatic ? "off" : "on", NULL);
-    return;
-  }
-  if (id == RF_POWER) {
-    if (r->online && confirm_rf != id) {
-      confirm_rf = id;
-      return;
-    }
-    confirm_rf = 0;
-    rf_start(bt, true,
-             bt ? (r->online ? "off" : "on") : (r->online ? "down" : "up"),
-             NULL, NULL);
     return;
   }
   if (chosen < 0 || chosen >= r->count)

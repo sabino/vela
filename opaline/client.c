@@ -3,6 +3,7 @@
 // renderers. See NOTICE.md. No Google sign-in, browser state, JS service,
 // HTTP listener, persistent media cache, or access to the Codex account.
 #include "client.h"
+#include "video-size.h"
 #include <ctype.h>
 #include <glib.h>
 #include <inttypes.h>
@@ -307,7 +308,7 @@ bool op_stream_parse(OpStream *s, J *j) {
       best = rank;
     }
   }
-  const int levels[OP_LEVELS] = {144, 240, 360, 480};
+  const int levels[OP_LEVELS] = {144, 240, 360, 480, 720, 1080};
   for (int k = 0; k < OP_LEVELS; k++) {
     int pos = s->count, rate = 0;
     for (int pass = 0; pass < 2; pass++) {
@@ -320,18 +321,23 @@ bool op_stream_parse(OpStream *s, J *j) {
         int w = number(f, "width"), h = number(f, "height"),
             fps = number(f, "fps");
         if (strncmp(type, "video/mp4", 9) || !strstr(type, "avc1") ||
-            (pass && !strstr(type, "mp4a")) || w <= 0 || h <= 0 || w > 900 ||
-            h > 900 || fps > 30 || !safe_format(f))
+            (pass && !strstr(type, "mp4a")) || !op_dimensions(w, h) ||
+            fps < 0 || fps > 60 || !safe_format(f))
           continue;
         int level = MIN(w, h);
         if (level > levels[k] || (k && level <= levels[k - 1]))
           continue;
         int br = number(f, "bitrate");
-        if (*s->picture[pos] &&
-            (level < s->actual[pos] || (level == s->actual[pos] && br >= rate)))
+        // Prefer the lower frame rate when the same HD level has two
+        // variants. On A5, preserving audio timing matters more than 60 fps.
+        bool fast = fps > 30, previous_fast = s->fps[pos] > 30;
+        if (*s->picture[pos] && (level < s->actual[pos] ||
+                                 (level == s->actual[pos] &&
+                                  (fast != previous_fast ? fast : br >= rate))))
           continue;
         s->quality[pos] = levels[k];
         s->actual[pos] = level;
+        s->fps[pos] = fps;
         s->muxed[pos] = pass;
         COPY(s->picture[pos], str(f, "url"));
         rate = br;

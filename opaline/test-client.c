@@ -40,14 +40,39 @@ static void offline(void) {
       "codecs=avc1\",\"height\":480,\"width\":760}]}}");
   assert(op_stream_parse(s, j) && s->count == 1 && s->actual[0] == 360 &&
          *s->sound);
+  json_object *formats = json_object_object_get(
+      json_object_object_get(j, "streamingData"), "adaptiveFormats");
+  assert(formats);
+  // Each line is a public-format fixture. No URL is opened here.
+  const int choices[][4] = {
+      {1920, 1080, 60, 1800}, {1080, 1920, 30, 2400}, {1280, 720, 60, 800},
+      {1280, 720, 30, 1500},  {854, 480, 30, 900},    {426, 240, 30, 600},
+      {256, 144, 24, 300},    {3840, 2160, 25, 80},   {1920, 1081, 25, 60},
+      {1920, 1080, 120, 30},  {1081, 1081, 30, 20}};
+  for (unsigned i = 0; i < sizeof choices / sizeof *choices; i++) {
+    char json[512];
+    const int *a = choices[i];
+    snprintf(
+        json, sizeof json,
+        "{\"url\":\"https://r1.googlevideo.com/%u\",\"mimeType\":\"video/mp4; "
+        "codecs=avc1\",\"width\":%d,\"height\":%d,\"fps\":%d,\"bitrate\":%d}",
+        i, a[0], a[1], a[2], a[3]);
+    assert(!json_object_array_add(formats, json_tokener_parse(json)));
+  }
+  assert(op_stream_parse(s, j) && s->count == OP_LEVELS);
+  assert(op_choose(s, 720) == 4 && s->fps[4] == 30 && s->actual[4] == 720);
+  assert(op_choose(s, 1080) == 5 && s->fps[5] == 30 && s->actual[5] == 1080);
+  assert(!strcmp(s->picture[5], "https://r1.googlevideo.com/1") &&
+         !strcmp(s->picture[4], "https://r1.googlevideo.com/3"));
+  assert(op_choose(s, 719) == 3 && s->actual[3] == 480);
   json_object_put(j);
   j = json_tokener_parse(
       "{\"playabilityStatus\":{\"status\":\"LOGIN_REQUIRED\"}}");
   assert(!op_stream_parse(s, j) && !s->count && !*s->sound);
   json_object_put(j);
   free(s);
-  puts("PASS link validation, search, deduplication, continuation, safe split "
-       "streams and restricted videos");
+  puts("PASS links, search, six quality levels including HD, frame-rate "
+       "selection and restricted videos");
 }
 static int sample(const char *id, int quality, int seek_s, int duration) {
   OpHttp http;

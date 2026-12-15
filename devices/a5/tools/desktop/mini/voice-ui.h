@@ -88,10 +88,11 @@ static void voice_screen(int w) {
   voice_orb(mid, cy, r, live && voice.muted, speaking);
   int title = cy + r + 49;
   txt(mid, title, 29, 662, ink, C, w,
-      live    ? (!voice.active ? "Connecting…"
-                 : speaking    ? "Codex is speaking"
-                 : voice.muted ? "Microphone off"
-                               : "Listening")
+      live    ? (!voice.active      ? "Connecting…"
+                 : voice.recovering ? "Catching up…"
+                 : speaking         ? "Codex is speaking"
+                 : voice.muted      ? "Microphone off"
+                                    : "Listening")
       : setup ? (voice_installer ? "Setting up voice…" : "Set up live voice")
       : recording ? "Listening"
       : working   ? "Transcribing…"

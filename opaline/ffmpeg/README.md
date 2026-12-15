@@ -1,6 +1,6 @@
 # Opaline media libraries
 
-Opaline uses FFmpeg 8.1.4 for MP4 demuxing, H.264 and AAC decoding and PCM conversion. The ARMv7 build targets Cortex-A9 with NEON and a single decoder thread. It links libavformat, libavcodec, libswresample and libavutil statically. SDL2 and libcurl come from the system. No transcoder, FFmpeg network protocol, separate player process or runtime plugin is required.
+Opaline uses FFmpeg 8.1.4 for MP4 demuxing, H.264 and AAC decoding and PCM conversion. The ARMv7 build targets Cortex-A9 with NEON and up to two H.264 decoder threads. It links libavformat, libavcodec, libswresample and libavutil statically. SDL2 and libcurl come from the system. No transcoder, FFmpeg network protocol, separate player process or runtime plugin is required.
 
 ## Source and distribution
 
@@ -40,6 +40,6 @@ Initialize SDL audio and libcurl before opening a session. Poll on the rendering
 
 The URL path accepts HTTPS on googlevideo.com or its subdomains, with normal hostname and certificate verification. It checks each redirect before following it. The player asks for an initial 64 KiB range and uses two 192 KiB buffers per track during playback. It refuses oversized responses. Signed URLs stay in memory. The callback path takes exact track lengths and requests at most 192 KiB of the reconstructed MP4 byte stream per read. Its provider owns any network policy and must check the cancellation predicate while waiting. Seeking in fragmented MP4 requires an index the demuxer can use.
 
-The target is 360p or 480p. Limits include 1280 × 720 pixels, 24 hours, 8 GiB per track, stereo audio, five queued video frames and one second of ordinary PCM prebuffering. A second slot permits switching while the previous worker releases resources. There is no HLS, VP9, Opus or DRM path.
+The player accepts H.264 picture sizes through 1920 × 1080, including portrait, with a separate allowance for coded padding. Limits include 24 hours, 8 GiB per track, stereo audio and one second of ordinary PCM prebuffering. HD uses two decoder threads and a three-picture queue. SD uses one decoder thread and five queued pictures. Split video quality changes reuse the audio device and request pool. The ARM uploader filters oversized YUV planes before upload only when the fitted picture occupies half the original width and height or less. A second slot permits switching while the previous worker releases resources. There is no HLS, VP9, Opus or DRM path.
 
 The test-only transport permits local fixtures and a loopback range server. The checks cover playback with a dummy SDL audio device, split and combined files, callback ownership, seeking, invalid redirects and offsets, and a blocked request cancelled during teardown. QEMU timings measure the test environment. Final rendering speed and physical speaker latency require a device check.

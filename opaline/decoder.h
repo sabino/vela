@@ -34,6 +34,7 @@ typedef struct {
   int64_t position_ms, duration_ms, pts_ms, buffered_ms;
   bool has_audio;
   unsigned dropped;
+  int late_ms; // how far decoded pictures have fallen behind the audio clock
   const char *error; // static, safe for display, never contains URLs
 } OpFrame;
 
@@ -50,6 +51,9 @@ OpDecoder *op_decoder_open_agent(const char *video_url, const char *audio_url,
 OpDecoder *op_decoder_open_source(const OpSource *input);
 void op_decoder_pause(OpDecoder *decoder, bool pause);
 void op_decoder_seek(OpDecoder *decoder, int64_t ms);
+// Replace only the video track for a split stream of the same movie. This
+// keeps the audio device and worker. False asks the UI to reopen normally.
+bool op_decoder_quality(OpDecoder *decoder, const char *video_url, int64_t ms);
 void op_decoder_mute(OpDecoder *decoder, bool muted);
 OpStatus op_decoder_poll(OpDecoder *decoder, OpFrame *frame);
 void op_decoder_close(OpDecoder *decoder);

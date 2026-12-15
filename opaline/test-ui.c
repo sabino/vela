@@ -10,6 +10,38 @@ static void capture_frame(SDL_Renderer *renderer);
 #include <assert.h>
 
 static SDL_Surface *display;
+static void verify_scaler(void) {
+  assert(half_fits(1920, 1080, 768, 984));
+  assert(half_fits(1080, 1920, 1024, 728));
+  assert(!half_fits(1920, 1080, 1024, 728));
+  assert(!half_fits(1280, 720, 768, 984));
+  assert(!half_fits(1920, 1078, 640, 360));
+  assert(!half_fits(1920, 1080, 0, 0));
+  // Exercise both NEON blocks and the odd tail of each chroma row,
+  // including a nonpacked source stride.
+  uint8_t input[3][56 * 12], scaled[44 * 12 * 3 / 8 + 2];
+  OpFrame frame = {.width = 44, .height = 12};
+  memset(scaled, 0x97, sizeof scaled);
+  for (int i = 0; i < 3; i++) {
+    frame.data[i] = input[i];
+    frame.linesize[i] = 56;
+    for (unsigned j = 0; j < sizeof input[i]; j++)
+      input[i][j] = (i * 63 + j * 79) % 256;
+  }
+  half_picture(&frame, scaled + 1);
+  assert(frame.width == 22 && frame.height == 6);
+  for (int i = 0; i < 3; i++) {
+    int stride = i ? 11 : 22;
+    assert(frame.linesize[i] == stride);
+    for (int y = 0; y < (i ? 3 : 6); y++)
+      for (int x = 0; x < stride; x++) {
+        const uint8_t *p = input[i] + 2 * y * 56 + 2 * x;
+        assert(frame.data[i][stride * y + x] ==
+               (p[0] + p[1] + p[56] + p[57] + 2) / 4);
+      }
+  }
+  assert(scaled[0] == 0x97 && scaled[sizeof scaled - 1] == 0x97);
+}
 static bool accelerated;
 static void capture_frame(SDL_Renderer *renderer) {
   if (accelerated)
@@ -180,9 +212,10 @@ static void verify_library(void) {
   op_toggle_channel(l, v);
   op_remember(l, v, 18220, 200000);
   assert(l->nsaved == 1 && l->nchannels == 1 && l->nwatched == 1);
+  l->quality = 1080;
   assert(op_set_pin(l, "813562") && op_store(l));
   *l = (OpLibrary){0};
-  assert(op_restore(l) && l->locked);
+  assert(op_restore(l) && l->locked && l->quality == 1080);
   assert(op_saved(l, v->id) == 0 && op_followed(l, v->channel) == 0 &&
          op_resume(l, v->id) == 18220);
   for (int i = 0; i < 3; i++)
@@ -245,10 +278,21 @@ static void view_check(void) {
   ui.position = 247000;
   ui.related = ui.feed;
   ui.stream = g_new0(OpStream, 1);
-  ui.stream->count = 2;
-  ui.stream->actual[0] = ui.stream->quality[0] = 240;
-  ui.stream->actual[1] = ui.stream->quality[1] = 360;
-  ui.quality = 0;
+  ui.stream->count = OP_LEVELS;
+  const int sizes[OP_LEVELS] = {144, 240, 360, 480, 720, 1080};
+  for (int i = 0; i < OP_LEVELS; i++) {
+    ui.stream->actual[i] = ui.stream->quality[i] = sizes[i];
+    ui.stream->fps[i] = 24;
+  }
+  assert(stream_choice(ui.stream, 0, 0, 185000) == 4);
+  assert(stream_choice(ui.stream, 1080, 0, 185000) == 5);
+  assert(stream_choice(ui.stream, 1080, 720, 185000) == 4);
+  assert(stream_choice(ui.stream, 1080, 0, 85000) == 3);
+  ui.stream->fps[4] = 60;
+  assert(stream_choice(ui.stream, 0, 0, 185000) == 3);
+  ui.stream->fps[4] = 24;
+  ui.stream->fps[5] = 60;
+  ui.quality = 4;
   COPY(ui.stream->views, "420K views");
   COPY(ui.stream->description, "A quiet journey through the mountains.");
   render("player");
@@ -256,7 +300,15 @@ static void view_check(void) {
   assert(ui.lib.nchannels == 1);
   render("");
   tap(QUALITY);
+  ui.toast_until = 0;
   render("quality");
+  int seen = 0;
+  for (int i = 0; i < ui.nh; i++) {
+    int id = ui.hits[i].id;
+    if (id >= CHOOSE_QUALITY && id <= CHOOSE_QUALITY + OP_LEVELS)
+      seen |= 1 << (id - CHOOSE_QUALITY);
+  }
+  assert(seen == (1 << (OP_LEVELS + 1)) - 1);
   tap(CANCEL);
   render("");
   tap(FULL);
@@ -350,6 +402,7 @@ static void online(void) {
 }
 int main(int argc, char **argv) {
   (void)argv;
+  verify_scaler();
   (void)wait_for_event;
   (void)enter_seat;
   assert(!curl_global_init(CURL_GLOBAL_DEFAULT));

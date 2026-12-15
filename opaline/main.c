@@ -4,6 +4,7 @@
 #include "decoder.h"
 #include "jobs.h"
 #include "library.h"
+#include "preview-scale.h"
 #include "seat.h"
 #include <SDL.h>
 #include <glib.h>
@@ -113,6 +114,7 @@ static struct {
   SDL_Window *window;
   SDL_Renderer *renderer;
   SDL_Texture *chrome, *frame;
+  uint8_t *scaled;
   bool straight_alpha;
   cairo_surface_t *sheet;
   cairo_t *c;
@@ -217,6 +219,7 @@ static void drop_frame(void) {
   if (ui.frame)
     SDL_DestroyTexture(ui.frame);
   ui.frame = NULL;
+  g_clear_pointer(&ui.scaled, g_free);
   ui.width = ui.height = 0;
 }
 static void put_thumbnail(OpResult *r) {
@@ -420,6 +423,33 @@ static void close_decoder(void) {
   ui.decoder = NULL;
   drop_frame();
 }
+static int stream_choice(const OpStream *s, int preferred, int ceiling,
+                         long available) {
+  int goal = preferred ? preferred : 720;
+  if (ceiling)
+    goal = MIN(goal, ceiling);
+  // Retain space for Vela and for the preceding decoder as it closes.
+  if (available > 0 && available < 128 * 1024)
+    goal = MIN(goal, 720);
+  if (available > 0 && available < 96 * 1024)
+    goal = MIN(goal, 480);
+  int pick = op_choose(s, goal);
+  if (!preferred && pick > 0 && s->actual[pick] > 480 && s->fps[pick] > 30)
+    pick = op_choose(s, 480);
+  return pick;
+}
+static long video_memory(void) {
+  FILE *f = fopen("/proc/meminfo", "r");
+  if (!f)
+    return -1;
+  char line[96];
+  long available = -1;
+  while (fgets(line, sizeof line, f))
+    if (sscanf(line, "MemAvailable: %ld", &available) == 1)
+      break;
+  fclose(f);
+  return available;
+}
 static void remember(void) {
   if (!ui.watch || ui.lib.private_mode || ui.position < 1000 || !ui.frames)
     return;
@@ -447,21 +477,37 @@ static void leave_video(void) {
 static void open_decoder(void) {
   if (!ui.watch || !ui.stream || !ui.focus || ui.pin_mode)
     return;
-  close_decoder();
   const OpStream *s = ui.stream;
-  int k = op_choose(s, ui.lib.quality ? ui.lib.quality : ui.adaptive);
+  int k = stream_choice(s, ui.lib.quality, ui.adaptive, video_memory());
+  bool hold = ui.decoder && ui.paused && !ui.ended;
+  bool changed = k >= 0 && !s->muxed[k] && ui.decoder &&
+                 op_decoder_quality(ui.decoder, s->picture[k], ui.resume_at);
+  if (!changed)
+    close_decoder();
+  else
+    ui.resume_at = 0;
   ui.quality = k;
-  if (k >= 0)
+  if (k >= 0 && !changed)
     ui.decoder = op_decoder_open_agent(
         s->picture[k], s->muxed[k] ? NULL : s->sound, OP_UA_OPALINE);
   ui.status = ui.decoder ? OP_BUFFERING : OP_ERROR;
   *ui.issue = 0;
-  ui.paused = ui.hidden = ui.ended = false;
+  ui.paused = hold;
+  ui.hidden = ui.ended = false;
   ui.next_frame = 0;
   if (!ui.decoder)
     COPY(ui.issue, "This video couldn’t start. Try again.");
-  else
+  else {
     op_decoder_mute(ui.decoder, ui.muted);
+    if (hold)
+      op_decoder_pause(ui.decoder, true);
+    if (ui.resume_at > 0) {
+      op_decoder_seek(ui.decoder, ui.resume_at);
+      ui.resume_at = 0;
+    }
+    if (ui.lib.quality && !ui.adaptive && k < op_choose(s, ui.lib.quality))
+      toast("Using a smaller picture while memory is low");
+  }
   ui.frames = ui.dropped = 0;
   ui.last_update = ui.now;
   controls_on();
@@ -502,7 +548,7 @@ static void show_watch(OpVideo v, bool previous) {
   ui.position = op_resume(&ui.lib, v.id);
   ui.frames = 0;
   ui.paused = ui.ended = false;
-  ui.adaptive = 240;
+  ui.adaptive = 0;
   ui.related = (struct feed){.request = OP_RELATED};
   COPY(ui.related.query, v.id);
   resume_stream();
@@ -574,24 +620,25 @@ static void video_step(void) {
   ui.status = state;
   if (f.duration_ms > 0)
     ui.duration = f.duration_ms;
-  if (ui.resume_at > 0 && f.data[0]) {
-    int64_t t = ui.resume_at;
-    ui.resume_at = 0;
-    seek_to(t);
-    return;
-  }
   ui.next_frame = ui.now + CLAMP(f.next_ms, 2, 40);
   if (!ui.resume_at)
     ui.position = f.position_ms;
   if (f.data[0]) {
-    if (!ui.frame || ui.width != f.width || ui.height != f.height) {
+    bool half = half_fits(f.width, f.height, ui.player.w, ui.player.h);
+    if (!ui.frame || ui.width != f.width || ui.height != f.height ||
+        half != (ui.scaled != NULL)) {
       drop_frame();
       ui.width = f.width;
       ui.height = f.height;
-      ui.frame =
-          SDL_CreateTexture(ui.renderer, SDL_PIXELFORMAT_IYUV,
-                            SDL_TEXTUREACCESS_STREAMING, f.width, f.height);
+      if (half)
+        ui.scaled = g_try_malloc((size_t)f.width * f.height * 3 / 8);
+      int factor = ui.scaled ? 2 : 1;
+      ui.frame = SDL_CreateTexture(ui.renderer, SDL_PIXELFORMAT_IYUV,
+                                   SDL_TEXTUREACCESS_STREAMING,
+                                   f.width / factor, f.height / factor);
     }
+    if (ui.scaled)
+      half_picture(&f, ui.scaled);
     if (!ui.frame || SDL_UpdateYUVTexture(
                          ui.frame, NULL, f.data[0], f.linesize[0], f.data[1],
                          f.linesize[1], f.data[2], f.linesize[2])) {
@@ -604,15 +651,22 @@ static void video_step(void) {
     if (ui.frames == 1)
       frame_dirty();
   }
-  if (ui.frames > 65 && !ui.lib.quality && ui.adaptive > 144 &&
-      ui.dropped * 4 > ui.frames) {
-    if (op_choose(ui.stream, 144) != ui.quality) {
-      ui.resume_at = ui.position;
-      ui.adaptive = 144;
-      open_decoder();
-      toast("Reduced quality for smoother playback");
-      return;
+  // A decoder that is consistently late can drop *all* subsequent frames.
+  // Watch its audio lag even when it no longer presents new pictures.
+  bool behind = f.has_audio && f.late_ms >= 350 && f.dropped >= 6;
+  bool choppy = !ui.lib.quality && ui.frames > 65 && f.dropped * 4 > ui.frames;
+  if (state == OP_PLAYING && ui.stream && ui.quality > 0 && !ui.scrub &&
+      (behind || choppy)) {
+    ui.resume_at = ui.position;
+    ui.adaptive = ui.stream->quality[ui.quality - 1];
+    open_decoder();
+    if (ui.decoder && ui.quality >= 0) {
+      char why[96];
+      snprintf(why, sizeof why, "Switched to %dp to keep audio in sync",
+               ui.stream->actual[ui.quality]);
+      toast(why);
     }
+    return;
   }
   if (state == OP_ENDED && !ui.ended) {
     ui.ended = true;
@@ -823,8 +877,8 @@ static void choose_quality(int n) {
   if (!ui.stream || n < 0 || n > ui.stream->count)
     return;
   ui.lib.quality = n ? ui.stream->quality[n - 1] : 0;
-  ui.adaptive = 240;
-  if (op_choose(ui.stream, ui.lib.quality ? ui.lib.quality : ui.adaptive) !=
+  ui.adaptive = 0;
+  if (stream_choice(ui.stream, ui.lib.quality, 0, video_memory()) !=
       ui.quality) {
     ui.resume_at = ui.position;
     open_decoder();

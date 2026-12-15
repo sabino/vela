@@ -10,7 +10,7 @@ out = root / 'docs'
 entries = json.loads((out/'apps/index.json').read_text())
 repo = 'https://github.com/sabino/vela'
 shutil.copyfile(src/'style.css', out/'style.css')
-(out/"version.json").write_text(json.dumps({"version": "1.4.2", "installerRevision": 0})+"\n")
+(out/"version.json").write_text(json.dumps({"version": "1.5.0", "installerRevision": 0})+"\n")
 pages = dict(index='Overview', store='App Store', guide='Guide', sdk='SDK', install='Install')
 
 
@@ -27,8 +27,8 @@ def page(key, section):
 <body><header><nav aria-label="Main"><a class="brand" href="index.html"><img src="vela.svg" alt="">Vela</a>
 <div>{nav}</div><a class="btn small" href="install.html"{install}>Install Vela</a></nav></header>
 <main>{section}</main>
-<footer><a href="{repo}">Source on GitHub ↗</a><a href="{repo}/releases/tag/v1.4.2">Releases</a><a href="{repo}/blob/main/UPSTREAM.md">Cascadia changes</a><a href="guide.html#checks">Test results</a><a href="apps/index.json">Catalog JSON</a>
-<p>Vela 1.4.2 · Hardware preview for P105. Independent Linux project built on Project Cascadia. Illustrations use sample data from ARMv7 previews and a private test display.</p></footer></body></html>"""
+<footer><a href="{repo}">Source on GitHub ↗</a><a href="{repo}/releases/tag/v1.5.0">Releases</a><a href="{repo}/blob/main/UPSTREAM.md">Cascadia changes</a><a href="guide.html#checks">Test results</a><a href="apps/index.json">Catalog JSON</a>
+<p>Vela 1.5.0 · Hardware preview for P105. Independent Linux project built on Project Cascadia. Illustrations use sample data from ARMv7 previews and a private test display.</p></footer></body></html>"""
     (out/f'{key}.html').write_text(html+'\n')
 
 
