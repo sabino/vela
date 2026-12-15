@@ -277,7 +277,7 @@ static void spotlight(void) {
                             : "Search");
     if (!hide_keys || *input)
       text_field(FIELD_INPUT, (VelaRect){x + 62, y + 11, w - 128, 48}, input,
-                 22, 500, lettering(INK), lettering(WHITE), false, false);
+                 22, 500, lettering(INK), paper(WHITE), false, false);
     hit(QUERY_FOCUS, x, y, w - 60, 70);
     cross_button(*input ? QUERY_CLEAR : DISMISS, x + w - 35, y + 35);
   } else {

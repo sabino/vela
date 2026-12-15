@@ -261,7 +261,7 @@ static void files_view(void) {
     files.scroll = CLAMP(files.scroll, 0, MAX(0, files.height - h));
     text_bind(FIELD_READER, p, (VelaRect){x - 2, y, w + 6, h}, x,
               y - files.scroll, lettering(INK),
-              reading && !dark ? 0xfffcf4 : lettering(WHITE), lettering(BLUE),
+              paper(reading ? 0xfffcf4 : WHITE), lettering(BLUE),
               &files.scroll, MAX(0, files.height - h), false);
     text_body(FIELD_READER, (VelaRect){x - 3, y, w + 18, h}, files.height);
     g_object_unref(p);

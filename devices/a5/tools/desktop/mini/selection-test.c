@@ -65,7 +65,7 @@ static void compare_lines(int offset) {
   cairo_surface_t *reference =
       cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);
   cairo_t *cr = cairo_create(reference);
-  vela_text_color(cr, lettering(WHITE), 1);
+  vela_text_color(cr, paper(WHITE), 1);
   cairo_paint(cr);
   vela_text_color(cr, lettering(INK), 1);
   cairo_move_to(cr, 52, 109 - note.scroll);

@@ -132,7 +132,7 @@ static void draw_paper(int x, int y, int w, int h, const char *s,
   note.scroll = CLAMP(note.scroll, 0, note.max_scroll);
   text_bind(writing ? FIELD_INPUT : FIELD_NOTE, p,
             (VelaRect){x - 4, y - 3, w + 9, h + 4}, x, y - note.scroll,
-            lettering(INK), lettering(WHITE),
+            lettering(INK), paper(WHITE),
             page == NOTES ? (dark ? 0xffcc30 : 0xe49800) : lettering(BLUE),
             &note.scroll, note.max_scroll, !writing && !note_in_bin(book));
   text_body(key, (VelaRect){x - 7, y - 3, w + 19, h + 4}, height + 12);
@@ -550,7 +550,7 @@ static void record_view(void) {
   box(x, 150, w, H - 279, 25, BG, 1);
   text_field(FIELD_RECORD, (VelaRect){x + 24, 187, w - 50, H - 349},
              records.text[records.which], 20, 450, lettering(INK),
-             lettering(WHITE), true, false);
+             paper(BG), true, false);
   button(RECORD_EDIT, x, H - 101, w * .29, 53, tint, WHITE, "Edit");
   button(RECORD_COPY, x + w * .31, H - 101, w * .29, 53, BG, tint, "Copy");
   button(RECORD_DELETE, x + w * .62, H - 101, w * .38, 53, 0xffeef2, 0xcd2d40,

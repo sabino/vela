@@ -41,7 +41,7 @@ static void editor(void) {
     if (!*input)
       txt(79, 143, 23, 490, MUTED, L, W - 141, "City or town");
     text_field(FIELD_INPUT, (VelaRect){75, 120, W - 150, 46}, input, 22, 500,
-               lettering(INK), lettering(WHITE), false, false);
+               lettering(INK), paper(WHITE), false, false);
     txt(59, 222, 16, 470, MUTED, L, W - 119,
         "Open-Meteo receives your search. Vela doesn’t request GPS access.");
     keypad();
@@ -57,7 +57,7 @@ static void editor(void) {
   int h = edit == NOTES ? H - keyboard_height() - 115 : 90;
   box(28, 95, W - 56, h, 19, WHITE, 1);
   text_field(FIELD_INPUT, (VelaRect){51, 117, W - 102, h - 44}, input,
-             edit == NAME ? 26 : 21, 450, lettering(INK), lettering(WHITE),
+             edit == NAME ? 26 : 21, 450, lettering(INK), paper(WHITE),
              false, false);
   if (edit == NAME)
     txt(38, 218, 16, 490, MUTED, L, W - 80,
