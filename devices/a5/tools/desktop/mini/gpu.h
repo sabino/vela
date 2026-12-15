@@ -138,6 +138,7 @@ static bool connect_gpu(void) {
   if (api.glGetError() != GL_NO_ERROR)
     return false;
   fprintf(stderr, "Vela motion: %s (OpenGL ES 2)\n", renderer);
+  g_strlcpy(motion_renderer, renderer, sizeof motion_renderer);
   gpu.ready = true;
   return true;
 }
@@ -821,6 +822,7 @@ static bool gpu_paint(int64_t now) {
   if (connect_gpu() && gpu_render(now))
     return true;
   fprintf(stderr, "Vela motion: using the shared memory renderer\n");
+  motion_renderer[0] = 0;
   gpu.disabled = true;
   reset_motion();
   return false;

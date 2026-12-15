@@ -46,6 +46,9 @@ static void check_media(const char *kind, const char *video, const char *audio,
   assert(now() - start < 250);
   OpFrame f;
   OpStatus status;
+#ifdef OPALINE_VXD_ERROR
+  int hardware = 0, software = 0;
+#endif
   do {
     status = poll_decoder(d, &f);
     assert(f.position_ms >= last);
@@ -53,7 +56,20 @@ static void check_media(const char *kind, const char *video, const char *audio,
     if (f.data[0]) {
       if (first < 0)
         first = now() - start;
-      assert(f.has_audio == sound && f.data[1] && f.data[2]);
+      assert(f.has_audio == sound && f.data[1]);
+#ifdef OPALINE_VXD_ERROR
+      if (f.nv12) {
+        assert(!software && !f.data[2]);
+        ++hardware;
+      } else {
+        assert(f.data[2]);
+        ++software;
+      }
+#elif defined(OPALINE_VXD_FIXTURE)
+      assert(f.nv12 && !f.data[2] && f.linesize[1] >= f.width);
+#else
+      assert(!f.nv12 && f.data[2]);
+#endif
       assert(f.width == 480 && f.height == 270 && f.linesize[0] >= f.width);
       assert(f.duration_ms >= 3900 && f.duration_ms <= 4100);
       assert(oldpts <= f.pts_ms);
@@ -103,6 +119,10 @@ static void check_media(const char *kind, const char *video, const char *audio,
     fprintf(stderr,"incomplete: state=%d position=%lld duration=%lld queue=%lld\n",status,(long long)f.position_ms,(long long)f.duration_ms,(long long)f.buffered_ms);
   assert(status == OP_ENDED && frames >= 30 && paused && hash &&
          max_skew < 230);
+#ifdef OPALINE_VXD_ERROR
+  assert(hardware && software >= 20);
+  printf("PASS live fallback, %d NV12 frames and %d software frames\n", hardware, software);
+#endif
   op_decoder_seek(d, 0);
   int64_t limit = now() + 3000;
   do {
@@ -174,6 +194,7 @@ static void check_callback(void) {
        "lifetime");
 }
 int main(int argc, char **argv) {
+  op_decoder_configure_device();
   assert(!curl_global_init(CURL_GLOBAL_DEFAULT));
   SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
   SDL_setenv("SDL_AUDIO_DRIVER", "dummy", 1);
@@ -197,6 +218,24 @@ int main(int argc, char **argv) {
     snprintf(escape, sizeof escape, "%s/escape", base);
     snprintf(broken, sizeof broken, "%s/broken", base);
     check_media("range", main, NULL, true, NULL);
+    snprintf(main, sizeof main, "%s/hd", base);
+    OpDecoder *hd = op_decoder_open(main, NULL);
+    assert(hd);
+    int pictures = 0;
+    int64_t until = now() + 8500;
+    while (pictures < 12 && now() < until) {
+      OpFrame picture;
+      if (poll_decoder(hd, &picture) == OP_ENDED)
+        break;
+      if (picture.data[0]) {
+        assert(picture.width == 1280 && picture.height == 720 && !picture.has_audio);
+        pictures++;
+      }
+      SDL_Delay(5);
+    }
+    assert(pictures == 12);
+    op_decoder_close(hd);
+    op_decoder_shutdown();
     expect_error(escape);
     expect_error(broken);
     OpDecoder *d = op_decoder_open(slow, NULL);

@@ -29,7 +29,7 @@
     set('selected',s.current?fmt(target):'—');
     set('current',s.current?fmt(current):'—');
     set('take',fmt(target-current));
-    set('summary',s.available?fmt(s.freeBlocks/256)+' available in iOS now':'Open Cascadia on the iPad to read its storage.');
+    set('summary',s.available?fmt(s.freeBlocks/256)+' available in iOS now':'Open Vela on the iPad to read its storage.');
     set('headroom',s.available?fmt(remaining):'—');
     set('free',s.available?fmt(remaining):'—');set('used',s.available?fmt(used):'—');
     set('system',s.ready?fmt(system):'—');set('lin',s.current?fmt(target):'—');
@@ -91,7 +91,7 @@
       target=(s.saved&&s.saved>=s.current&&s.saved<=s.upper)?s.saved:s.current;
       reviewing=false;
     }
-    drawOptions();project();set('open-value',s.current?fmt(s.current)+' Linux  ›':'Check  ›');
+    drawOptions();project();if(window.velaFree)window.velaFree(s);set('open-value',s.current?fmt(s.current)+' Linux':'Check');
     if(s.result==='error'||s.result==='stale')set('result',s.result==='error'?'Unable to save the target.':'Storage changed. Review the new space estimate.');
     if(s.result==='cleared')set('result','Saved target cleared.');
   };

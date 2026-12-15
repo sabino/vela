@@ -742,7 +742,7 @@ static const char *pm_health(const PMSample *s, Color *color) {
   if (s->cpu < 0)
     return "Measuring activity…";
   return s->memory ? fmt("%d running  ·  %d threads  ·  %llu MiB available",
-                         s->running, s->threads, s->available / 1048576)
+                         s->running, s->threads, (s->available + 524288) / 1048576)
                    : fmt("%d running  ·  %d threads", s->running, s->threads);
 }
 static void pm_pair(int x, int y, int w, const char *title, const char *value,
@@ -754,7 +754,9 @@ static void pm_pair(int x, int y, int w, const char *title, const char *value,
 }
 static void pm_performance(void) {
   PMSample *s = pm.data->snapshot;
-  int x = 20, w = W - 40, h = CLAMP(H - 530, 142, 275), y = 221;
+  bool compressed = pm.metric == 1 && s->has_zram;
+  int reserve = compressed ? (H >= 920 ? 704 : 582) : 530;
+  int x = 20, w = W - 40, h = CLAMP(H - reserve, compressed ? 96 : 142, 275), y = 221;
   box(x, y, w, h + 68, 23, WHITE, 1);
   txt(x + 19, y + 28, 19, 660, INK, L, w * .45, pm_labels[pm.metric]);
   char scale[80];
@@ -775,7 +777,7 @@ static void pm_performance(void) {
   pm_graph(pm.metric, x + 20, y + 48, w - 40, h - 3, true);
   y += h + 84;
   int step = 52;
-  box(x, y, w, step * 3, 19, WHITE, 1);
+  box(x, y, w, step * (3 + compressed), 19, WHITE, 1);
   if (pm.metric == 0) {
     pm_pair(x, y, w, "Logical processors", s->cores ? fmt("%d", s->cores) : "—",
             false);
@@ -789,7 +791,14 @@ static void pm_performance(void) {
             s->mem_estimate ? "Available (estimated)" : "Available",
             s->memory ? pm_size(s->available, false) : "—", false);
     pm_pair(x, y + step * 2, w, "Waiting for writeback",
-            pm_size(s->dirty, false), true);
+            pm_size(s->dirty, false), !compressed);
+    if (compressed) {
+      pm_pair(x, y + step * 3, w, "Compressed swap",
+              s->zram_bytes ? fmt("%.1f MiB in %.1f MiB of RAM",
+                  s->zram_bytes / 1048576., s->zram_allocated / 1048576.)
+                : "No compressed pages", true);
+      y += step;
+    }
   } else if (pm.metric == 2) {
     pm_pair(x, y, w, "Read", pm_size(s->read_rate, true), false);
     pm_pair(x, y + step, w, "Write", pm_size(s->write_rate, true), false);

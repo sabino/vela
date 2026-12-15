@@ -1,0 +1,5 @@
+# Only the A5 decoder, request controller and scaler. The two camera devices
+# remain in the video group, which the player does not join.
+SUBSYSTEM=="video4linux", ATTR{name}=="apple-vxd", KERNELS=="38100000.video-decoder", DRIVERS=="apple-vxd", GROUP="opaline", MODE="0660"
+SUBSYSTEM=="media", KERNELS=="38100000.video-decoder", DRIVERS=="apple-vxd", GROUP="opaline", MODE="0660"
+SUBSYSTEM=="video4linux", ATTR{name}=="apple-m2scaler", KERNELS=="38300000.video-scaler", DRIVERS=="apple-m2scaler", GROUP="opaline", MODE="0660"

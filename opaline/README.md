@@ -13,9 +13,15 @@ Open **YouTube** on Home or find **YouTube** in App Store. Use the search field 
 
 ## Design and limits
 
-One window, one network worker, one active decoder. The GPU moves cached rows as the user scrolls. Text and images are laid out again only when a row changes or enters the cache. The player retains five pictures at most, two short read-ahead buffers per track, a bounded audio queue and at most 15 thumbnail images. The launcher uses the system app registry and keeps the last app preview only in RAM. App lock and Search suppress that preview. App lock uses a salted passcode verifier and rate limiting. It protects the screen and leaves the library file unencrypted.
+One window, one network worker, one active video decoder. The GPU moves cached rows as the user scrolls. Text and images are laid out again only when a row changes or enters the cache. The player queues at most five pictures for presentation, or two in hardware mode. Codec reference images and device buffers are separate. Each track uses two short read-ahead buffers. The audio queue and thumbnail cache are bounded. The launcher uses the system app registry and keeps the last app preview only in RAM. App lock and Search suppress that preview. App lock uses a salted passcode verifier and rate limiting. It protects the screen and leaves the library file unencrypted.
 
-The compact FFmpeg build decodes H.264 and AAC in MP4. Auto favors normal-rate video up to 720p. Quality offers compatible streams through 1080p. Some videos expose only VP9 or AV1 at high resolution. A 60 fps source can use a reduced set of pictures on the A5. The player changes to a smaller stream if decoded video consistently falls behind audio, retaining the preferred limit for the next video. Switching can briefly pause playback. The P105 uses CPU decoding. YouTube can change the response format or availability at any time. Live streams, DRM, Google account sync, purchases, offline downloads, comments, Shorts mode and cast controls are outside this version.
+The compact FFmpeg build reads H.264 and AAC in MP4. Auto favors normal-rate video up to 720p. Quality offers compatible streams through 1080p. Some videos expose only VP9 or AV1 at high resolution. A 60 fps source can use a reduced set of pictures on the A5. The player changes to a smaller stream if decoded video consistently falls behind audio, retaining the preferred limit for the next video. Switching can briefly pause playback. YouTube can change the response format or availability at any time. Live streams, DRM, Google account sync, purchases, offline downloads, comments, Shorts mode and cast controls are outside this version.
+
+### Hardware video
+
+On the P105, SGX renders the interface. The separate VXD390 can decode H.264 when an [appropriate kernel and firmware](../kernel/BUILD.md) are present. Tap **Quality** after playback starts to see which decoder is supplying frames. The original kernel uses the software decoder.
+
+The optional hardware path uses the installed GStreamer app, video parser and V4L2 stateless decoder plugins. The same FFmpeg reader supplies compressed samples. The pipeline receives no URL, browser data or account credentials. When possible, the M2 scaler fits large frames to the 1024-pixel screen using shared DMA buffers. For 48, 50 or 60 fps material the player presents alternate frames at 24, 25 or 30 fps while keeping the audio at normal speed. If scaling is unavailable the player uploads the original frame. A decoder failure restarts the video at the current position on the CPU. The device rule grants the player access to the A5 decoder, its media controller and the scaler. It leaves both camera nodes alone.
 
 The single file in the dedicated Linux account is `/home/opaline/library-v1.json`. Neither browser profiles nor Codex credentials are read. Anonymous requests use YouTube and its image and media hosts. Input text and links travel to YouTube only for a search or playback. Topics use preset public searches. Media URLs and visitor context stay in memory. The process drops root before initializing SDL or making requests.
 
@@ -38,6 +44,10 @@ opaline/test-decoder.sh "$work" arm
 ```
 
 Replace `arm` with `host` to link against the build machine’s SDL2, libcurl, libjpeg-turbo, GLib, PangoCairo, json-c and OpenSSL. The default tests run offline after building. For an optional live test, pass a public video ID to test-client, followed by desired resolution, seek time in seconds and duration. Use SDL_AUDIODRIVER=dummy for silent testing. The client prints counts and timings without dumping response bodies or temporary stream URLs.
+
+For the ARM hardware option, include GStreamer 1.24 or later headers from Alpine's `gstreamer-dev` and `gst-plugins-base-dev`. Set `OP_VXD=yes` to require the headers, or `OP_VXD=no` for a software-only build. The player resolves the GStreamer libraries only on a device with decoder access.
+
+For an offline host test, install the GStreamer development packages, libav, the video parsers and the base plugins. Run `opaline/test-vxd.sh "$work"` after the host FFmpeg build and `opaline/test-decoder.sh "$work" host`. This test substitutes a software element for the chip, checks NV12 presentation, then deliberately fails the element during playback to test the switch back to FFmpeg. Real hardware requires a separate device test.
 
 For a separate check of the OpenGL ES blend path, build the host UI test and run it with an SDL2 offscreen driver and Mesa ES 2 support.
 

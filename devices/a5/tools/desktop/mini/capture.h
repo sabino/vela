@@ -84,13 +84,47 @@ static void camera_close(struct camera *c) {
   }
   *c = (struct camera){.fd = -1};
 }
+// Video codecs, the scaler and both sensors share the videoN namespace.
+// Registration order can change after a cold boot. Only open the requested
+// sensor, then verify its driver and capabilities on that exact descriptor.
+static int camera_sensor(int lens, gint *cancel) {
+  const char *wanted = lens ? "Front camera" : "Rear camera";
+  for (int i = 0; i < 16 && !g_atomic_int_get(cancel); ++i) {
+    char path[64], name[48];
+    snprintf(path, sizeof path, "/sys/class/video4linux/video%d/name", i);
+    int info = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (info < 0)
+      continue;
+    ssize_t n = read(info, name, sizeof name - 1);
+    close(info);
+    if (n <= 0)
+      continue;
+    name[n] = 0;
+    if (name[n - 1] == '\n')
+      name[n - 1] = 0;
+    if (strcmp(name, wanted))
+      continue;
+    snprintf(path, sizeof path, "/dev/video%d", i);
+    int fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0)
+      return -1;
+    struct v4l2_capability cap = {0};
+    if (ioctl(fd, VIDIOC_QUERYCAP, &cap) == 0 &&
+        !strncmp((char *)cap.driver, "apple-h4isp", sizeof cap.driver) &&
+        !strncmp((char *)cap.card, wanted, sizeof cap.card) &&
+        (cap.device_caps & V4L2_CAP_VIDEO_CAPTURE))
+      return fd;
+    close(fd);
+  }
+  errno = ENODEV;
+  return -1;
+}
 static bool camera_open(struct camera *c, int lens, int width, int height,
                         bool auto_rate, gint *cancel) {
   camera_close(c);
   if (offline || lens < 0 || lens > 1)
     return false;
-  int fd = open(lens ? "/dev/video1" : "/dev/video0",
-                O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+  int fd = camera_sensor(lens, cancel);
   if (fd < 0)
     return false;
   struct v4l2_format f = {.type = V4L2_BUF_TYPE_VIDEO_CAPTURE};

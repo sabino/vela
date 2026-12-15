@@ -27,16 +27,21 @@ typedef enum {
   OP_ERROR
 } OpStatus;
 typedef struct {
-  // New IYUV image only when data[0] is non-NULL. The decoder owns each
+  // New image only when data[0] is non-NULL. The decoder owns each
   // plane until the next poll or close. Keep the previous texture otherwise.
   const uint8_t *data[3];
   int linesize[3], width, height, next_ms;
   int64_t position_ms, duration_ms, pts_ms, buffered_ms;
-  bool has_audio;
+  bool has_audio, nv12; // NV12 uses two planes. Otherwise three-plane IYUV.
   unsigned dropped;
   int late_ms; // how far decoded pictures have fallen behind the audio clock
   const char *error; // static, safe for display, never contains URLs
 } OpFrame;
+
+// Call once, after dropping privileges and before creating any threads.
+// Optional. Programs that omit this call use only the software decoder.
+void op_decoder_configure_device(void);
+bool op_decoder_has_device(void);
 
 // One UI thread. Initialize libcurl and SDL audio first. Input strings are
 // copied. NULL audio_url selects the audio track in the video container.

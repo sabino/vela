@@ -41,6 +41,21 @@ static void verify_scaler(void) {
       }
   }
   assert(scaled[0] == 0x97 && scaled[sizeof scaled - 1] == 0x97);
+  uint8_t uv[72 * 6], packed[sizeof scaled];
+  memset(uv, 255, sizeof uv);
+  for (int y = 0; y < 6; y++)
+    for (int x = 0; x < 22; x++)
+      for (int plane = 0; plane < 2; plane++)
+        uv[y * 72 + x * 2 + plane] = input[1 + plane][y * 56 + x];
+  frame = (OpFrame){.nv12 = true,
+                    .width = 44,
+                    .height = 12,
+                    .data = {input[0], uv},
+                    .linesize = {56, 72}};
+  memset(packed, 0x97, sizeof packed);
+  half_picture(&frame, packed + 1);
+  assert(!frame.nv12 && frame.width == 22 && frame.height == 6);
+  assert(!memcmp(scaled, packed, sizeof packed));
 }
 static bool accelerated;
 static void capture_frame(SDL_Renderer *renderer) {
@@ -301,7 +316,11 @@ static void view_check(void) {
   render("");
   tap(QUALITY);
   ui.toast_until = 0;
+  ui.frames = 1;
+  ui.hardware = ui.night;
   render("quality");
+  ui.frames = 0;
+  ui.hardware = false;
   int seen = 0;
   for (int i = 0; i < ui.nh; i++) {
     int id = ui.hits[i].id;

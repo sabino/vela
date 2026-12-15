@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Opaline for Vela. All views share a single SDL window. Cairo updates the
-// interface only on change. The player uploads decoded IYUV directly.
+// interface only on change. The player accepts planar IYUV and NV12.
 #include "decoder.h"
 #include "jobs.h"
 #include "library.h"
@@ -115,7 +115,7 @@ static struct {
   SDL_Renderer *renderer;
   SDL_Texture *chrome, *frame;
   uint8_t *scaled;
-  bool straight_alpha;
+  bool straight_alpha, nv12, hardware;
   cairo_surface_t *sheet;
   cairo_t *c;
   PangoLayout *line;
@@ -219,6 +219,7 @@ static void drop_frame(void) {
   if (ui.frame)
     SDL_DestroyTexture(ui.frame);
   ui.frame = NULL;
+  ui.nv12 = ui.hardware = false;
   g_clear_pointer(&ui.scaled, g_free);
   ui.width = ui.height = 0;
 }
@@ -434,7 +435,8 @@ static int stream_choice(const OpStream *s, int preferred, int ceiling,
   if (available > 0 && available < 96 * 1024)
     goal = MIN(goal, 480);
   int pick = op_choose(s, goal);
-  if (!preferred && pick > 0 && s->actual[pick] > 480 && s->fps[pick] > 30)
+  if (!preferred && pick > 0 && s->actual[pick] > 480 && s->fps[pick] > 30 &&
+      !op_decoder_has_device())
     pick = op_choose(s, 480);
   return pick;
 }
@@ -624,24 +626,31 @@ static void video_step(void) {
   if (!ui.resume_at)
     ui.position = f.position_ms;
   if (f.data[0]) {
+    if (ui.popup == QUALITY_SHEET && ui.hardware != f.nv12)
+      frame_dirty();
     bool half = half_fits(f.width, f.height, ui.player.w, ui.player.h);
     if (!ui.frame || ui.width != f.width || ui.height != f.height ||
-        half != (ui.scaled != NULL)) {
+        half != (ui.scaled != NULL) || ui.nv12 != (f.nv12 && !half)) {
       drop_frame();
       ui.width = f.width;
       ui.height = f.height;
       if (half)
         ui.scaled = g_try_malloc((size_t)f.width * f.height * 3 / 8);
       int factor = ui.scaled ? 2 : 1;
-      ui.frame = SDL_CreateTexture(ui.renderer, SDL_PIXELFORMAT_IYUV,
-                                   SDL_TEXTUREACCESS_STREAMING,
-                                   f.width / factor, f.height / factor);
+      ui.nv12 = f.nv12 && !ui.scaled;
+      ui.frame = SDL_CreateTexture(
+          ui.renderer, ui.nv12 ? SDL_PIXELFORMAT_NV12 : SDL_PIXELFORMAT_IYUV,
+          SDL_TEXTUREACCESS_STREAMING, f.width / factor, f.height / factor);
     }
+    ui.hardware = f.nv12;
     if (ui.scaled)
       half_picture(&f, ui.scaled);
-    if (!ui.frame || SDL_UpdateYUVTexture(
-                         ui.frame, NULL, f.data[0], f.linesize[0], f.data[1],
-                         f.linesize[1], f.data[2], f.linesize[2])) {
+    if (!ui.frame ||
+        (f.nv12 ? SDL_UpdateNVTexture(ui.frame, NULL, f.data[0], f.linesize[0],
+                                      f.data[1], f.linesize[1])
+                : SDL_UpdateYUVTexture(ui.frame, NULL, f.data[0], f.linesize[0],
+                                       f.data[1], f.linesize[1], f.data[2],
+                                       f.linesize[2]))) {
       fail_play("The video surface is unavailable.");
       return;
     }
@@ -1407,6 +1416,7 @@ static int wait_for_event(void) {
 int main(void) {
   if (!enter_seat())
     return 2;
+  op_decoder_configure_device();
   ui.night = g_strcmp0(getenv("VELA_DARK"), "1") == 0;
   ui.unavailable = !op_restore(&ui.lib);
   ui.pin_mode = ui.lib.locked ? UNLOCK : 0;

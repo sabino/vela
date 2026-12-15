@@ -14,6 +14,8 @@ cp "$B/arm/vela-app" integration/vela-open integration/vela-control "$dst/bin/"
 cp "$B/arm/vela-codex-ram" "$dst/libexec/"
 if [ -x "$B/arm/vela-opaline" ]; then
     cp "$B/arm/vela-opaline" "$dst/bin/"
+    mkdir -p "$D/files/etc/udev/rules.d"
+    cp "$root/opaline/78-vela-vxd.rules" "$D/files/etc/udev/rules.d/"
     mkdir -p "$dst/share/vela/opaline"
     cp "$root"/opaline/COPYING "$root"/opaline/NOTICE.md \
        "$root"/opaline/ffmpeg/COPYING.LGPLv2.1 "$root"/opaline/ffmpeg/UPSTREAM-LICENSE.md "$dst/share/vela/opaline/"

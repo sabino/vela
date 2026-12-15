@@ -6,10 +6,24 @@
 #include <assert.h>
 #define FRAME_SIZE (640 * 480 * 2)
 static int priority = 1;
+static int nodes[4] = {0, 1, 2, 3};
 static int gate, starting, stopping, active_lens = -1, sensor_opened,
                                      sensor_closed, queued[4], remaining;
 extern int __real_open(const char *, int, ...);
 int __wrap_open(const char *path, int flags, ...) {
+  int node;
+  if (sscanf(path, "/sys/class/video4linux/video%d/name", &node) == 1) {
+    const char *names[] = {"Rear camera\n", "Front camera\n", "apple-vxd\n",
+                           "apple-m2scaler\n"};
+    if (node < 0 || node >= 4)
+      return -1;
+    const char *name = names[nodes[node]];
+    int f = memfd_create("video-name", MFD_CLOEXEC);
+    assert(f >= 0);
+    assert(write(f, name, strlen(name)) == (ssize_t)strlen(name));
+    assert(!lseek(f, 0, SEEK_SET));
+    return f;
+  }
   if (strncmp(path, "/dev/video", 10)) {
     mode_t mode = 0;
     if (flags & O_CREAT) {
@@ -21,7 +35,9 @@ int __wrap_open(const char *path, int flags, ...) {
     return __real_open(path, flags, mode);
   }
   assert(active_lens == -1);
-  active_lens = path[10] - '0';
+  assert(sscanf(path, "/dev/video%d", &node) == 1 && node >= 0 && node < 4);
+  active_lens = nodes[node];
+  assert(active_lens == 0 || active_lens == 1);
   int fd = memfd_create("fake-isp", MFD_CLOEXEC);
   assert(fd >= 0 && !ftruncate(fd, 4 * FRAME_SIZE));
   for (int i = 0; i < 4; i++) {
@@ -46,6 +62,13 @@ int __wrap_ioctl(int fd, unsigned long op, ...) {
   assert(fd >= 0);
   struct v4l2_buffer *b = data;
   switch (op) {
+  case VIDIOC_QUERYCAP: {
+    struct v4l2_capability *cap = data;
+    strcpy((char *)cap->driver, "apple-h4isp");
+    strcpy((char *)cap->card, active_lens ? "Front camera" : "Rear camera");
+    cap->device_caps = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING;
+    return 0;
+  }
   case VIDIOC_G_CTRL:
     ((struct v4l2_control *)data)->value = priority;
     return 0;
@@ -131,6 +154,8 @@ int main(void) {
   g_atomic_int_set(&gate, 0);
   sensor_shutdown();
   assert(active_lens == -1 && !camera_indicator());
+  // The decoder and scaler appeared first, then the front and rear sensors.
+  memcpy(nodes, (int[]){2, 3, 1, 0}, sizeof nodes);
   locked = false;
   camera_begin();
   ready();
@@ -150,6 +175,6 @@ int main(void) {
   assert(!sensor.thread && !camera_indicator() && !cam.dev.buf &&
          sensor_opened == 3 && sensor_closed == 3);
   assert(priority == 1);
-  puts("PASS mmap newest-frame selection, requeue, lock during startup, lens "
+  puts("PASS codec nodes skipped, mmap newest-frame selection, requeue, lock during startup, lens "
        "switch during shutdown, covered camera cleanup");
 }

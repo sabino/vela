@@ -1,12 +1,19 @@
-# Cascadia storage picker for iOS 9
+# Vela manager for iOS 9
 
-An optional interface for the existing iOS Cascadia application. It targets only the Wi-Fi iPad mini 1 (P105, iPad2,5), the matching 32 GB layout and the existing 13G36 boot installation. The Linux Vela installer leaves the iOS app and partition map alone.
+This optional app replaces the Cascadia interface in its existing bundle. SpringBoard shows one icon named **Vela**. The bundle identifier stays `org.cascadia.boot` so app registration and saved preferences stay together. It targets only the Wi-Fi iPad mini 1 (P105, iPad2,5), the matching 32 GB layout and an existing 13G36 installation. The Linux desktop installer leaves the iOS application and partition map alone.
 
-Open **Cascadia → Storage**. The slider and the size buttons choose a larger Linux allocation in steps of 256 MiB. The projection reserves at least 1 GiB free on iOS and at least 2 GiB for the Data volume. The iOS filesystem may require more space to relocate files. **Review iOS storage** opens system settings, where the owner can decide which apps and documents to keep. Use **Refresh available space** after any change.
+* **Hold to start** opens Linux after checking the installed boot files. Releasing early or moving off the control cancels. Restart the tablet to return to iOS.
+* **Kernel** selects Accelerated or Original on installations provisioned with both images. The app checks the two local images before switching. Both choices share the same Linux filesystem. A missing or unknown image disables switching. The helper only accepts the two identities pinned at build time.
+* **Diagnostics** shows the five startup checks. **Verify both kernels** reads both images and checks their SHA-256 digests. Copying the summary leaves out keys, identifiers and hashes.
+* The sun or moon changes the manager's appearance. Linux has its own appearance settings.
+
+## Storage
+
+Open **Vela → Storage**. The slider and the size buttons choose a larger Linux allocation in steps of 256 MiB. The projection reserves at least 1 GiB free on iOS and at least 2 GiB for the Data volume. The iOS filesystem may require more space to relocate files. **Review iOS storage** opens system settings, where the owner can decide which apps and documents to keep. Use **Refresh available space** after any change.
 
 **Review change → Save target** rechecks the device, helper response, manifest and available space. It writes a small request in the app user’s preferences directory. **Clear saved target** deletes the request. A request is a size selection, separate from authorizing and performing a destructive operation. Changing the slider, sending a URL or opening this app never writes a partition table. The original hold-to-boot flow is retained.
 
-## Build the two frontend files
+## Build the manager
 
 Use a trusted copy of the [Cascadia source](https://github.com/rzxvx/Project-Cascadia) with the matching devices/a5/app sources. The development build used commit 8d784a143df42ff345a27f391be0a2dda2952aa9 of the 32 GB branch, an ARMv7 clang/cctools installation and an independently obtained iPhoneOS10.3 SDK with a 9.3 deployment target.
 
@@ -16,7 +23,20 @@ bash ios-storage/build.sh /path/to/Project-Cascadia/devices/a5/app /path/to/outp
 node ios-storage/test-ui.cjs /path/to/output
 ```
 
-The UI test uses Playwright Core, Chromium and synthetic storage reports. It verifies the picker, warning, consent controls and return to the original launcher in both orientations. The native limits test builds with a standard C11 compiler. The build never modifies the original app, system helper or boot payload. Keep a verified copy of the installed frontend before updating it.
+The app artwork uses the Vela SVG and the host's `rsvg-convert`. The UI test uses Playwright Core, Chromium and synthetic reports. It covers both orientations, appearance, short taps, canceled holds, single start, profile selection, file check failures and storage review. Neither building nor testing installs anything.
+
+The default build uses the current helper for status and boot. A local maintenance build can also include a helper derived from the same Cascadia sources. It retains the board and version checks and the existing boot operation. It omits the network updater. Supply `VELA_BOOT_PAIR` only when provisioning a known working pair of boot images for one device. The private file has two lines, Original then Vela. Each line contains the name, byte length, SHA-256 and the SHA-1 used by the existing five-file manifest, separated by spaces. Keep generated headers, app packages, boot images, firmware and helper binaries private.
+
+Before changing a selection the helper validates the unchanged boot files, checks ownership and file types and rehashes both images. The two files move through one temporary name, and an interrupted change can be completed in either direction when both images are intact. An unknown file is never used as a recovery image. Keep an independent, verified original app, helper, manifest and boot image for USB recovery.
+
+The host-only tests use synthetic files and do not contact the tablet.
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror ios-storage/test-limits.c -o /tmp/vela-limits
+cc -std=c11 -Wall -Wextra -Werror -Wno-deprecated-declarations ios-storage/test-profiles.c -lcrypto -o /tmp/vela-profiles
+/tmp/vela-limits
+/tmp/vela-profiles
+```
 
 ## USB handoff and safety
 

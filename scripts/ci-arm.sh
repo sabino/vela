@@ -38,6 +38,7 @@ scripts/touch-build.sh
 # Build the independent player with public, pinned sources only. Playback
 # fixtures and parser tests below require neither YouTube nor a user account.
 video="$PWD/devices/a5/build/opaline"
+export OP_VXD=yes
 opaline/ffmpeg/build.sh arm "$video"
 opaline/build.sh arm "$video" "$b/arm/vela-opaline"
 opaline/build.sh arm "$video" "$video/test-client" test-client.c

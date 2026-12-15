@@ -1,0 +1,139 @@
+/* Vela for UIWebView on the first iPad mini. All artwork is local. */
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;min-height:100%;background:#f1f2f7;color:#11141c}
+body{font:17px/1.36 -apple-system-font,-apple-system,"Helvetica Neue",Arial,sans-serif;-webkit-user-select:none;-webkit-text-size-adjust:100%}
+h1,h2,p{margin:0}
+button{-webkit-appearance:none;background:transparent;border:0;border-radius:0;cursor:pointer;color:inherit;font:inherit;text-align:left;margin:0;padding:0;-webkit-touch-callout:none}
+button:disabled{opacity:.45;cursor:default}
+button:focus{outline:0}
+button:focus-visible{outline:3px solid #2986ff;outline-offset:-4px}
+button:active:not(:disabled){background-color:rgba(44,66,105,.09)}
+.wrap,.subpage{margin:auto;padding:48px 46px 35px;max-width:1140px}
+.subpage{max-width:792px;padding-top:32px}
+.top,.identity,.tools,.columns,.section-title,.fact,.lineitem,.tile,.round,.boot,.tick,.boot-state{
+ display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center}
+.top,.section-title{-webkit-justify-content:space-between;justify-content:space-between}
+.top{margin:0 2px 27px}
+h1{font-size:39px;font-weight:730;letter-spacing:-1.5px;line-height:1.12}
+h2{font-size:22px;letter-spacing:-.45px;line-height:1.18;font-weight:700;margin:26px 0 12px 5px}
+.identity h1{margin-left:13px}
+.mark,.mark svg{height:49px;width:49px;display:block}
+.round,.tile,.boot,.tick{-webkit-justify-content:center;justify-content:center}
+.round{width:48px;height:48px;margin-left:12px;background:white;border-radius:50%;color:#135bac;box-shadow:0 1px 4px rgba(19,34,78,.05)}
+.round svg,.tile svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+#sun,.night #moon{display:none}
+.night #sun{display:block}
+.columns{display:block}
+.sea{height:321px;border-radius:34px;background:#103eac;padding:38px 37px;color:#fff;position:relative;overflow:hidden;box-shadow:0 10px 26px -12px rgba(19,63,154,.43)}
+.scene{position:absolute;height:100%;width:100%;top:0;left:0;pointer-events:none}
+.sea h2{position:relative;font-size:42px;letter-spacing:-1.45px;font-weight:700;margin:12px 0 3px;line-height:1.12}
+.sea p{position:relative;font-size:17px;color:#eff6ff;font-weight:500;text-shadow:0 1px 4px rgba(30,52,140,.34)}
+.boot-state{position:relative;color:#fff;font-size:15px;height:27px}
+.boot-state strong{font-weight:570}
+.boot-state span{display:inline-block;width:10px;height:10px;background:#b4c5f0;border-radius:50%;margin-right:8px}
+.ready .boot-state span{background:#77ffd3;box-shadow:0 0 0 4px rgba(133,254,210,.15)}
+.blocked .boot-state span{background:#ffd298}
+.boot{position:absolute;bottom:36px;left:36px;color:#1249b9;background:#fff;font-size:20px;font-weight:650;width:249px;height:62px;border-radius:35px;box-shadow:0 7px 20px rgba(0,21,85,.14);overflow:hidden;touch-action:none}
+.boot:active:not(:disabled){background-color:white;-webkit-transform:scale(.978);transform:scale(.978)}
+.boot:disabled{opacity:.78}
+.boot b{font-weight:640;position:relative}
+.play{width:0;height:0;border-style:solid;border-color:transparent transparent transparent #134fcf;border-width:9px 0 9px 14px;margin:0 13px 0 0;position:relative}
+#fill{position:absolute;height:100%;width:100%;left:0;top:0;background:#9af0f7;-webkit-transform:scaleX(0);transform:scaleX(0);-webkit-transform-origin:0 50%;transform-origin:0 50%}
+.foot,.intro{font-size:15px;line-height:1.45;color:#626979;margin:12px 8px 2px}
+#boot-note{margin:17px 6px 0}
+#updated{font-size:14px}
+.sheet{background:white;border-radius:22px;overflow:hidden}
+.lineitem,.fact,.command{min-height:62px;position:relative;padding:0 21px;font-size:18px;width:100%;text-align:left;letter-spacing:-.14px}
+.lineitem{min-height:68px;font-weight:500}
+.lineitem:before,.fact:before,.command:before{content:"";position:absolute;right:0;top:0;height:1px;background:#e6e8ed;left:20px}
+.lineitem:before{left:74px}
+.sheet>:first-child:before{display:none}
+.tile{height:37px;width:37px;border-radius:10px;margin-right:16px;color:#fff;-webkit-flex:none;flex:none}
+.tile.mark,.tile.mark svg{width:45px;height:45px;stroke:none}
+.violet{background:#7755eb}
+.blue{background:#1986ef}
+.green{background:#14b678}
+.gray{background:#63758f}
+.tail{font-size:17px;font-weight:400;margin-left:auto;padding-left:10px;color:#676c7a;text-align:right}
+.lineitem i,.back:before{display:inline-block;border:solid #b2b6c1;border-width:2px 2px 0 0;-webkit-transform:rotate(45deg);transform:rotate(45deg);width:10px;height:10px;margin:0 2px 0 14px}
+.section-title span{font-size:16px;color:#6a7081;margin:26px 8px 10px 0}
+.back{height:47px;min-width:92px;color:#0868d9;font-size:18px;font-weight:500;margin-left:-7px;border-radius:12px}
+.back:before{content:"";width:12px;height:12px;border-color:currentColor;-webkit-transform:rotate(-135deg);transform:rotate(-135deg);margin:0 3px 0 13px}
+.subpage h1{margin:15px 4px 0}
+.intro{font-size:17px;margin:11px 4px 24px}
+.profile{min-height:93px}
+.profile .tile{width:45px;height:45px;border-radius:13px}
+.profile:before{left:82px}
+.profile .two,.two b,.two small{display:block}
+.two b{font-weight:600}
+.two small{margin-top:4px;font-size:15px;color:#656d80;font-weight:400}
+.tick{margin-left:auto;height:27px;width:27px;border:2px solid #c9cdd4;border-radius:50%;-webkit-flex:none;flex:none}
+.selected .tick{border-color:#0877ef;background:#0877ef}
+.selected .tick:before{content:"";border:solid white;border-width:0 2.5px 2.5px 0;width:6px;height:12px;-webkit-transform:rotate(45deg);transform:rotate(45deg);margin:-3px 0 0}
+.profile.selected{opacity:1}
+.command{display:block;text-align:center;color:#006add;font-weight:520}
+#details .fact{min-height:54px}
+#details .tail{font-size:16px}
+.cleared{color:#098356}
+.incomplete{color:#c7392e}
+.bad{color:#c53b31}
+#confirm{position:fixed;top:0;left:0;right:0;bottom:0;z-index:10;background:rgba(8,19,38,.37);display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center}
+.dialog{width:355px;max-width:92%;border-radius:24px;background:#fbfbff;box-shadow:0 10px 58px rgba(10,15,40,.18);text-align:center;overflow:hidden}
+.dialog h2{margin:25px 18px 9px;font-size:21px}
+.dialog p{font-size:16px;line-height:1.4;margin:0 24px 24px}
+.dialog button{display:block;text-align:center;color:#006de6;font-weight:500;border-top:1px solid #dce0eb;min-height:55px;width:100%}
+#cancel{font-weight:650}
+#toast{position:fixed;bottom:35px;left:50%;-webkit-transform:translateX(-50%);transform:translateX(-50%);border-radius:24px;color:white;background:#222737;font-weight:550;text-align:center;padding:13px 23px;max-width:90%;z-index:8;pointer-events:none}
+html.night,html.night body{background:#0a0b0f;color:#fafaff}
+.night .sheet,.night .round,.night .dialog{background:#1c1d23}
+.night .round,.night .command,.night .back,.night .dialog button{color:#69b3ff}
+.night .lineitem:before,.night .fact:before,.night .command:before{background:#363840}
+.night .dialog button{border-color:#373942}
+.night .tail,.night .two small,.night .foot,.night .intro,.night .section-title span{color:#b1b4bf}
+.night .bad,.night .incomplete{color:#ff827a}
+.night .cleared{color:#51da96}
+.night #toast{background:#f4f6ff;color:#13151a}
+.dusk,.night .day{display:none}
+.night .dusk{display:inline}
+/* UIWebView lays out a button using its own box even when it is flex. */
+button.round{display:block;position:relative}
+.round svg{position:absolute;left:12px;top:12px}
+button.boot{display:block;text-align:center}
+.boot .play{display:inline-block;vertical-align:-2px}
+button.lineitem{display:block}
+.row-inner{display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;width:100%}
+.night button.lineitem:active:not(:disabled){background:rgba(255,255,255,.06)}
+.refreshing #refresh svg{-webkit-animation:spin .95s linear infinite;animation:spin .95s linear infinite}
+@-webkit-keyframes spin{to{-webkit-transform:rotate(360deg)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (min-width:900px){
+ .wrap{padding:52px 44px 25px}
+ .columns{display:-webkit-flex;display:flex;-webkit-align-items:flex-start;align-items:flex-start}
+ .top{margin:0 2px 35px}
+ .launch{width:48%;-webkit-flex:none;flex:none;margin-right:35px}
+ .manage{-webkit-flex:1;flex:1;min-width:0}
+ .manage>h2{margin-top:0}
+ .sea{height:447px;padding:34px}
+ .sea h2{margin-top:8px}
+ .boot{left:32px;bottom:30px}
+ .lineitem{padding:0 19px}
+ .profile{padding:0 21px}
+ .tail{font-size:16px}
+ .foot{margin-left:5px}
+}
+@media (min-height:930px) and (max-width:899px){
+ .wrap{padding-top:46px;padding-bottom:22px}
+ .top{margin-bottom:23px}
+ .sea{height:308px}
+ .fact{min-height:60px}
+ .lineitem{min-height:66px}
+ .profile{min-height:92px}
+ .manage h2,.section-title span{margin-top:20px}
+}
+@media (max-width:639px){
+ .wrap,.subpage{padding:31px 15px 20px}
+ h1{font-size:33px}.sea{height:286px;padding:25px}.sea h2{font-size:32px}.boot{left:24px;bottom:24px;width:203px;height:54px;font-size:18px}
+ .lineitem,.fact{padding:0 14px;font-size:16px}.tile{margin-right:11px}.tail{font-size:14px}.section-title span{font-size:15px}
+}
+@media (prefers-reduced-motion:reduce){.refreshing #refresh svg{-webkit-animation:none;animation:none}}

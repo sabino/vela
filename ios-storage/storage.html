@@ -1,8 +1,5 @@
 <!-- Storage is an iOS preference and an explicit USB handoff. -->
 <style>
-#vol-open {font:600 17px -apple-system-font,"Helvetica Neue",sans-serif;display:block;width:100%;color:#eaf5ff;background:#243f4e;border:1px solid #365868;border-radius:15px;padding:0 18px;height:62px;line-height:60px;text-align:left;-webkit-appearance:none;margin:12px 0;}
-#vol-open span {float:right;color:#b0c8d4;font-size:15px;font-weight:400;}
-#vol-open:active{background:#315263;}
 #capacity{min-height:100vh;font:17px/1.4 -apple-system-font,"Helvetica Neue",sans-serif;color:#17202a;background:#f1f2f6;padding:27px 30px 54px;}
 #capacity .col{max-width:684px;margin:auto;}
 #capacity button{-webkit-appearance:none;text-align:center;font:600 17px -apple-system-font,"Helvetica Neue",sans-serif;color:#0065d9;border:0;background:none;min-height:47px; padding:0 11px;}
@@ -49,10 +46,10 @@
 </style>
 <section id="capacity" hidden>
  <div class="col">
-  <div class="barline"><button class="back" type="button" id="vol-back">‹ Cascadia</button><span class="sub" id="vol-device">iPad mini</span></div>
+  <div class="barline"><button class="back" type="button" id="vol-back">Vela</button><span class="sub" id="vol-device">iPad mini</span></div>
   <h1>Storage</h1>
   <div class="deck">
-   <h2>After resizing</h2>
+   <h2>Storage layout</h2>
    <p id="vol-summary" class="micro" aria-live="polite">Reading storage…</p>
    <div class="chart" aria-hidden="true"><b id="vol-system-bar" class="sys"></b><b id="vol-used-bar" class="used"></b><b id="vol-free-bar" class="remaining"></b><b id="vol-linux-bar" class="linux"></b></div>
    <div class="legend">
@@ -75,7 +72,7 @@
    <div id="vol-review-box" hidden>
     <h2 id="vol-question">Save target?</h2>
     <p class="tip" id="vol-impact"></p>
-    <p class="tip">This records your choice for Cascadia’s USB maintenance tool. It won’t change partitions or delete apps. Back up both systems before resizing.</p>
+    <p class="tip">This records your choice for USB maintenance. It won’t change partitions or delete apps. Back up both systems before resizing.</p>
     <button id="vol-confirm" class="wide" type="button">Save target</button><button id="vol-cancel" type="button">Cancel</button>
    </div>
    <p class="tip good" id="vol-result" role="status"></p>
@@ -91,3 +88,18 @@
   <p class="foot">Choose in 256 MiB steps. This version can grow Linux. Returning space to iOS requires a separate offline operation. The chart uses GiB and excludes space reserved by the device.</p>
  </div>
 </section>
+<style>
+.night #capacity{background:#0a0b0f;color:white}
+.night #capacity .deck{background:#1c1d23}
+.night #capacity .deck h2,.night #capacity label,.night #capacity .legend strong,.night #capacity h1,.night #vol-selected{color:#fafaff}
+.night #capacity .sub,.night #capacity .micro,.night #capacity .legend,.night #capacity .tip,.night #capacity .foot{color:#b1b4bf}
+.night #capacity button{color:#69b3ff}
+.night #capacity .slots button,.night #capacity .rail button,.night #capacity #vol-review-box{color:#eaf3ff;background:#2c303d}
+.night #capacity .slots button.chosen,.night #capacity button.wide{background:#1678ed;color:white}
+.night #capacity .line{border-color:#383942}
+.night #capacity .chart b{border-color:#1c1d23}
+.night #capacity .warn{color:#ffdc84;background:#393020}
+.night #capacity .good{color:#51da96}
+.night #capacity .wipe{color:#ff827a}
+#capacity .barline .back{padding:0;text-align:left}
+</style>

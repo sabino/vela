@@ -38,6 +38,15 @@ static void pm_sample_test(void) {
                  "kB\nWriteback: 4 kB\n");
   assert(cur->memory == 480000 * 1024 && cur->available == 154000 * 1024 &&
          cur->dirty == 54 * 1024);
+  assert(!zram_kib("Filename Type Size Used Priority\n/dev/zram01 partition 123 0 -1\n"));
+  assert(!zram_kib("/dev/ftl0p2 partition 2000 0 -2\n"));
+  assert(zram_kib("Filename Type Size Used Priority\n/dev/zram0 partition 262140 4 -2\n") == 262140);
+  pm_zram(cur, "512 256");
+  assert(!cur->has_zram);
+  pm_zram(cur, "16777216 7043900 7077888 0 7340032 0 0");
+  assert(cur->has_zram && cur->zram_bytes == 16777216 && cur->zram_allocated == 7077888);
+  pm_zram(cur, "0 0 0 0 0");
+  assert(cur->has_zram && cur->zram_bytes == 0 && cur->zram_allocated == 0);
   char before[] = "251 0 ftl0 0 0 0 0 0 0 0 0 0 0 0\n251 2 ftl0p2 1 0 2 0 3 0 "
                   "4 0 1 80 120\n";
   char after[] = "251 2 ftl0p2 2 0 6 0 4 0 12 0 1 90 131\n251 0 ftl0 0 0 0 0 0 "
@@ -210,6 +219,14 @@ static void pm_controls(void) {
   for (int j = 0; j < 4; j++) {
     monitor_action(PM_METRIC + j);
     pm_snapshot(j == 2 ? "disk" : NULL);
+    if (j == 1) {
+      PMSample *s = pm.data->snapshot;
+      s->swap = 256 * 1048576ULL;
+      s->swap_free = 208 * 1048576ULL;
+      pm_zram(s, "50331648 19069338 19660800 0 19660800 0 0");
+      pm_snapshot("compressed");
+      s->has_zram = false;
+    }
   }
   monitor_action(PM_BACK);
   pm_fixture_view(SETTINGS);
@@ -341,6 +358,14 @@ int main(void) {
     for (int j = 0; j < 2; j++) {
       dark = j;
       large_type = j;
+      page = SETTINGS;
+      settings_section(INFO);
+      strcpy(about.kernel, "6.12.0-vela-p105");
+      strcpy(about.swap, "LZ4 · 256 MiB limit");
+      strcpy(about.free, "5.18 GiB");
+      strcpy(motion_renderer, "PowerVR SGX543MP2");
+      about.vxd = true;
+      pm_snapshot("about");
       pm_controls();
     }
   }

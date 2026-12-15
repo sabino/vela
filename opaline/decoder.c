@@ -38,6 +38,21 @@ enum {
 #define OPC_MAX_FILE (INT64_C(8) * 1024 * 1024 * 1024)
 #define OPC_MAX_TIME (INT64_C(24) * 60 * 60 * 1000)
 static const AVRational milliseconds = {1, 1000};
+#ifdef OPALINE_VXD
+#include "vxd.h"
+#endif
+void op_decoder_configure_device(void) {
+#ifdef OPALINE_VXD
+  vxd_configure();
+#endif
+}
+bool op_decoder_has_device(void) {
+#ifdef OPALINE_VXD
+  return vxd_device;
+#else
+  return false;
+#endif
+}
 typedef struct {
   struct OpDecoder *owner;
   char *url;
@@ -49,7 +64,7 @@ typedef struct {
   uint8_t *cache, *resident;
   int64_t offset, base, size, first, last, total, fetch_at;
   size_t bytes, limit, valid;
-  bool eof, fetching;
+  bool eof, fetching, hd_range;
 #ifdef OPALINE_TEST
   FILE *file;
 #endif
@@ -72,6 +87,10 @@ struct OpDecoder {
   OpAgent agent;
   bool split;
   Track picture, sound;
+#ifdef OPALINE_VXD
+  Vxd vxd;
+  bool software_only;
+#endif
   char *pending_video;
   bool replacing;
   AVFrame *q[OPC_FRAMES], *display, *scratch;
@@ -89,6 +108,7 @@ struct OpDecoder {
 static pthread_mutex_t lifetime = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t idle = PTHREAD_COND_INITIALIZER;
 static unsigned workers;
+static void queue_seek(OpDecoder *d, int64_t ms);
 static pthread_once_t lib_once = PTHREAD_ONCE_INIT;
 static void configure_ffmpeg(void) {
   av_log_set_level(AV_LOG_QUIET);
@@ -179,7 +199,11 @@ static void cancel_fetch(Source *s) {
   s->fetching = false;
 }
 static bool start_fetch(Source *s, int64_t start) {
-  int64_t end = start + (s->size < 0 ? 65536 : OPC_RANGE) - 1;
+  int64_t end = start +
+                (s->size < 0   ? 65536
+                 : s->hd_range ? 2 * OPC_RANGE
+                               : OPC_RANGE) -
+                1;
   if (s->size >= 0 && end >= s->size)
     end = s->size - 1;
   if (end < start)
@@ -312,7 +336,8 @@ static int read_media(void *opaque, uint8_t *dest, int amount) {
   memcpy(dest, s->resident + inside, n);
   s->offset += n;
   int64_t next = s->base + (int64_t)s->valid;
-  if (!s->fetching && next < s->size && inside + n >= s->valid / 3)
+  if (!s->fetching && next < s->size &&
+      (s->hd_range || inside + n >= s->valid / 3))
     start_fetch(s, next);
   pump_fetch(s);
   return (int)n;
@@ -488,6 +513,20 @@ static bool open_track(Track *t, Source *s, AVStream *st) {
     return false;
   bool hd = p->codec_id == AV_CODEC_ID_H264 &&
             (int64_t)p->width * p->height > 960 * 540;
+  // A high bitrate fragment can run out of data before the next round trip
+  // completes. Start the next video request early. Grow only this track's
+  // two existing buffers and retain the original limits on allocation failure.
+  if (hd && s->cache && s->resident && !s->hd_range) {
+    uint8_t *larger = realloc(s->cache, 2 * OPC_RANGE);
+    if (larger) {
+      s->cache = larger;
+      uint8_t *second = realloc(s->resident, 2 * OPC_RANGE);
+      if (second) {
+        s->resident = second;
+        s->hd_range = true;
+      }
+    }
+  }
   t->codec->thread_count = hd ? 2 : 1;
   t->codec->thread_type = hd ? FF_THREAD_FRAME : 0;
   t->codec->max_pixels = OP_MAX_CODED_PIXELS;
@@ -509,7 +548,29 @@ static bool open_track(Track *t, Source *s, AVStream *st) {
       t->codec->skip_loop_filter = AVDISCARD_NONREF;
     }
   }
+#ifdef OPALINE_VXD
+  // Wait to allocate the FFmpeg H.264 workers and reference pool until
+  // software decoding is actually needed, including a mid-stream fallback.
+  if (p->codec_id == AV_CODEC_ID_H264 && vxd_device)
+    return true;
+#endif
   return avcodec_open2(t->codec, codec, NULL) >= 0;
+}
+static void choose_video_path(OpDecoder *d) {
+  int capacity = d->picture.codec->thread_count > 1 ? 3 : OPC_FRAMES;
+#ifdef OPALINE_VXD
+  if (!d->software_only &&
+#ifndef OPALINE_VXD_FIXTURE
+      (int64_t)d->picture.codec->width * d->picture.codec->height > 640 * 360 &&
+#endif
+      vxd_open(&d->vxd, d->picture.stream)) {
+    // Bound the number of hardware capture buffers lent to the UI.
+    capacity = 2;
+  }
+#endif
+  pthread_mutex_lock(&d->lock);
+  d->capacity = capacity;
+  pthread_mutex_unlock(&d->lock);
 }
 static const char *prepare(OpDecoder *d) {
   if (!prepare_source(&d->video, d))
@@ -517,7 +578,7 @@ static const char *prepare(OpDecoder *d) {
   AVStream *video = find_stream(&d->video, AV_CODEC_ID_H264);
   if (!open_track(&d->picture, &d->video, video))
     return "Choose a smaller H.264 MP4 video.";
-  d->capacity = d->picture.codec->thread_count > 1 ? 3 : OPC_FRAMES;
+  choose_video_path(d);
   int64_t length =
       video->duration > 0
           ? av_rescale_q(video->duration, video->time_base, milliseconds)
@@ -579,7 +640,8 @@ static int queued_ms(OpDecoder *d) {
                    : 0;
 }
 static bool queue_picture(OpDecoder *d, AVFrame *f, int64_t pts) {
-  if (f->format != AV_PIX_FMT_YUV420P && f->format != AV_PIX_FMT_YUVJ420P)
+  if (f->format != AV_PIX_FMT_YUV420P && f->format != AV_PIX_FMT_YUVJ420P &&
+      f->format != AV_PIX_FMT_NV12)
     return false;
   if (!op_dimensions(f->width, f->height))
     return false;
@@ -654,7 +716,80 @@ static bool queue_audio(OpDecoder *d, AVFrame *f, int64_t pts) {
   pthread_mutex_unlock(&d->lock);
   return ok;
 }
+#ifdef OPALINE_VXD
+static bool hardware_packet(OpDecoder *d, const AVPacket *packet) {
+  Vxd *v = &d->vxd;
+  if (!vxd_send(v, d->picture.stream, d->picture.start, packet))
+    return false;
+  // A stateless decoder may need several inputs before returning anything.
+  // Don't let a driver failure or a very long reorder queue grow without bound.
+  int64_t since = now_ms();
+  while (!interrupted(d)) {
+    bool limit = !packet || v->pending >= 12 ||
+                 media.gst_app_src_get_current_level_bytes(v->input) >= 2097152;
+    GstSample *sample = media.gst_app_sink_try_pull_sample(
+        v->output, limit ? 12 * GST_MSECOND : 0);
+    // A failed pipeline may still have pictures in its output queue.
+    // Do not present these after the device has reported an error.
+    GstMessage *error = media.gst_bus_pop_filtered(v->bus, GST_MESSAGE_ERROR);
+    if (error) {
+      mini_unref(error);
+      mini_unref(sample);
+      return false;
+    }
+    if (!sample) {
+      if (!packet && media.gst_app_sink_is_eos(v->output))
+        return v->received;
+      if (!limit)
+        return true;
+      if (now_ms() - since > 1400)
+        return false;
+      continue;
+    }
+    if (v->pending > 0)
+      v->pending--;
+    // VXD still decodes every reference. At 48/50/60 Hz send alternate
+    // pictures to the renderer, before any CPU mapping or scaling. DASH
+    // fragments can lack frame-rate metadata, so use presentation times.
+    GstBuffer *current = media.gst_sample_get_buffer(sample);
+    GstClockTime stamp = current ? current->pts : GST_CLOCK_TIME_NONE;
+    if (v->received && stamp >= v->last_output &&
+        stamp - v->last_output < 24 * GST_MSECOND) {
+      mini_unref(sample);
+      if (packet)
+        return true;
+      continue;
+    }
+    AVFrame *f = d->scratch;
+    int64_t pts;
+    if (!vxd_map(v, sample, f, &pts))
+      return false;
+    v->received = true;
+    v->last_output = stamp;
+    bool ok = queue_picture(d, f, pts);
+    av_frame_unref(f);
+    if (!ok)
+      return false;
+    // The main loop tops up the separate audio track before decoding more.
+    if (packet)
+      return true;
+    since = now_ms();
+  }
+  return true;
+}
+#endif
 static bool decode_packet(OpDecoder *d, Track *t, AVPacket *packet) {
+#ifdef OPALINE_VXD
+  if (t == &d->picture && d->vxd.pipe) {
+    if (hardware_packet(d, packet))
+      return true;
+    d->vxd.failed = true;
+    return false;
+  }
+  if (!avcodec_is_open(t->codec) &&
+      avcodec_open2(t->codec, t->codec->codec, NULL) < 0)
+    return false;
+#endif
   int code = avcodec_send_packet(t->codec, packet);
   if (code < 0 && code != AVERROR_EOF)
     return false;
@@ -721,7 +856,16 @@ static bool seek_track(Track *t, int64_t ms) {
          0;
 }
 static bool reposition(OpDecoder *d, int64_t ms) {
-  avcodec_flush_buffers(d->picture.codec);
+#ifdef OPALINE_VXD
+  // A seek must discard reorder state and every pending hardware timestamp.
+  if (d->vxd.pipe && d->vxd.submitted) {
+    vxd_close(&d->vxd);
+    if (!vxd_open(&d->vxd, d->picture.stream))
+      d->software_only = true;
+  }
+#endif
+  if (avcodec_is_open(d->picture.codec))
+    avcodec_flush_buffers(d->picture.codec);
   if (d->sound.codec)
     avcodec_flush_buffers(d->sound.codec);
   swr_free(&d->swr);
@@ -733,6 +877,9 @@ static bool reposition(OpDecoder *d, int64_t ms) {
 // pool and the existing audio track. Release old H.264 reference pictures
 // before opening the new decoder, never allocate two HD frame pools.
 static bool replace_picture(OpDecoder *d, char *url) {
+#ifdef OPALINE_VXD
+  vxd_close(&d->vxd);
+#endif
   avcodec_free_context(&d->picture.codec);
   d->picture = (Track){0};
   Source *s = &d->video;
@@ -747,11 +894,8 @@ static bool replace_picture(OpDecoder *d, char *url) {
   bool ok = prepare_source(s, d) &&
             open_track(&d->picture, s, find_stream(s, AV_CODEC_ID_H264));
   d->replacing = false;
-  if (ok) {
-    pthread_mutex_lock(&d->lock);
-    d->capacity = d->picture.codec->thread_count > 1 ? 3 : OPC_FRAMES;
-    pthread_mutex_unlock(&d->lock);
-  }
+  if (ok)
+    choose_video_path(d);
   return ok;
 }
 static void *worker(void *opaque) {
@@ -796,8 +940,24 @@ static void *worker(void *opaque) {
               ? AVDISCARD_NONREF
               : AVDISCARD_DEFAULT;
     pthread_mutex_unlock(&d->lock);
-    if (!read_packet(d, audio ? &d->audio : &d->video) && !interrupted(d))
-      failure = "The stream stopped or has an unsupported format.";
+    if (!read_packet(d, audio ? &d->audio : &d->video)) {
+#ifdef OPALINE_VXD
+      if (d->vxd.failed) {
+        // Retry at the current position on the CPU, once per playback.
+        // A simultaneous quality tap or seek from the UI takes precedence.
+        d->software_only = true;
+        pthread_mutex_lock(&d->lock);
+        if (!interrupted(d))
+          queue_seek(d, d->position);
+        d->capacity = d->picture.codec->thread_count > 1 ? 3 : OPC_FRAMES;
+        pthread_mutex_unlock(&d->lock);
+        vxd_close(&d->vxd);
+        continue;
+      }
+#endif
+      if (!interrupted(d))
+        failure = "The stream stopped or has an unsupported format.";
+    }
   }
   pthread_mutex_lock(&d->lock);
   if (failure) {
@@ -814,6 +974,9 @@ static void *worker(void *opaque) {
     av_frame_free(&d->q[i]);
   av_frame_free(&d->display);
   av_frame_free(&d->scratch);
+#ifdef OPALINE_VXD
+  vxd_close(&d->vxd);
+#endif
   av_packet_free(&d->packet);
   avcodec_free_context(&d->picture.codec);
   avcodec_free_context(&d->sound.codec);
@@ -1032,6 +1195,7 @@ OpStatus op_decoder_poll(OpDecoder *d, OpFrame *f) {
       break;
   }
   if (d->display->data[0]) {
+    f->nv12 = d->display->format == AV_PIX_FMT_NV12;
     for (int i = 0; i < 3; i++) {
       f->data[i] = d->display->data[i];
       f->linesize[i] = d->display->linesize[i];

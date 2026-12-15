@@ -26,7 +26,7 @@
 #define BAT "/sys/class/power_supply/battery/"
 #define LOCK "/run/cascadia-screen-locked"
 #define CONFIG "/etc/cascadia"
-#define VELA_SERIES "1.5"
+#define VELA_SERIES "1.6"
 #define VELA_VERSION VELA_SERIES ".0"
 #define WHITE 0xffffff
 #define INK 0x151518
@@ -242,6 +242,7 @@ static struct Hit hits[180];
 static double press_x, press_y;
 static int nh, pressed = -1, key_focus = -1;
 static bool dirty = true, live = true, offline, locked, covered;
+static char motion_renderer[80];
 _Static_assert(COUNT(names) == COUNT(colors), "Every surface needs a color");
 _Static_assert(COUNT(ids) == BATTERY,
                "Launch names align with the built-in IDs");

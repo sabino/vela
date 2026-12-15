@@ -796,6 +796,9 @@ static void sheet(int kind) {
   label(x + 25, y + 42, w - 103, kind == OPTIONS ? 18 : 23, 710, ui.ink, title);
   circle(CANCEL, x + w - 41, y + 41, 18, ui.fill, ui.sub);
   if (kind == QUALITY_SHEET && ui.stream) {
+    if (ui.frames && w >= 410)
+      center(x + w - 154, y + 42, 171, 14, 510, ui.sub,
+             ui.hardware ? "Hardware decoding" : "Software decoding");
     choose_row(CHOOSE_QUALITY, x + 6, top, w - 12, "Auto", !ui.lib.quality);
     if (!ui.lib.quality && ui.quality >= 0 && ui.quality < ui.stream->count) {
       char active[42];
@@ -819,7 +822,12 @@ static void sheet(int kind) {
       }
       if (ui.stream->fps[i] > 30 && w > 365) {
         char fps[40];
-        snprintf(fps, sizeof fps, "%d fps source", ui.stream->fps[i]);
+        if (ui.hardware && ui.quality == i && ui.frames &&
+            ui.stream->fps[i] >= 48)
+          snprintf(fps, sizeof fps, "%d fps · plays at %d", ui.stream->fps[i],
+                   ui.stream->fps[i] / 2);
+        else
+          snprintf(fps, sizeof fps, "%d fps source", ui.stream->fps[i]);
         text_box(x + 188, cy - 10, w - 251, 20, 14, 465, ui.sub, 0, 1, fps);
       }
       if (px <= 144)

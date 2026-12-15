@@ -25,9 +25,10 @@ typedef struct {
   int count, cores, blocked, running, threads, truncated;
   int64_t time, stall_since;
   PMCount total, idle, wait, memory, available, dirty, swap, swap_free;
+  PMCount zram_bytes, zram_allocated;
   PMCount received, sent, uptime, hz;
   PMDisk disk;
-  bool mem_estimate, has_net, has_wait, flash_wait, failed;
+  bool mem_estimate, has_net, has_wait, flash_wait, failed, has_zram;
   double cpu, io_wait, read_rate, write_rate, rx, tx, disk_load;
   PMRow rows[PM_LIMIT];
 } PMSample;
@@ -196,6 +197,16 @@ static void pm_memory(PMSample *s, const char *raw) {
   s->swap = pm_kib(raw, "SwapTotal:");
   s->swap_free = pm_kib(raw, "SwapFree:");
 }
+static void pm_zram(PMSample *s, const char *raw) {
+  // mm_stat starts with original bytes, compressed payload and allocator
+  // bytes. Only the third value counts the actual RAM used by the pool.
+  PMCount original, compressed, allocated;
+  if (sscanf(raw, "%llu %llu %llu", &original, &compressed, &allocated) != 3)
+    return;
+  s->has_zram = true;
+  s->zram_bytes = original;
+  s->zram_allocated = allocated;
+}
 static void pm_disk(PMSample *s, char *raw) {
   // P105 reports actual counters on ftl0p2. Its parent ftl0 may stay zero.
   // Select one device and never add a whole disk to its own partition.
@@ -292,6 +303,9 @@ static void pm_collect(PMSample *s) {
     pm_cpu(s, raw);
   if (pm_read("/proc/meminfo", raw, sizeof raw) > 0)
     pm_memory(s, raw);
+  if (s->swap && pm_read("/proc/swaps", raw, sizeof raw) > 0 &&
+      zram_kib(raw) && pm_read("/sys/block/zram0/mm_stat", raw, sizeof raw) > 0)
+    pm_zram(s, raw);
   if (pm_read("/proc/diskstats", raw, sizeof raw) > 0)
     pm_disk(s, raw);
   if (pm_read("/proc/net/dev", raw, sizeof raw) > 0)

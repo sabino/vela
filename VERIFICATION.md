@@ -1,3 +1,39 @@
+# Vela 1.6.0 on the P105
+
+These checks used one 32 GB Wi-Fi iPad mini 1, iOS 9.3.5 build 13G36 and its existing 8 GiB Cascadia Linux installation. The public desktop package contains no kernel, firmware, boot image or account. The [optional iOS manager](ios-storage/) and [media driver sources](kernel/BUILD.md) are separate.
+
+## Graphics and YouTube
+
+The SGX543MP2 already rendered the desktop under the earlier kernel. The new kernel exposed the separate VXD390 H.264 decoder and M2Scaler. Both cameras remained available to Camera. In a test as the player account, the two camera devices denied access. The video engine and its media controller allowed access. All permissions came back on the next boot.
+
+Two synthetic H.264 clips each decoded all 192 frames. Eight frames per clip, including the last, matched the software reference byte for byte in NV12 at 1280 × 720 and 1920 × 1080. With checksumming removed, the decoder processed approximately 141 and 75 frames per second respectively. Those figures exclude rendering, network and audio. A generated four-shade scaler fixture checked padded 1088-row input, cropping and output pixel values.
+
+The following runs used the physical display and the real player path with a test entry point. It suppressed history writes and muted playback. The figures count new pictures submitted by the client. The iPad has a 1024 × 768 display. The scaler fits landscape HD to a maximum width of 1024 pixels.
+
+| Public H.264 input | Time played | Client pictures | Result |
+| --- | ---: | ---: | --- |
+| 720p at 24 fps | 12.01 s | 289 | No additional drops or rebuffering |
+| 1080p at 24 fps | 24.00 s | 576 | One additional drop, longest gap 71 ms |
+| 1080p at 60 fps | 42.01 s | 1,256 | Stayed at 1080p with a 30 fps target. Five additional drops, longest gap 82 ms |
+
+At 48, 50 and 60 fps, VXD can decode all reference pictures while the player forwards alternate frames for display. In two 22-second runs from the same 1080p60 source, the direct path presented 554 pictures in 17.32 CPU seconds. With the scaler it presented 652 pictures in 11.58 CPU seconds. In a subsequent 42-second test the larger HD read-ahead reduced the longest observed gap from 538 to 82 ms. These are short observations on a network connection. The options depend on the formats made available by the video. A software fallback, lower resolution or a pause during a quality change can still occur.
+
+The two media blocks reported suspended after the player closed. Offline automated tests also delivered frames through the asynchronous path, deliberately failed a decoder element and verified continued CPU playback, seeking, pause and end of stream.
+
+## Memory, controls and sound
+
+* The 250 Hz kernel had preemption, both CPU cores, L2 prefetch, a 96 MiB contiguous allocation pool and 256 MiB of LZ4 zram swap. The pool used about 5.6 MiB of RAM for a 16 MiB generated test. All 4,194,304 words were recovered. There was no disk swap.
+* The Home and Settings tests each ran eight swipes idle and eight with a CPU core busy. Median display update intervals remained around 20–21 ms across the original and new kernels. This sample does not establish a general scrolling speedup.
+* Control Center powered Bluetooth on and off and physically blocked and re-enabled Wi-Fi. Reconnection took about 6.5 seconds with the same address and DNS configuration. The normal launcher and both SSH routes worked after boot.
+* Each camera returned six 640 × 480 frames and a valid in-memory JPEG. No camera image was saved. The in-kernel microphone exposed the expected ALSA card. Four seconds of mono input at 24 kHz delivered 192,000 bytes to a byte counter while silence played. The [signed-in Voice test](#voice) was on the earlier kernel.
+* Manual display brightness worked and was restored. The optional light sensor driver failed its chip ID read on this tablet, including after wake. Automatic adjustment based on that sensor remains unverified.
+
+## iOS manager and boot
+
+The installed Vela manager retained the original application identifier and a single Home entry. On this device it switched to Accelerated, back to Original and again to Accelerated. Each selection passed the five-file startup check. Verifying both images in the app succeeded. A short tap left iOS active. The long press started the installed kernel and the desktop came up on the 8 GiB root with both iOS volumes read-only. All 171 desktop runtime files matched the expected manifest.
+
+Host tests of the local selector covered 12 interrupted change and recovery combinations plus damaged, linked and incorrectly permissioned files. A previous return from the stock Linux kernel had produced an iOS watchdog restart. The later return from the new kernel had no recorded watchdog fault. Both iOS filesystems passed live read-only verification. The cause of the earlier reset remains unknown.
+
 # Vela 1.5.0 on the P105
 
 The first three changes installed on the physical iPad mini were the launcher, the Voice peer and the native player. All 170 files in the runtime manifest matched. The tests below used the same compositor and the existing account and profiles on Cascadia Linux 6.12. Screen content used to check page dots and switch colors was measured on the tablet.

@@ -51,6 +51,79 @@ static void brightness(int x, int y, int w) {
 #include "radios.h"
 static int pending_desktop = -1;
 #include "preferences.h"
+static struct {
+  int64_t due;
+  char kernel[68], swap[64], free[40];
+  bool vxd;
+} about;
+static unsigned long long zram_kib(const char *swaps) {
+  while (swaps && *swaps) {
+    unsigned long long n;
+    char node[64];
+    if (sscanf(swaps, "%63s %*s %llu", node, &n) == 2 &&
+        !strcmp(node, "/dev/zram0"))
+      return n;
+    swaps = strchr(swaps, '\n');
+    if (swaps)
+      swaps++;
+  }
+  return 0;
+}
+static void system_info(void) {
+  // Only read system files on this page. A sidebar swipe can render many
+  // frames without the devices or boot identity changing.
+  int64_t now = ms();
+  if (offline || now < about.due)
+    return;
+  about.due = now + 5000;
+  load("/proc/sys/kernel/osrelease", about.kernel, sizeof about.kernel, "—");
+  char tmp[512];
+  about.vxd = false;
+  for (int i = 0; i < 16; i++) {
+    load(fmt("/sys/class/video4linux/video%d/name", i), tmp, sizeof tmp, "");
+    if (!strcmp(tmp, "apple-vxd")) {
+      about.vxd = true;
+      break;
+    }
+  }
+  load("/proc/swaps", tmp, sizeof tmp, "");
+  unsigned long long n = zram_kib(tmp);
+  g_strlcpy(about.swap, "Off", sizeof about.swap);
+  if (n) {
+    load("/sys/block/zram0/comp_algorithm", tmp, sizeof tmp, "");
+    char *p = strchr(tmp, '['), *end = p ? strchr(p, ']') : NULL;
+    if (p && end && end - p > 1 && end - p <= 14) {
+      *end = 0;
+      for (char *c = ++p; *c; ++c)
+        *c = g_ascii_toupper(*c);
+    } else
+      p = "zram";
+    g_snprintf(about.swap, sizeof about.swap, "%s · %.0f MiB limit", p, n / 1024.);
+  }
+  struct statvfs fs;
+  g_strlcpy(about.free, "—", sizeof about.free);
+  if (!statvfs("/", &fs))
+    g_snprintf(about.free, sizeof about.free, "%.2f GiB",
+               (double)fs.f_bavail * fs.f_frsize / (1024. * 1024 * 1024));
+}
+static void system_rows(int x, int w) {
+  system_info();
+  int y = H >= 780 ? 118 : 104, gap = H >= 780 ? 22 : 13;
+  group_row(x, y, w, 0, "Model", "iPad mini · P105", 0, 4);
+  group_row(x, y + 55, w, 0, "Desktop", "Vela " VELA_VERSION, 1, 4);
+  group_row(x, y + 110, w, 0, "System", "Alpine Linux · ARMv7", 2, 4);
+  group_row(x, y + 165, w, 0, "Kernel", *about.kernel ? about.kernel : "—", 3, 4);
+  y += 220 + gap;
+  int n = H >= 710 ? 4 : 3;
+  group_row(x, y, w, 0, "Graphics", *motion_renderer ? motion_renderer : "Software", 0, n);
+  group_row(x, y + 55, w, 0, "H.264 hardware", about.vxd ? "VXD390" : "Unavailable", 1, n);
+  group_row(x, y + 110, w, 0, "Compressed swap", *about.swap ? about.swap : "Off", 2, n);
+  if (n == 4)
+    group_row(x, y + 165, w, 0, "Display", fmt("%d × %d", W, H + 40), 3, n);
+  y += n * 55 + gap;
+  group_row(x, y, w, OPTION + STORAGE, "Free space", *about.free ? about.free : "—", 0, 2);
+  group_row(x, y + 55, w, POWER_OFF, "Shut Down…", "", 1, 2);
+}
 static void settings(void) {
   box(0, 0, W, H, 0, BG, 1);
   int left = side_width(), x = left + 27, w = W - x - 28;
@@ -384,18 +457,7 @@ static void settings(void) {
       button(CHANGE, x, 403, w, 53, BLUE, WHITE,
              pending_desktop ? "Confirm Catacomb" : "Confirm Labwc");
   } else if (section == INFO) {
-    struct statvfs fs;
-    row(x, 151, w, "Device", "iPad mini · P105", 0);
-    row(x, 220, w, "Desktop", "Vela " VELA_SERIES, 0);
-    row(x, 289, w, "System", "Alpine Linux", 0);
-    row(x, 358, w, "Architecture", "ARMv7", 0);
-    row(x, 427, w, "Display", fmt("%d × %d", W, H + 40), 0);
-    if (!statvfs("/", &fs))
-      row(x, 496, w, "Free space",
-          fmt("%.2f GiB",
-              (double)fs.f_bavail * fs.f_frsize / (1024. * 1024 * 1024)),
-          0);
-    row(x, 565, w, "Power", "Shut Down…", POWER_OFF);
+    system_rows(x, w);
   } else if (section == WIFI || section == BT) {
     network_rows(x, w);
   }
@@ -406,6 +468,8 @@ static void settings_section(int id) {
   rail.coasting = 0;
   rail.only = false;
   section = id;
+  if (id == INFO)
+    about.due = 0;
   reveal_section(id);
   layout_confirm = false;
   pending_desktop = -1;

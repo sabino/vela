@@ -4,7 +4,7 @@ An ARMv7 touch desktop for the P105 first-generation iPad mini running Cascadia 
 
 ## Status
 
-Version 1.5.0 ran on a physical P105. See the [hardware record](../../../../../VERIFICATION.md#vela-150-on-the-p105). Release screenshots used ARM programs under QEMU. The desktop ran with the Alpine labwc and Waybar binaries, synthetic battery and Wi-Fi data, a sample name and sample note. The two lock styles used the real renderer in its preview mode. The 512 MiB VM uses an ARM Debian test kernel and a minimal musl user space. It does not emulate the Apple panel, digitizer, PMU or kernel drivers. Its timings are not tablet timings.
+See the P105 [hardware record](../../../../../VERIFICATION.md#vela-160-on-the-p105). Release screenshots used ARM programs under QEMU. The desktop ran with the Alpine labwc and Waybar binaries, synthetic battery and Wi-Fi data, a sample name and sample note. The two lock styles used the real renderer in its preview mode. The 512 MiB VM uses an ARM Debian test kernel and a minimal musl user space. It does not emulate the Apple panel, digitizer, PMU or kernel drivers. Its timings are not tablet timings.
 
 ## Install and recover
 
@@ -51,7 +51,7 @@ The ISP opens and closes on a worker. A four-buffer V4L2 queue supplies the late
 * Notes uses mini-note-0 through mini-note-31 plus note-state. Contacts, reminders and journal entries use item-* files, and daily calendar text uses event-YYYY-MM-DD. All are local plaintext. The bin for Notes is reversible and counts toward its 32 entries. Reminders provides a checklist. Alarms and timers require a running Vela session. They do not survive restarting the launcher.
 * Weather uses a city search and an explicit refresh. The city name goes to the Open-Meteo geocoding API, and the selected coordinates go to its forecast API. The last reply is saved locally. Forget city clears it. See the [provider terms](https://open-meteo.com/en/terms) and [location attribution](https://open-meteo.com/en/docs/geocoding-api). Maps uses the OpenStreetMap website. No location listener runs in the background.
 
-## Codex in 1.5.0
+## Codex in 1.6.0
 
 Public installations use workspace-write by default. Direct shell access in Settings → Codex is optional. It sets danger-full-access for the project account on new and resumed requests. Turning it off restores workspace-write for the next request. Reopen existing Terminal windows after changing modes. Direct commands can access that account’s sign-in files and network. The root tool still requires exact command review. The offline direct check invokes command/exec against an empty temporary Codex home.
 

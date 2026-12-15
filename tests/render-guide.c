@@ -184,6 +184,11 @@ int main(void) {
   settings_section(GENERAL);
   save("settings-dark");
   settings_section(INFO);
+  g_strlcpy(motion_renderer, "PowerVR SGX543MP2", sizeof motion_renderer);
+  strcpy(about.kernel, "6.12.0-vela-p105");
+  strcpy(about.swap, "LZ4 · 256 MiB limit");
+  strcpy(about.free, "5.18 GiB");
+  about.vxd = true;
   save("about");
   dark = false;
   appearance = 0;

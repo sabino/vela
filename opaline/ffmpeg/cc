@@ -12,12 +12,26 @@ case "$mode" in
   arm)
     cc="$here/arm-cc"
     flags+=(-I"$ARM_SYSROOT/usr/include/SDL2")
+    gst=${OP_GST_INCLUDE:-"$ARM_SYSROOT/usr/include/gstreamer-1.0"}
+    if [[ ${OP_VXD:-auto} != no && -f "$gst/gst/app/gstappsink.h" ]]; then
+      flags+=(-DOPALINE_VXD -isystem "$gst"
+        -isystem "$ARM_SYSROOT/usr/include/glib-2.0"
+        -isystem "$ARM_SYSROOT/usr/lib/glib-2.0/include")
+    elif [[ ${OP_VXD:-auto} = yes ]]; then
+      echo "Install gstreamer-dev and gst-plugins-base-dev for the VXD build." >&2
+      exit 1
+    fi
     libs+=("$CASCADIA_ROOT"/usr/lib/libSDL2-2.0.so.0 "$CASCADIA_ROOT"/usr/lib/libcurl.so.4)
     ;;
   host)
     cc=cc
     flags+=($(pkg-config --cflags sdl2 libcurl))
     libs+=($(pkg-config --libs sdl2 libcurl) -lm -lpthread)
+    if [[ ${OP_VXD:-no} = yes ]]; then
+      pkg-config --atleast-version=1.24 gstreamer-app-1.0
+      flags+=(-DOPALINE_VXD $(pkg-config --cflags gstreamer-app-1.0 gstreamer-video-1.0))
+      libs+=(-ldl)
+    fi
     ;;
   *) exit 2 ;;
 esac
