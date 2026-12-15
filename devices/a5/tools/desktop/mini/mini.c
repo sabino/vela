@@ -1684,8 +1684,14 @@ static void end(double x, double y, bool cancel) {
     navigation_end(x, y, cancel, ms());
     return;
   }
-  if (text_release(x, y, cancel, ms()))
+  if (text_release(x, y, cancel, ms())) {
+    // A tap that places the caret also restores a dismissed Search
+    // keyboard before returning from the selection handler.
+    if (!cancel && panel == SEARCH && hide_keys &&
+        selection.active == FIELD_INPUT)
+      action(QUERY_FOCUS);
     return;
+  }
   preview_lift(x, y, cancel);
   erase_at = 0;
   if (erased) {

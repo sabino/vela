@@ -237,7 +237,8 @@ static void check_size(int w, int h) {
   action(K_HIDE);
   preview("");
   assert(hide_keys);
-  action(QUERY_FOCUS);
+  press_key(QUERY_FOCUS, 0);
+  assert(!hide_keys && !strcmp(input, "ca"));
   action(DISMISS);
   action(KEYS_DARK);
   action(SEARCH);
@@ -245,7 +246,9 @@ static void check_size(int w, int h) {
   preview("results");
   press_key(K_HIDE, 0);
   assert(hide_keys);
-  action(QUERY_FOCUS);
+  preview("");
+  press_key(QUERY_FOCUS, 0);
+  assert(!hide_keys && !strcmp(input, "ca"));
   preview("");
   keypress(XKB_KEY_Escape, "");
   assert(!panel && !*input);
