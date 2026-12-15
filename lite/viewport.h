@@ -27,7 +27,7 @@ struct lite_view {
   bool active, valid, finishing, stale;
   double offset;
   guint prepare, expiry;
-  struct lite_strip strip[LITE_STRIPS];
+  struct lite_strip strip[LITE_STRIPS], matte;
 };
 static struct {
   struct wl_display *display;
@@ -82,6 +82,7 @@ static void lite_drop_view(struct lite_view *v) {
     g_source_remove(v->expiry);
   for (int k = 0; k < LITE_STRIPS; k++)
     lite_clear_strip(v->strip + k);
+  lite_clear_strip(&v->matte);
   v->valid = v->active = v->finishing = v->stale = false;
   v->prepare = v->expiry = 0;
   v->parent = NULL;
@@ -246,6 +247,11 @@ static gboolean lite_after_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
         wl_surface_commit(s->surface);
       }
     }
+    if (v->matte.visible) {
+      v->matte.visible = false;
+      wl_surface_attach(v->matte.surface, NULL, 0, 0);
+      wl_surface_commit(v->matte.surface);
+    }
     v->active = v->finishing = false;
     if (v->stale)
       lite_drop_view(v);
@@ -271,8 +277,7 @@ static void lite_size(GtkWidget *widget, GtkAllocation *allocation,
   if (v->valid && (v->w != allocation->width || v->h != allocation->height))
     lite_drop_view(v);
 }
-static bool lite_place(struct lite_view *v, struct lite_strip *s, int top,
-                       int bottom, int y, int src_x, int src_w, double scale) {
+static bool lite_layer(struct lite_view *v, struct lite_strip *s) {
   if (!s->surface) {
     s->surface = wl_compositor_create_surface(lite_wl.compositor);
     if (!s->surface)
@@ -286,13 +291,58 @@ static bool lite_place(struct lite_view *v, struct lite_strip *s, int top,
     wl_surface_set_input_region(s->surface, empty);
     wl_region_destroy(empty);
   }
+  return true;
+}
+// A one-pixel layer behind the reduced page masks the old GTK allocation.
+// This costs four bytes of image data, even on a full-screen pinch.
+static bool lite_backing(struct lite_view *v, bool show) {
+  struct lite_strip *s = &v->matte;
+  if (show == s->visible)
+    return true;
+  if (show) {
+    if (!s->buffer) {
+      int fd = (int)syscall(SYS_memfd_create, "vela-gutter", 1);
+      if (fd < 0)
+        return false;
+      uint32_t pixel =
+          !g_strcmp0(g_getenv("VELA_DARK"), "1") ? 0xff141519 : 0xffe5e7ec;
+      if (write(fd, &pixel, 4) != 4) {
+        close(fd);
+        return false;
+      }
+      struct wl_shm_pool *pool = wl_shm_create_pool(lite_wl.shm, fd, 4);
+      close(fd);
+      if (!pool)
+        return false;
+      s->buffer =
+          wl_shm_pool_create_buffer(pool, 0, 1, 1, 4, WL_SHM_FORMAT_XRGB8888);
+      wl_shm_pool_destroy(pool);
+    }
+    if (!s->buffer || !lite_layer(v, s))
+      return false;
+    wl_subsurface_place_above(s->role, v->parent);
+    wl_subsurface_set_position(s->role, v->x, v->y);
+    wl_surface_attach(s->surface, s->buffer, 0, 0);
+    wp_viewport_set_destination(s->view, v->w, v->h);
+    wl_surface_damage(s->surface, 0, 0, v->w, v->h);
+  } else
+    wl_surface_attach(s->surface, NULL, 0, 0);
+  wl_surface_commit(s->surface);
+  s->visible = show;
+  return true;
+}
+static bool lite_place(struct lite_view *v, struct lite_strip *s, int top,
+                       int bottom, int y, int src_x, int src_w, double scale,
+                       int height) {
+  if (!lite_layer(v, s))
+    return false;
   int sy = round((top - y) * scale), ey = round((bottom - y) * scale);
   int draw_width = MIN(v->w, (int)round(src_w * scale));
   if (scale >= 1)
     draw_width = v->w;
   int dx = (v->w - draw_width) / 2;
-  int dy = scale >= 1 ? 0 : (int)round((1. - scale) * v->h * .5);
-  if (scale >= 1 && bottom == y + (int)round(v->h / scale))
+  int dy = MAX(0, (v->h - (int)round(scale * height)) / 2);
+  if (bottom == y + height && height == (int)round(v->h / scale))
     ey = v->h;
   wl_subsurface_set_position(s->role, v->x + dx, v->y + sy + dy);
   if (!s->visible) {
@@ -318,20 +368,22 @@ static bool lite_pan(struct lite_view *v, double delta, double scale, double ax,
   }
   v->offset = CLAMP(v->offset + delta, 0., v->content - v->h);
   int width = MIN(v->w, (int)round(v->w / scale));
-  int height = MIN(v->h, (int)round(v->h / scale));
+  int height = MIN(v->content, MIN(4 * v->stride, (int)round(v->h / scale)));
   int x = CLAMP((int)round(ax * (1. - 1. / scale)), 0, v->w - width);
-  int y = CLAMP((int)round(v->offset + MAX(0., ay * (1. - 1. / scale))), 0,
+  int y = CLAMP((int)round(v->offset + ay * (1. - 1. / scale)), 0,
                 v->content - height);
   int first = y / v->stride, last = (y + height - 1) / v->stride;
   for (int i = first; i <= last; i++)
     if (!lite_render_row(v, i))
       return false;
+  if (!lite_backing(v, scale < 1))
+    return false;
   for (int j = 0; j < LITE_STRIPS; j++) {
     struct lite_strip *s = v->strip + j;
     if (s->buffer && s->row >= first && s->row <= last) {
       int top = MAX(y, s->row * v->stride),
           bottom = MIN(y + height, (s->row + 1) * v->stride);
-      if (!lite_place(v, s, top, bottom, y, x, width, scale))
+      if (!lite_place(v, s, top, bottom, y, x, width, scale, height))
         return false;
     } else if (s->visible) {
       s->visible = false;
@@ -342,7 +394,8 @@ static bool lite_pan(struct lite_view *v, double delta, double scale, double ax,
   wl_surface_commit(v->parent);
   wl_display_flush(lite_wl.display);
   v->active = true;
-  lite_queue_strip(v, 7);
+  if (scale >= 1)
+    lite_queue_strip(v, 7);
   return true;
 }
 static void lite_end_scroll(struct lite_view *v) {

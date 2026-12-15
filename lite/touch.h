@@ -13,6 +13,7 @@ struct lite_touch {
   struct gui_window *window;
   struct lite_view *view;
   gint64 last_pan;
+  unsigned samples[2];
   struct lite_point point[10];
   guint tick, count;
   guint32 last, first;
@@ -169,6 +170,7 @@ static gboolean lite_finger(GtkWidget *w, GdkEventTouch *e, gpointer data) {
     if (!t->count++) {
       t->stop = t->view->active || (t->tick && hypot(t->vx, t->vy) > .12);
       t->last_pan = 0;
+      t->samples[0] = t->samples[1] = 0;
       t->first = e->time;
       t->start_x = p->x;
       t->start_y = p->y;
@@ -179,6 +181,8 @@ static gboolean lite_finger(GtkWidget *w, GdkEventTouch *e, gpointer data) {
     lite_rebase(t, e->time);
   } else if (e->type == GDK_TOUCH_UPDATE) {
     double x, y, span;
+    if (lite_wl.timing && p - t->point < 2)
+      t->samples[p - t->point]++;
     lite_centroid(t, &x, &y, &span);
     if (!t->moved && hypot(x - t->start_x, y - t->start_y) < 7.)
       return TRUE;
@@ -208,8 +212,12 @@ static gboolean lite_finger(GtkWidget *w, GdkEventTouch *e, gpointer data) {
   } else if (e->type == GDK_TOUCH_END) {
     p->sequence = NULL;
     if (--t->count) {
-      if (t->count == 1 && t->zoom > 0)
+      if (t->count == 1 && t->zoom > 0) {
+        if (lite_wl.timing)
+          fprintf(stderr, "LITE_CONTACTS %u %u\n", t->samples[0],
+                  t->samples[1]);
         lite_schedule(w, t);
+      }
       lite_rebase(t, e->time);
     } else if (t->moved) {
       if (t->pinch || e->time - t->last > 75)
@@ -251,11 +259,20 @@ static gboolean lite_measure(GtkWidget *widget, cairo_t *cr, gpointer data) {
     last = 0;
   return FALSE;
 }
+static void lite_mapped(GtkWidget *widget, gpointer data) {
+  GdkWindow *surface = gtk_widget_get_window(widget);
+  GdkWindow *inner = gtk_layout_get_bin_window(GTK_LAYOUT(widget));
+  if (surface)
+    gdk_window_set_event_compression(surface, FALSE);
+  if (inner)
+    gdk_window_set_event_compression(inner, FALSE);
+}
 static void lite_install(struct gui_window *g) {
   struct lite_touch *t = g_new0(struct lite_touch, 1);
   GtkWidget *layout = GTK_WIDGET(g->layout);
   t->window = g;
   t->view = lite_attach(g);
+  g_signal_connect(layout, "map", G_CALLBACK(lite_mapped), NULL);
   g_object_set_data_full(G_OBJECT(layout), "vela-contacts", t, g_free);
   gtk_widget_add_events(layout, GDK_TOUCH_MASK);
   if (g_getenv("VELA_LITE_MEASURE"))

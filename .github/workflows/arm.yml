@@ -47,6 +47,25 @@ jobs:
           cache-image: false
       - name: Build and test the desktop, lock screen, apps, controls and audio
         run: scripts/ci-arm.sh
+      - name: Collect the tested desktop and matching modules for hardware checks
+        if: inputs.codex == 'skip'
+        run: |
+          mkdir -p dist
+          arm=devices/a5/build/mini/arm
+          tar -C "$arm" -czf dist/touch-components.tar.gz \
+            cascadia-mini hashes.inc convert.pkg sketch.pkg focus.pkg pairs.pkg glow.pkg trio.pkg \
+            vela-lite lite netsurf-all-3.11.tar.gz
+          (cd dist && sha256sum touch-components.tar.gz > touch.sha256)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.codex == 'skip'
+        with:
+          name: touch-components
+          path: |
+            dist/touch-components.tar.gz
+            dist/touch.sha256
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
       - name: Check the published archive and extract the verified CLI
         if: github.event_name == 'release' || inputs.codex == 'release'
         run: |

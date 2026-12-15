@@ -327,6 +327,67 @@ static void momentum_test(void) {
   assert(page == SWITCHER && !tasks.dragging);
   go(HOME);
 }
+static void interruption_test(void) {
+  go(CALC);
+  paint_test_view(NULL);
+  land(15, W / 2, H - 5);
+  slide(15, W / 2, H - 142);
+  sample_frame();
+  assert(navigation.due);
+  navigation_step(navigation.due + 1);
+  lift(15);
+  assert(page == SWITCHER && !navigation.edge && !contacts.count);
+  go(CALC);
+  paint_test_view(NULL);
+  for (int i = 0; i < 4; i++)
+    land(100 + i, 165 + i * 94, 392);
+  for (int i = 0; i < 4; i++)
+    slide(100 + i, 165 + i * 94, 235);
+  sample_frame();
+  for (int i = 3; i >= 0; i--)
+    lift(100 + i);
+  assert(page == SWITCHER && !contacts.count);
+  go(HOME);
+}
+static void sample_test(void) {
+  // Use the same owner-only datagram protocol as the live shell.
+  char path[] = "./cadence-XXXXXX";
+  assert(mkdtemp(path));
+  char *prior = g_strdup(getenv("XDG_RUNTIME_DIR"));
+  assert(!setenv("XDG_RUNTIME_DIR", path, 1));
+  struct sockaddr_un addr;
+  sock = endpoint(&addr);
+  assert(sock >= 0 && !bind(sock, (void *)&addr, sizeof addr));
+  for (int i = 0; i < 2; i++) {
+    pid_t child = fork();
+    assert(child >= 0);
+    if (!child) {
+      close(sock);
+      _exit(measure_request(i == 0));
+    }
+    struct pollfd p = {sock, POLLIN, 0};
+    assert(poll(&p, 1, 4000) == 1);
+    control_requests();
+    int status;
+    assert(waitpid(child, &status, 0) == child && WIFEXITED(status) &&
+           !WEXITSTATUS(status));
+    if (i == 0) {
+      assert(cadence);
+      for (int j = 0; j < FRAME_LIMIT + 3; j++)
+        note_frame();
+      assert(cadence->count == FRAME_LIMIT);
+    } else
+      assert(!cadence);
+  }
+  close(sock);
+  sock = -1;
+  assert(!unlink(addr.sun_path) && !rmdir(path));
+  if (prior)
+    setenv("XDG_RUNTIME_DIR", prior, 1);
+  else
+    unsetenv("XDG_RUNTIME_DIR");
+  g_free(prior);
+}
 int main(void) {
   offline = true;
   inter();
@@ -345,12 +406,15 @@ int main(void) {
     keyboard_test();
     folder_test();
     momentum_test();
+    interruption_test();
     locked = true;
     land(17, 200, 230);
     assert(!contacts.count);
     locked = false;
   }
-  puts("PASS ten streams, id reuse, cancellation, undo, fit-relative zoom, "
-       "pan, fractional capture, key rollover and lock exclusion");
+  sample_test();
+  puts("PASS ten contacts, cancellation, per-stroke undo, zoom and pan, "
+       "fractional capture, key rollover, folder naming and persistence, "
+       "momentum, navigation, lock exclusion and bounded frame sampling");
   return 0;
 }
