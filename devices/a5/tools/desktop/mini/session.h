@@ -202,6 +202,23 @@ static void wdone(void *d, Top *t) {
         close_panel();
     }
   }
+  if (!g_ascii_strcasecmp(w->app_id, "vela-app")) {
+    // No field value is placed in a title. A new focus request can reopen
+    // the keyboard after it was dismissed without deactivating the app.
+    int mode = w->active && !w->minimized && !locked
+                   ? (g_str_has_suffix(w->title, " · Editing")  ? 1
+                      : g_str_has_suffix(w->title, " · Typing") ? 2
+                                                                : 0)
+                   : 0;
+    if (mode != w->input_mode) {
+      w->input_mode = mode;
+      w->wants_keys = !!mode;
+      if (mode && covered && !panel)
+        show_panel(SYSTEM_KEYS, false);
+      else if (!mode && panel == SYSTEM_KEYS)
+        close_panel();
+    }
+  }
   if (lite || !g_ascii_strcasecmp(w->app_id, "vela-browser")) {
     bool focused = w->active && !locked && !w->minimized;
     private_web_entry =
@@ -231,6 +248,8 @@ static void wclose(void *d, Top *t) {
     p = &(*p)->next;
   if (*p) {
     struct win *w = d;
+    if (w->wants_keys && panel == SYSTEM_KEYS)
+      close_panel();
     if (!g_ascii_strcasecmp(w->app_id, "vela-browser") ||
         !g_ascii_strcasecmp(w->app_id, "vela-lite"))
       private_web_entry = false;
@@ -395,6 +414,7 @@ static void reset_motion(void) {
   clear_navigation();
   monitor_cancel();
   list_reset();
+  text_forget();
   sync_bubble(true);
   stop_tour();
   finish_stroke(false);
@@ -488,6 +508,8 @@ static void paint(void) {
   paint_status(false);
   sync_bubble(false);
   int64_t now = ms();
+  if (!pending_frame || panel)
+    text_tick(now);
   if (panel) {
     paint_panel(now);
     if (panel)
@@ -563,9 +585,10 @@ static void paint(void) {
     } else
       wl_surface_damage(surface, 0, 0, W, H);
     if ((page == SKETCH && pressed == TOUCH) || scaling || board.down ||
-        tasks.coast || tasks.dragging || pm.physics.coast || pm.physics.drag ||
-        rail.physics.coast || lists.physics.coast || lists.physics.drag ||
-        rail.physics.drag || animation.kind || home_moving() || desk.swipe ||
+        selection.view.magnifying || tasks.coast || tasks.dragging ||
+        pm.physics.coast || pm.physics.drag || rail.physics.coast ||
+        lists.physics.coast || lists.physics.drag || rail.physics.drag ||
+        animation.kind || home_moving() || desk.swipe ||
         (desk.tracking && desk.moved)) {
       pending_frame = wl_surface_frame(surface);
       wl_callback_add_listener(pending_frame, &on_frame, NULL);
@@ -581,6 +604,13 @@ static void paint(void) {
 static int motion_timeout(int timeout, int64_t now) {
   if (erase_at && !locked)
     timeout = MIN(timeout, MAX(1, erase_at - now));
+  if (!locked && (!covered || panel)) {
+    int64_t text_due[] = {selection.view.due, selection.open_at,
+                          pending_frame ? 0 : selection.scroll_at};
+    for (int i = 0; i < COUNT(text_due); i++)
+      if (text_due[i])
+        timeout = MIN(timeout, MAX(1, text_due[i] - now));
+  }
   if (locked || covered || panel)
     return timeout;
   int64_t due[] = {pending_frame ? 0 : tour.at,
@@ -648,7 +678,7 @@ static void leave(void *d, struct wl_pointer *p, uint32_t s,
                   struct wl_surface *a) {
   if (!contacts.count && pointed == a &&
       (pressed >= 0 || edge_pending || desk.tracking || navigation.edge ||
-       monitor_dragging() || lists.physics.tracking))
+       monitor_dragging() || lists.physics.tracking || selection.touching))
     end(px, py, true);
   pointed = NULL;
 }
@@ -659,7 +689,8 @@ static void move_pointer(void *d, struct wl_pointer *p, uint32_t tm,
   if (!contacts.count &&
       (pressed >= 0 || desk.tracking || inside.down || edge_pending ||
        navigation.edge || rail.physics.tracking || monitor_dragging() ||
-       lists.physics.tracking || (page == SWITCHER && tasks.tracking)))
+       lists.physics.tracking || selection.touching ||
+       (page == SWITCHER && tasks.tracking)))
     motion(px, py);
 }
 static void click(void *d, struct wl_pointer *p, uint32_t s, uint32_t time,

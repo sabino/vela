@@ -45,7 +45,7 @@ static void paste_step(int64_t now) {
   if (locked || session_lock() || paste_job.kind != edit ||
       paste_job.view != page || paste_job.panel != panel ||
       editor_revision != paste_job.serial ||
-      (writing_text() && paste_job.cursor != note.cursor)) {
+      (text_editing() && paste_job.cursor != note.cursor)) {
     paste_stop();
     return;
   }

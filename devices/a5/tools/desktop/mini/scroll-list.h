@@ -115,11 +115,12 @@ static void list_down(double x, double y, int64_t now) {
   if (lists.physics.interrupt)
     pressed = -1;
 }
-static void scroll_changed(int *offset);
+static void scroll_changed(int *offset, int previous);
 static void list_publish(void) {
   int *offset = lists.focus.offset;
+  int previous = *offset;
   *offset = (int)round(lists.physics.offset);
-  scroll_changed(offset);
+  scroll_changed(offset, previous);
   lists.only = dirty = true;
 }
 static bool list_move(double y, int64_t now) {
@@ -223,11 +224,33 @@ static void retarget_cells(void) {
   }
 }
 static int home_style(void);
-static void app_list(int *offset, VelaRect b, int count, int columns,
-                     int height, uint64_t revision, CellPainter painter,
-                     bool patterned) {
+static void raw_cell(void *context, cairo_t *cr, const VelaCell *cell) {
+  (void)cr;
+  CellPainter paint = *(CellPainter *)context;
+  paint(cell);
+}
+static void app_list_content(int *offset, VelaRect b, int count, int columns,
+                             int height, uint64_t revision, CellPainter painter,
+                             bool patterned, int extent) {
   VelaListLayout a = {b, count, columns, height};
-  list_begin(offset, b.x, b.y, b.width, b.height, vela_list_extent(a));
+  list_begin(offset, b.x, b.y, b.width, b.height,
+             extent < 0 ? vela_list_extent(a) : extent);
+  // One bounded cache follows the scrolling pane. A second static pane
+  // never evicts the rows that are under the user's finger.
+  if (!lists.building.max ||
+      (collection.registered && lists.focus.offset != offset) ||
+      (lists.focus.offset && lists.focus.offset != offset &&
+       (lists.physics.tracking || lists.physics.coast))) {
+    VelaListDataSource raw = {.context = &painter, .displayCell = raw_cell};
+    for (int i = *offset / height; i < vela_list_rows(a); i++) {
+      int y = b.y + i * height - *offset;
+      if (y >= b.y + b.height)
+        break;
+      vela_list_display_row(a, raw, g, i, y);
+    }
+    list_end();
+    return;
+  }
   VelaListDataSource source = {.displayCell = paint_list_cell};
   revision = (revision * UINT64_C(0x100000001b3)) ^ (unsigned)home_style();
   if (collection.paint != painter || collection.offset != offset ||
@@ -242,9 +265,12 @@ static void app_list(int *offset, VelaRect b, int count, int columns,
     collection.registered = true;
     if (!collection.plate && lists.building.max && !offline) {
       // Uniform surfaces need just one texel. Wallpaper is cropped once.
-      int w = patterned ? b.width : 1, h = patterned ? b.height : 1;
+      int w = patterned ? MAX(1, b.width / 4) : 1,
+          h = patterned ? MAX(1, b.height / 4) : 1;
       collection.plate = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
       cairo_t *capture = cairo_create(collection.plate);
+      if (patterned)
+        cairo_scale(capture, w / (double)b.width, h / (double)b.height);
       cairo_set_source_surface(capture, cairo_get_target(g), -b.x, -b.y);
       cairo_paint(capture);
       cairo_destroy(capture);
@@ -264,4 +290,11 @@ static void app_list(int *offset, VelaRect b, int count, int columns,
     }
   }
   list_end();
+}
+
+static void app_list(int *offset, VelaRect b, int count, int columns,
+                     int height, uint64_t revision, CellPainter painter,
+                     bool patterned) {
+  app_list_content(offset, b, count, columns, height, revision, painter,
+                   patterned, -1);
 }

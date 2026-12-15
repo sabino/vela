@@ -39,7 +39,9 @@ static int compare_files(const void *a, const void *b) {
     return x->folder ? -1 : 1;
   return g_ascii_strcasecmp(x->name, y->name);
 }
+static unsigned file_revision;
 static void clear_files(void) {
+  file_revision++;
   if (files.fd >= 0)
     close(files.fd);
   files.fd = -1;
@@ -148,6 +150,7 @@ static void open_document(int i) {
     return;
   }
   files.selected = i;
+  file_revision++;
   files.scroll = 0;
   size_t limit = MIN(st.st_size, 65536);
   char *raw = g_malloc0(limit + 1);
@@ -199,6 +202,30 @@ static void file_action(int id) {
   } else if (id >= DOC_CHOOSE && id < DOC_CHOOSE + files.count)
     open_document(id - DOC_CHOOSE);
 }
+static void file_cell(const VelaCell *cell) {
+  int n = cell->index, x = cell->bounds.x, y = cell->bounds.y,
+      w = cell->bounds.width - 10;
+  bool reading = page == BOOKS;
+  struct file_info *item = files.items + n;
+  if (item->folder)
+    icon(FILES, x + 23, y + 30, 38);
+  else {
+    box(x + 8, y + 10, 31, 39, 5, reading ? 0xff9722 : 0xe0e8ff, 1);
+    for (int k = 0; k < 3; k++)
+      line(x + 15, y + 21 + 7 * k, x + 32, y + 21 + 7 * k, 2,
+           reading ? WHITE : lettering(BLUE), 1);
+  }
+  txt(x + 57, y + 30, 17, 530, INK, L, w - 179, item->name);
+  if (item->folder)
+    chevron(x + w - 20, y + 30, 1, lettering(MUTED));
+  else {
+    char *size = g_format_size(item->size);
+    txt(x + w - 6, y + 30, 15, 480, MUTED, R, 102, size);
+    g_free(size);
+  }
+  line(x + 54, y + 61, x + w, y + 61, 1, lettering(MUTED), .16);
+  hit(DOC_CHOOSE + n, x, y, w, 62);
+}
 static void files_view(void) {
   bool reading = page == BOOKS;
   if (files.selected >= 0 && files.selected < files.count) {
@@ -213,18 +240,30 @@ static void files_view(void) {
     }
     button(DOC_FONT, W - 101, 16, 76, 46, BG, BLUE, "Aa");
     int x = MAX(48, (W - 763) / 2), w = W - 2 * x, y = 93, h = H - 207;
-    PangoLayout *p = message_layout(files.text, w, reading);
-    PangoFontDescription *reader = pango_font_description_from_string(
-        reading ? "DejaVu Serif" : "Monospace");
-    pango_font_description_set_absolute_size(reader, files.font * PANGO_SCALE);
-    pango_layout_set_font_description(p, reader);
-    pango_font_description_free(reader);
+    struct text_target *field = selection.fields + FIELD_READER;
+    PangoLayout *p = field->l.layout;
+    unsigned revision = file_revision * 37 + files.font;
+    if (p && field->layoutRevision == revision &&
+        pango_layout_get_width(p) == w * PANGO_SCALE &&
+        field->style == home_style())
+      g_object_ref(p);
+    else {
+      p = message_layout(files.text, w, reading);
+      PangoFontDescription *reader = pango_font_description_from_string(
+          reading ? "DejaVu Serif" : "Monospace");
+      pango_font_description_set_absolute_size(reader,
+                                               files.font * PANGO_SCALE);
+      pango_layout_set_font_description(p, reader);
+      pango_font_description_free(reader);
+      field->layoutRevision = revision;
+    }
     pango_layout_get_pixel_size(p, NULL, &files.height);
-    list_begin(&files.scroll, x, y, w + 15, h, files.height);
-    cairo_move_to(g, x, y - files.scroll);
-    src(lettering(INK), 1);
-    pango_cairo_show_layout(g, p);
-    list_end();
+    files.scroll = CLAMP(files.scroll, 0, MAX(0, files.height - h));
+    text_bind(FIELD_READER, p, (VelaRect){x - 2, y, w + 6, h}, x,
+              y - files.scroll, lettering(INK),
+              reading && !dark ? 0xfffcf4 : lettering(WHITE), lettering(BLUE),
+              &files.scroll, MAX(0, files.height - h), false);
+    text_body(FIELD_READER, (VelaRect){x - 3, y, w + 18, h}, files.height);
     g_object_unref(p);
     button(DOC_COPY, W / 2 - 71, H - 85, 142, 50, BG, BLUE, "Copy text");
     return;
@@ -260,32 +299,8 @@ static void files_view(void) {
         reading ? "Add text or Markdown files to Books."
                 : "Open File manager to add files.");
   }
-  list_begin(&files.start, x, 161, w + 10, H - 210, files.count * 63);
-  for (int n = files.start / 63; n < files.count; n++) {
-    int y = 161 + 63 * n - files.start;
-    if (y >= H - 49)
-      break;
-    struct file_info *item = files.items + n;
-    if (item->folder)
-      icon(FILES, x + 23, y + 30, 38);
-    else {
-      box(x + 8, y + 10, 31, 39, 5, reading ? 0xff9722 : 0xe0e8ff, 1);
-      for (int k = 0; k < 3; k++)
-        line(x + 15, y + 21 + 7 * k, x + 32, y + 21 + 7 * k, 2,
-             reading ? WHITE : lettering(BLUE), 1);
-    }
-    txt(x + 57, y + 30, 17, 530, INK, L, w - 179, item->name);
-    if (item->folder)
-      chevron(x + w - 20, y + 30, 1, lettering(MUTED));
-    else {
-      char *size = g_format_size(item->size);
-      txt(x + w - 6, y + 30, 15, 480, MUTED, R, 102, size);
-      g_free(size);
-    }
-    line(x + 54, y + 61, x + w, y + 61, 1, lettering(MUTED), .16);
-    hit(DOC_CHOOSE + n, x, y, w, 62);
-  }
-  list_end();
+  app_list(&files.start, (VelaRect){x, 161, w + 10, H - 210}, files.count, 1,
+           63, file_revision, file_cell, false);
   box(W * .5 - 70, H - 14, 140, 5, 3, lettering(INK), .77);
   hit(HOME, W * .5 - 100, H - 30, 200, 30);
 }

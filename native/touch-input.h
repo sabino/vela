@@ -39,12 +39,13 @@ static void clear_contacts(int w, int h) {
   if (accepts_touch) {
     for (int i = 0; i < VELA_FINGERS; i++) {
       struct app_contact *p = fingers.point + i;
-      if (p->sequence)
+      if (p->sequence && !controls.owner[i + 1])
         send_touch("cancel", i + 1, p->x, p->y, w, h);
     }
-    if (fingers.mouse)
+    if (fingers.mouse && !controls.owner[0])
       send_touch("cancel", 0, fingers.mx, fingers.my, w, h);
   }
+  controls_cancel();
   memset(&fingers, 0, sizeof fingers);
 }
 static gboolean dispatch_touch(GdkEventTouch *event, int w, int h) {
@@ -74,12 +75,13 @@ static gboolean dispatch_touch(GdkEventTouch *event, int w, int h) {
        end = event->type == GDK_TOUCH_END;
   if (begin)
     fingers.multiple = ++fingers.count > 1;
-  if (accepts_touch)
+  bool consumed = control_input(slot + 1, begin, end, p->x, p->y, control_ms());
+  if (!consumed && accepts_touch)
     send_touch(begin ? "begin"
                : end ? "end"
                      : "move",
                slot + 1, p->x, p->y, w, h);
-  else if (end && !fingers.multiple)
+  else if (!consumed && end && !fingers.multiple)
     send_tap(p->x, p->y, w, h);
   if (end) {
     p->sequence = NULL;
@@ -93,7 +95,8 @@ static gboolean finger_event(GtkWidget *canvas, GdkEventTouch *event,
   gboolean handled =
       dispatch_touch(event, gtk_widget_get_allocated_width(canvas),
                      gtk_widget_get_allocated_height(canvas));
-  if (accepts_touch || event->type == GDK_TOUCH_END)
+  if ((accepts_touch && !control_at(event->x, event->y)) ||
+      event->type == GDK_TOUCH_END || event->type == GDK_TOUCH_CANCEL)
     gtk_widget_queue_draw(canvas);
   return handled;
 }
@@ -106,7 +109,7 @@ static gboolean pointer_event(GtkWidget *canvas, GdkEvent *event,
   bool start = event->type == GDK_BUTTON_PRESS,
        end = event->type == GDK_BUTTON_RELEASE;
   if (event->type == GDK_MOTION_NOTIFY) {
-    if (!fingers.mouse || !accepts_touch)
+    if (!fingers.mouse || (!accepts_touch && !controls.owner[0]))
       return FALSE;
   } else if ((!start && !end) || event->button.button != 1)
     return FALSE;
@@ -116,16 +119,19 @@ static gboolean pointer_event(GtkWidget *canvas, GdkEvent *event,
     fingers.mouse = true;
   if (!fingers.mouse)
     return FALSE;
-  if (accepts_touch)
+  bool consumed =
+      control_input(0, start, end, fingers.mx, fingers.my, control_ms());
+  if (!consumed && accepts_touch)
     send_touch(start ? "begin"
                : end ? "end"
                      : "move",
                0, fingers.mx, fingers.my, w, h);
-  else if (end)
+  else if (!consumed && end)
     send_tap(fingers.mx, fingers.my, w, h);
   if (end)
     fingers.mouse = false;
-  gtk_widget_queue_draw(canvas);
+  if (!consumed)
+    gtk_widget_queue_draw(canvas);
   return TRUE;
 }
 static void map_canvas(GtkWidget *canvas, gpointer unused) {

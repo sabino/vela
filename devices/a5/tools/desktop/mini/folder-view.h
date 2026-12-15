@@ -50,9 +50,8 @@ static void folder_editor(void) {
   Color ink = dark ? WHITE : 0x192039, muted = dark ? 0xc3c8d5 : 0x555d70;
   txt(W * .5, y + 39, 22, 670, ink, C, w - 96, "Folder Name");
   box(x + 23, y + 75, w - 46, 60, 20, dark ? 0x151723 : WHITE, .85);
-  char *value = g_strconcat(input, "│", NULL);
-  txt(x + 43, y + 105, 21, 560, ink, L, w - 118, value);
-  g_free(value);
+  text_field(FIELD_INPUT, (VelaRect){x + 41, y + 80, w - 117, 50}, input, 21,
+             560, ink, dark ? 0x151723 : WHITE, false, false);
   int clear = x + w - 56;
   dot(clear, y + 105, 11, muted, .82);
   line(clear - 3.5, y + 101.5, clear + 3.5, y + 108.5, 1.9, WHITE, 1);
@@ -239,6 +238,7 @@ static bool folder_action(int id) {
     ++editor_revision;
     reset_keys();
     g_strlcpy(input, folder_label(inside.id), sizeof input);
+    note.cursor = strlen(input);
     return true;
   }
   if (id == FOLDER_CLEAR_NAME && edit == FOLDER_NAME) {

@@ -70,10 +70,21 @@ static void tips_view(void) {
     dot(W / 2 + (i - (COUNT(tips) - 1) * .5) * 17, y + 505, 4, lettering(BLUE),
         i == tip_page ? 1 : .23);
 }
+static int game_items[MAX_EXTERNAL + 6];
+static void game_cell(const VelaCell *cell) {
+  int i = game_items[cell->index], xx = cell->bounds.x, y = cell->bounds.y,
+      ww = cell->bounds.width - 11;
+  box(xx, y, ww, 84, 20, WHITE, 1);
+  icon(i, xx + 45, y + 42, 60);
+  txt(xx + 92, y + 29, 18, 640, INK, L, ww - 114, app_title(i));
+  txt(xx + 92, y + 56, 15, 510, BLUE, L, ww - 115, "Play");
+  chevron(xx + ww - 23, y + 42, 1, lettering(MUTED));
+  hit(i, xx, y, ww, 84);
+}
 static void games_view(void) {
   header("", BG, INK);
   refresh_catalog();
-  int ids[MAX_EXTERNAL + 6], n = 0;
+  int *ids = game_items, n = 0;
   for (int j = 0; j < catalog_count; j++)
     if (catalog[j].game && !catalog[j].alternate && available(EXTERNAL + j))
       ids[n++] = EXTERNAL + j;
@@ -93,21 +104,8 @@ static void games_view(void) {
     icon(ids[0], x + w - 95, 235, 92);
   else
     icon(GAMES, x + w - 95, 235, 91);
-  list_begin(&game_page, x, 333, w + 10, H - 383, (n + 1) / 2 * 94);
-  for (int j = game_page / 94 * 2; j < n; j++) {
-    int i = ids[j], xx = x + j % 2 * (w + 12) / 2,
-        y = 333 + j / 2 * 94 - game_page;
-    if (y >= H - 50)
-      break;
-    int ww = (w - 12) / 2;
-    box(xx, y, ww, 84, 20, WHITE, 1);
-    icon(i, xx + 45, y + 42, 60);
-    txt(xx + 92, y + 29, 18, 640, INK, L, ww - 114, app_title(i));
-    txt(xx + 92, y + 56, 15, 510, BLUE, L, ww - 115, "Play");
-    chevron(xx + ww - 23, y + 42, 1, lettering(MUTED));
-    hit(i, xx, y, ww, 84);
-  }
-  list_end();
+  app_list(&game_page, (VelaRect){x, 333, w + 10, H - 383}, n, 2, 94,
+           catalog_revision(ids, n), game_cell, false);
 }
 static const struct quick {
   int icon;

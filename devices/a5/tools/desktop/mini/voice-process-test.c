@@ -129,6 +129,14 @@ static void test_audio_route(void) {
     assert(poll(&f, 1, 2500) == 1);
     assert(read(sink, received, PCM_BYTES) == PCM_BYTES);
     assert(!memcmp(received, tone, PCM_BYTES));
+    // Pipe delivery wakes the reader before the media worker can finish
+    // measuring the same frame. Synchronize the fixture with that commit.
+    // Keep both the byte comparison and the actual UI assertion.
+    int64_t committed_by=ms()+1000;
+    while(g_atomic_int_get(&voice_bridge->playback_commits)<active+1 &&
+          ms()<committed_by)
+      usleep(500);
+    assert(g_atomic_int_get(&voice_bridge->playback_commits)==active+1);
     codex_maintenance(ms());
     assert(reply_audible() == !!active);
   }

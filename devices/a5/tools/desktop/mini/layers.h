@@ -51,6 +51,7 @@ static void close_panel(void) {
   if (!panel)
     return;
   list_reset();
+  text_forget();
   if (panel == SEARCH) {
     store_search = settings_search = notes_search = false;
     if (edit == QUERY)
@@ -300,6 +301,7 @@ static void show_panel(int kind, bool drag) {
   rail.only = false;
   vela_scroll_stop(&rail.physics);
   list_reset();
+  text_forget();
   if (audio.recording)
     sound_stop();
   if (cam.active)
@@ -510,13 +512,16 @@ static void sync_bubble(bool clear) {
 }
 static bool panel_content(void) {
   struct frame f = {0};
-  lists.count = 0;
+  lists_start();
+  text_begin_frame();
   layer_paint = true;
   nh = 0;
   if (panel != SYSTEM_KEYS) {
     int x = panel == CONTROL ? control_x() - 9 : (W - search_width()) / 2 - 9;
     int y = (panel == CONTROL ? control_top() : search_y()) - 9;
     int w = panel == CONTROL ? 426 : search_width() + 18;
+    if (panel == SEARCH && selection.active)
+      y = MAX(0, y - 120);
     int h = (panel == CONTROL ? control_bottom() : search_bottom()) - y + 14;
     if (!create_slice(&pop.head, &f, x, y, w, h))
       return false;
@@ -526,6 +531,9 @@ static bool panel_content(void) {
       control();
     else
       spotlight();
+    lists_finish();
+    text_end_frame();
+    text_draw_cairo();
     draw_end();
     attach_frame(pop.head.surface, &f, w, h);
   }

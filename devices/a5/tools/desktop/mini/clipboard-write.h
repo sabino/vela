@@ -9,6 +9,8 @@ static struct {
   int64_t deadline;
   char *text;
   size_t n, sent;
+  int cut_start, cut_end;
+  unsigned revision;
 } copy_job = {.fd = -1};
 static void clipboard_stop(bool failed) {
   if (copy_job.fd >= 0)
@@ -63,9 +65,22 @@ static void clipboard_step(int64_t now) {
   copy_job.fd = -1;
   explicit_bzero(copy_job.text, copy_job.n);
   g_clear_pointer(&copy_job.text, g_free);
+  if (copy_job.cut_end > copy_job.cut_start &&
+      copy_job.revision == editor_revision) {
+    // Delay a cut until the clipboard has consumed the selection. A failed
+    // helper or a different draft must never delete the user's text.
+    int start = 0, end = 0;
+    if (text_range(&start, &end) && start == copy_job.cut_start &&
+        end == copy_job.cut_end) {
+      remember_key();
+      text_remove(start, end);
+      message("Cut");
+      return;
+    }
+  }
   message("Copied");
 }
-static void copy_text(const char *text) {
+static void copy_cut(const char *text, int start, int end) {
   if (offline || locked || !*text || session_lock())
     return;
   clipboard_stop(false);
@@ -75,8 +90,12 @@ static void copy_text(const char *text) {
     message("Clipboard unavailable.");
     return;
   }
+  copy_job.cut_start = start;
+  copy_job.cut_end = end;
+  copy_job.revision = editor_revision;
   copy_job.text = g_strdup(text);
   copy_job.n = strlen(text);
   copy_job.deadline = ms() + 10000;
   clipboard_step(ms());
 }
+static void copy_text(const char *text) { copy_cut(text, 0, 0); }

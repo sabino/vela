@@ -1,6 +1,5 @@
 // A small semantic palette and controls composed from the existing sandboxed
 // drawing primitives. They use the same per-callback drawing and VM budgets.
-static bool night;
 static void register_controls(void) {
   static const char source[] =
       "local r, c, t, l = rect, circle, text, line\n"

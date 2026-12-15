@@ -45,6 +45,9 @@ typedef struct {
   int control, mic, play, in, out;
   GThread *thread;
   gint stopping, blocked, error, level, speaking, recovering;
+#ifdef VELA_TEST_PEER
+  gint playback_commits;
+#endif
   VoiceEcho echo;
   int64_t heard_until;
   // Only touched by the media worker or while it is joined.
@@ -189,6 +192,9 @@ static int bridge_loop(VoiceBridge *r) {
       }
       down_wait = 0;
       pcm_reference(r, now);
+#ifdef VELA_TEST_PEER
+      g_atomic_int_inc(&r->playback_commits);
+#endif
       pcm_remove(r->down, &r->dn, PCM_BYTES);
     }
     if (f[1].revents & POLLIN) {

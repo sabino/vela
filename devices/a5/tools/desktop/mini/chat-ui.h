@@ -309,6 +309,12 @@ static void draw_thread(int x, int top, int w, int bottom) {
       if (row.user)
         box(row.x - 18, v - 12, m->width + 36, m->height + 24, 23, chat_fill(),
             1);
+      VelaRect box = vela_text_clip(
+          (VelaRect){row.x - 5, v - 4, m->width + 12, m->height + 8},
+          (VelaRect){x - 13, top, w + 26, h});
+      text_bind(FIELD_MESSAGE + i, m->p, box, row.x, v, chat_ink(),
+                row.user ? chat_fill() : chat_bg(), lettering(BLUE),
+                &chat.offset, chat.max_offset, false);
       cairo_move_to(g, row.x, v);
       src(chat_ink(), 1);
       pango_cairo_show_layout(g, m->p);
@@ -402,9 +408,9 @@ static void conversation(bool composing) {
   int start = x + 60, end = x + w;
   box(start, cy + 3, end - start, 77, 36, chat_fill(), 1);
   if (*text || composing) {
-    char *str = g_strconcat(text, composing ? "│" : "", NULL);
-    paragraph(start + 21, cy + 19, end - start - 144, 49, str, 18);
-    g_free(str);
+    text_field(composing ? FIELD_INPUT : FIELD_DRAFT,
+               (VelaRect){start + 19, cy + 12, end - start - 140, 58}, text, 18,
+               450, ink, chat_fill(), true, !composing);
   } else
     txt(start + 24, mid, 19, 470, MUTED, L, w - 251, "Ask Codex");
   hit(WRITE_CHAT, start, cy + 3, w - 178, 77);

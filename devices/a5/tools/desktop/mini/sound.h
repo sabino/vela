@@ -58,7 +58,9 @@ static int compare_tracks(const void *p, const void *q) {
   return g_ascii_strcasecmp(((const struct track *)p)->name,
                             ((const struct track *)q)->name);
 }
+static unsigned track_generation;
 static void release_tracks(void) {
+  track_generation++;
   for (int i = 0; i < audio.count; i++)
     g_free(audio.list[i].name);
   g_clear_pointer(&audio.list, g_free);
@@ -345,6 +347,15 @@ static void sound_action(int id) {
 static const char *minutes_ms(int64_t span) {
   return fmt("%02d:%02d", (int)(span / 60000), (int)(span / 1000) % 60);
 }
+static void track_cell(const VelaCell *cell) {
+  int i = cell->index, side = cell->bounds.width + 10, y = cell->bounds.y;
+  if (i == audio.selected && !audio.recording)
+    box(16, y, side - 19, 59, 14, 0xffeef2, 1);
+  txt(36, y + 29, 16, 560, i == audio.selected ? 0xcd2d40 : INK, L, side - 69,
+      audio.list[i].name);
+  if (!audio.recording)
+    hit(AUDIO_ITEM + i, 16, y, side - 19, 59);
+}
 static void sound_view(void) {
   bool memo = page == MEMOS;
   header("", WHITE, INK);
@@ -366,19 +377,10 @@ static void sound_view(void) {
                      "then tap Refresh.",
               17);
   }
-  list_begin(&audio.start, 16, 151, side - 10, H - 200, audio.count * 63);
-  for (int i = audio.start / 63; i < audio.count; i++) {
-    int y = 151 + i * 63 - audio.start;
-    if (y >= H - 49)
-      break;
-    if (i == audio.selected && !audio.recording)
-      box(16, y, side - 19, 59, 14, 0xffeef2, 1);
-    txt(36, y + 29, 16, 560, i == audio.selected ? 0xcd2d40 : INK, L, side - 69,
-        audio.list[i].name);
-    if (!audio.recording)
-      hit(AUDIO_ITEM + i, 16, y, side - 19, 59);
-  }
-  list_end();
+  uint64_t revision = ((uint64_t)track_generation << 16) |
+                      ((unsigned)(audio.selected + 1) << 1) | !!audio.recording;
+  app_list(&audio.start, (VelaRect){16, 151, side - 10, H - 200}, audio.count,
+           1, 63, revision, track_cell, false);
   int cy = H / 2 - 54, cx = x + w / 2;
   box(x, 90, w, H - 137, 29, chat_fill(), 1);
   if (audio.recording || !audio.count) {

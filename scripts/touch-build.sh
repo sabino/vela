@@ -11,9 +11,9 @@ tar xzf lua.tar.gz --strip-components=1)
 tail -n 25 "$tmp/src/lua.h" > "$out/licenses/LUA-LICENSE"
 grep -q 'Permission is hereby granted' "$out/licenses/LUA-LICENSE"
 docker run --rm --memory=600m --memory-swap=768m --cpus=1.25 --network none --platform linux/arm/v7 --user "$(id -u):$(id -g)" \
--v "$tmp":/lua -v "$PWD/native":/native:ro -v "$PWD/sdk/touch":/sdk:ro -v "$out/arm":/out -w /lua/src \
+-v "$tmp":/lua -v "$PWD/native":/native:ro -v "$PWD/sdk":/sdk:ro -v "$out/arm":/out -w /lua/src \
 "${VELA_IMAGE:-vela-arm-test:local}" sh -ec '
   make -j1 liblua.a MYCFLAGS="-Os -ffunction-sections -fdata-sections"
   cc -Os -s -fstack-protector-strong -Wl,-z,relro,-z,now,--gc-sections -Werror -Wall -Wextra -Wno-unused-parameter \
-    -I. -I/sdk /native/touch.c liblua.a $(pkg-config --cflags --libs gtk+-3.0 libcurl json-c) -lm -o /out/vela-app
+    -I. -I/sdk/touch /native/touch.c liblua.a $(pkg-config --cflags --libs gtk+-3.0 libcurl json-c fontconfig) -lm -o /out/vela-app
 '

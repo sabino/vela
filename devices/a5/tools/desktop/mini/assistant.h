@@ -260,7 +260,8 @@ static void start_request(void) {
             "vela-app-builder and vela-icon for creating and installing apps, "
             "and vela-voice for audio. Use vela_device for device requests. "
             "Never request secrets or disable the lock. Use vela_app example "
-            "and create to build, test and install. Then use vela_device open "
+            "with id components for reusable scrolling, text or lists, then "
+            "create to build, test and install. Then use vela_device open "
             "my/ID.");
     }
     if (chat.direct)

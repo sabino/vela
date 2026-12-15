@@ -31,6 +31,10 @@ tests/film.sh
 tests/camera-stream.sh
 tests/drawing.sh
 tests/connections.sh
+# Host-side protocol adapter. No Objective-C runtime is shipped to the tablet.
+clang -Wall -Wextra -Werror -O1 tests/components.m -o "$b/host/delegates" \
+  $(pkg-config --cflags --libs pangocairo) -l:libobjc.so.4 -lm
+"$b/host/delegates"
 scripts/companion-build.sh
 lite/arm-build.sh "$b/arm"
 (cd "$(mktemp -d)" && QEMU_CPU=cortex-a9 "$ARM_RUN" "$b/arm/runtime-test")

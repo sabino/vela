@@ -38,8 +38,10 @@ static void editor(void) {
     button(CANCEL, W - 213, 16, 96, 46, WHITE, INK, "Cancel");
     button(SAVE, W - 106, 16, 91, 46, BLUE, WHITE, "Find");
     box(52, 106, W - 104, 74, 25, WHITE, 1);
-    txt(77, 143, 23, 490, *input ? INK : MUTED, L, W - 141,
-        *input ? input : "City or town");
+    if (!*input)
+      txt(79, 143, 23, 490, MUTED, L, W - 141, "City or town");
+    text_field(FIELD_INPUT, (VelaRect){75, 120, W - 150, 46}, input, 22, 500,
+               lettering(INK), lettering(WHITE), false, false);
     txt(59, 222, 16, 470, MUTED, L, W - 119,
         "Open-Meteo receives your search. Vela doesn’t request GPS access.");
     keypad();
@@ -54,9 +56,9 @@ static void editor(void) {
   button(SAVE, W - 107, 17, 85, 45, BLUE, WHITE, "Save");
   int h = edit == NOTES ? H - keyboard_height() - 115 : 90;
   box(28, 95, W - 56, h, 19, WHITE, 1);
-  char *s = g_strconcat(input, "|", NULL);
-  paragraph(53, 118, W - 106, h - 45, s, edit == NAME ? 26 : 21);
-  g_free(s);
+  text_field(FIELD_INPUT, (VelaRect){51, 117, W - 102, h - 44}, input,
+             edit == NAME ? 26 : 21, 450, lettering(INK), lettering(WHITE),
+             false, false);
   if (edit == NAME)
     txt(38, 218, 16, 490, MUTED, L, W - 80,
         "Enter up to 40 characters. This appears every time the iPad wakes.");
@@ -66,7 +68,6 @@ static void editor(void) {
                             : "Enter 3 to 300 seconds.");
   keypad();
 }
-static unsigned editor_revision;
 static void start_edit(void) {
   ++editor_revision;
   edit = page == NOTES ? NOTES : NAME;
@@ -155,29 +156,36 @@ static bool commit_edit(void) {
   return true;
 }
 static void add(const char *s) {
+  if (!s || !*s || !g_utf8_validate(s, -1, NULL))
+    return;
+  bool insertion = text_editing();
+  int old = (int)strlen(input);
+  int lo = insertion ? CLAMP(note.cursor, 0, old) : old, hi = lo;
+  int first = 0, last = 0;
+  if (text_range(&first, &last)) {
+    lo = first;
+    hi = last;
+  }
+  size_t n = strlen(s);
   if ((edit == CUSTOM_AUTO || edit == CUSTOM_SLEEP) &&
-      (strlen(input) + strlen(s) > 4 || strspn(s, "0123456789") != strlen(s)))
+      (old - (hi - lo) + n > 4 || strspn(s, "0123456789") != n))
     return;
   if ((edit == NAME || edit == FOLDER_NAME || edit == PASSWORD ||
-       edit == QUERY) &&
+       edit == QUERY || edit == LOCATION) &&
       strpbrk(s, "\r\n\t"))
     return;
-  if ((edit == FOLDER_NAME &&
-       g_utf8_strlen(input, -1) + g_utf8_strlen(s, -1) > 24) ||
-      (edit == NAME && g_utf8_strlen(input, -1) >= 40) ||
-      strlen(input) + strlen(s) >= sizeof input) {
+  if (old - (hi - lo) + n >= sizeof input ||
+      ((edit == FOLDER_NAME || edit == NAME) &&
+       g_utf8_strlen(input, lo) + g_utf8_strlen(input + hi, -1) +
+               g_utf8_strlen(s, -1) >
+           (edit == FOLDER_NAME ? 24 : 40))) {
     message("No more space in this field.");
     return;
   }
-  if (writing_text()) {
-    size_t n = strlen(s), old = strlen(input);
-    note.cursor = CLAMP(note.cursor, 0, (int)old);
-    memmove(input + note.cursor + n, input + note.cursor,
-            old - note.cursor + 1);
-    memcpy(input + note.cursor, s, n);
-    note.cursor += n;
-  } else
-    g_strlcat(input, s, sizeof input);
+  memmove(input + lo + n, input + hi, old - hi + 1);
+  memcpy(input + lo, s, n);
+  note.cursor = lo + (int)n;
+  text_changed();
   if (!symbol)
     shift = false;
 }
@@ -207,14 +215,15 @@ static void edit_key(int i) {
   } else if (i == 31) {
     if (*input) {
       remember_key();
-      if (writing_text()) {
-        if (note.cursor > 0) {
-          char *p = g_utf8_prev_char(input + note.cursor);
-          memmove(p, input + note.cursor, strlen(input + note.cursor) + 1);
-          note.cursor = p - input;
-        }
-      } else
-        *g_utf8_prev_char(input + strlen(input)) = 0;
+      int first = 0, last = 0;
+      if (text_range(&first, &last))
+        text_remove(first, last);
+      else {
+        int at = text_editing() ? CLAMP(note.cursor, 0, (int)strlen(input))
+                                : (int)strlen(input);
+        if (at > 0)
+          text_remove(editor_step(at, -1), at);
+      }
     }
   } else if (i == 32) {
     symbol = !symbol;
@@ -234,12 +243,14 @@ static void edit_key(int i) {
     g_strlcpy(redo_text, input, sizeof redo_text);
     g_strlcpy(input, undo_text, sizeof input);
     note.cursor = strlen(input);
+    text_changed();
     can_redo = true;
     can_undo = false;
   } else if (i == K_REDO - EDIT && can_redo) {
     g_strlcpy(undo_text, input, sizeof undo_text);
     g_strlcpy(input, redo_text, sizeof input);
     note.cursor = strlen(input);
+    text_changed();
     can_undo = true;
     can_redo = false;
   } else if (i == K_PASTE - EDIT)

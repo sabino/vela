@@ -269,17 +269,15 @@ static void spotlight(void) {
     frosted(x, y, w, 70, 35);
     ring(x + 33, y + 32, 10, 2.5, 1, lettering(MUTED), 1);
     line(x + 41, y + 40, x + 48, y + 47, 2.8, lettering(MUTED), 1);
-    int len = g_utf8_strlen(input, -1), limit = MAX(22, (w - 126) / 15);
-    const char *q = g_utf8_offset_to_pointer(input, MAX(0, len - limit));
-    txt(x + 64, y + 35, 23, 490, *input ? INK : MUTED, L, w - 129,
-        *input            ? q
-        : store_search    ? "Search App Store"
-        : notes_search    ? "Search Notes"
-        : settings_search ? "Search Settings"
-                          : "Search");
-    int cursor;
-    pango_layout_get_pixel_size(layout, &cursor, NULL);
-    box(x + 61 + (*input ? cursor + 5 : 0), y + 21, 2.5, 29, 1, BLUE, 1);
+    if (!*input)
+      txt(x + 66, y + 35, 23, 490, MUTED, L, w - 129,
+          store_search      ? "Search App Store"
+          : notes_search    ? "Search Notes"
+          : settings_search ? "Search Settings"
+                            : "Search");
+    if (!hide_keys || *input)
+      text_field(FIELD_INPUT, (VelaRect){x + 62, y + 11, w - 128, 48}, input,
+                 22, 500, lettering(INK), lettering(WHITE), false, false);
     hit(QUERY_FOCUS, x, y, w - 60, 70);
     cross_button(*input ? QUERY_CLEAR : DISMISS, x + w - 35, y + 35);
   } else {

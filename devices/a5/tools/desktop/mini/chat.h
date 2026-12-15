@@ -215,6 +215,7 @@ static void chat_action(int id) {
         "you find."};
     g_strlcpy(input, id == WRITE_CHAT ? draft : examples[id - START_BUILD],
               sizeof input);
+    note.cursor = strlen(input);
     return;
   }
   if (id == DICTATE_NOW) {

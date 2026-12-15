@@ -6,6 +6,7 @@ static char undo_text[sizeof input], redo_text[sizeof input];
 static bool can_undo, can_redo;
 static int keyboard_height(void) { return W >= 900 ? 364 : 300; }
 static void reset_keys(void) {
+  text_forget();
   caps_lock = shift = symbol = can_undo = can_redo = false;
   last_shift = 0;
   memset(undo_text, 0, sizeof undo_text);

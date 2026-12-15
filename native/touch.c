@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "package.h"
 #include <errno.h>
+#include <fontconfig/fontconfig.h>
 #include <grp.h>
 #include <gtk/gtk.h>
 #include <lauxlib.h>
@@ -18,7 +19,7 @@ static lua_State *vm;
 static cairo_t *cr;
 static int budget, shapes;
 static size_t used;
-static bool running, accepts_touch;
+static bool running, accepts_touch, night;
 
 static void fail(const char *reason) {
   fprintf(stderr, "vela-app: %s\n", reason);
@@ -87,6 +88,27 @@ static int line(lua_State *L) {
   cairo_stroke(cr);
   return 0;
 }
+static int polygon(lua_State *L) {
+  luaL_checktype(L, 1, LUA_TTABLE);
+  size_t count = lua_rawlen(L, 1);
+  if (count < 6 || count > 256 || count % 2)
+    return luaL_error(L, "Use 3 to 128 points");
+  shapes += count / 8;
+  color(L, 2);
+  for (size_t i = 1; i < count; i += 2) {
+    lua_rawgeti(L, 1, i);
+    lua_rawgeti(L, 1, i + 1);
+    double x = number(L, -2), y = number(L, -1);
+    lua_pop(L, 2);
+    if (i == 1)
+      cairo_move_to(cr, x, y);
+    else
+      cairo_line_to(cr, x, y);
+  }
+  cairo_close_path(cr);
+  cairo_fill(cr);
+  return 0;
+}
 static int text(lua_State *L) {
   size_t len;
   const char *s = luaL_checklstring(L, 1, &len);
@@ -94,6 +116,9 @@ static int text(lua_State *L) {
     return luaL_error(L, "Invalid label");
   double x = number(L, 2), y = number(L, 3), size = CLAMP(number(L, 4), 6, 192);
   int weight = CLAMP(luaL_optinteger(L, 6, 500), 100, 900);
+  const char *align = luaL_optstring(L, 7, "center");
+  int maximum = lua_isnoneornil(L, 8) ? 0 : CLAMP((int)number(L, 8), 1, 4096);
+  int alignment = !strcmp(align, "left") ? 0 : !strcmp(align, "right") ? 2 : 1;
   color(L, 5);
   PangoLayout *layout = pango_cairo_create_layout(cr);
   PangoFontDescription *font =
@@ -105,7 +130,13 @@ static int text(lua_State *L) {
   pango_layout_set_text(layout, s, len);
   int w, h;
   pango_layout_get_pixel_size(layout, &w, &h);
-  cairo_move_to(cr, x - w / 2., y - h / 2.);
+  if (maximum && w > maximum) {
+    pango_layout_set_width(layout, maximum * PANGO_SCALE);
+    pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+    pango_layout_set_single_paragraph_mode(layout, true);
+    pango_layout_get_pixel_size(layout, &w, &h);
+  }
+  cairo_move_to(cr, x - alignment * w * .5, y - h * .5);
   pango_cairo_show_layout(cr, layout);
   pango_font_description_free(font);
   g_object_unref(layout);
@@ -199,8 +230,18 @@ static void call(int arguments) {
 }
 #include "connection.h"
 #include "style.h"
+#include "touch-components.h"
 #include "touch-ui.h"
 static void prepare(int n) {
+  static bool fonts;
+  if (!fonts) {
+    // Use the shell's own typeface without changing the system font list.
+    const char *dir = getenv("MINI_ART") ?: "/usr/local/share/cascadia-mini";
+    char *path = g_build_filename(dir, "Inter.ttf", NULL);
+    FcConfigAppFontAddFile(FcConfigGetCurrent(), (const FcChar8 *)path);
+    g_free(path);
+    fonts = true;
+  }
   vm = lua_newstate(alloc_lua, NULL);
   if (!vm)
     fail("Memory");
@@ -224,12 +265,14 @@ static void prepare(int n) {
   lua_register(vm, "rect", rectangle);
   lua_register(vm, "circle", circle);
   lua_register(vm, "line", line);
+  lua_register(vm, "polygon", polygon);
   lua_register(vm, "text", text);
   lua_register(vm, "save", save);
   lua_pushstring(vm, state);
   lua_setglobal(vm, "state");
   lua_sethook(vm, guard, LUA_MASKCOUNT, 1000);
   register_controls();
+  register_components();
   register_connections();
   if (luaL_loadbufferx(vm, source, n, "app", "t"))
     fail(lua_tostring(vm, -1));
@@ -260,18 +303,25 @@ static void render(cairo_t *ctx, int w, int h, bool icon) {
     lua_pushinteger(vm, w);
     lua_pushinteger(vm, h);
   }
+  if (!icon)
+    controls_frame(w, h);
   call(icon ? 0 : 2);
+  if (!icon)
+    controls_finish();
   if (!shapes || cairo_status(cr) != CAIRO_STATUS_SUCCESS)
     fail("Empty or failed drawing");
   cr = NULL;
 }
 static gboolean draw(GtkWidget *widget, cairo_t *ctx, gpointer unused) {
+  if (redraw_component(ctx, widget))
+    return TRUE;
   render(ctx, gtk_widget_get_allocated_width(widget),
          gtk_widget_get_allocated_height(widget), false);
   return TRUE;
 }
 #include "touch-input.h"
 static void show(void) {
+  g_set_prgname("vela-app");
   gtk_init(NULL, NULL);
   style_window(night);
   GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
@@ -282,9 +332,13 @@ static void show(void) {
   gtk_window_set_decorated(GTK_WINDOW(win), FALSE);
   GtkWidget *canvas = gtk_drawing_area_new();
   gtk_container_add(GTK_CONTAINER(win), canvas);
-  gtk_widget_add_events(
-      canvas, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_TOUCH_MASK |
-                  (accepts_touch ? GDK_BUTTON1_MOTION_MASK : 0));
+  gtk_widget_set_can_focus(canvas, TRUE);
+  g_signal_connect(win, "key-press-event", G_CALLBACK(control_key), NULL);
+  g_signal_connect(canvas, "scroll-event", G_CALLBACK(control_wheel), NULL);
+  gtk_widget_add_events(canvas, GDK_BUTTON_PRESS_MASK |
+                                    GDK_BUTTON_RELEASE_MASK | GDK_TOUCH_MASK |
+                                    GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK |
+                                    GDK_BUTTON1_MOTION_MASK);
   g_signal_connect(canvas, "draw", G_CALLBACK(draw), NULL);
   g_signal_connect(canvas, "touch-event", G_CALLBACK(finger_event), NULL);
   g_signal_connect(canvas, "button-press-event", G_CALLBACK(pointer_event),
@@ -300,6 +354,7 @@ static void show(void) {
   g_object_add_weak_pointer(G_OBJECT(canvas), (gpointer *)&app_canvas);
   gtk_widget_show_all(win);
   gtk_main();
+  controls_reset();
   running = false;
   if (checkpoint.timer)
     g_source_remove(checkpoint.timer);
@@ -361,7 +416,8 @@ int main(int argc, char **argv) {
     seat();
   }
   if (!strcmp(op, "example")) {
-    const char *file=!strcmp(id,"fingertips")?"/usr/local/share/vela/fingertips.lua":
+    const char *file=!strcmp(id,"components")?"/usr/local/share/vela/components.lua":
+                     !strcmp(id,"fingertips")?"/usr/local/share/vela/fingertips.lua":
                    !strcmp(id,"vitals")?"/usr/local/share/vela/vitals.lua":
                      getenv("VELA_TEMPLATE")?:"/usr/local/share/vela/counter.lua";
     int n = read_regular(file, source, sizeof source);
@@ -490,6 +546,7 @@ int main(int argc, char **argv) {
     }
     lua_getglobal(vm, "test");
     call(0);
+    controls_reset();
     lua_close(vm);
     memcpy(night ? artwork.dark : artwork.light, tile.pixels,
            sizeof tile.pixels);

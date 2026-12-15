@@ -604,6 +604,7 @@ static char draft[4097];
 static void icon(int, double, double, double);
 static void action(int);
 static bool weather_search_name(const char *name);
+static void text_forget(void);
 #include "edit.h"
 #include "shelf.h"
 static bool codex_media_busy(void);
@@ -734,7 +735,14 @@ static void open_browser(const char *mode) {
     clear_launch("browser");
 }
 #include "chat.h"
-static void scroll_changed(int *offset) {
+static void scroll_changed(int *offset, int previous) {
+  for (int i = 1; i < FIELD_COUNT; i++) {
+    struct text_target *f = selection.fields + i;
+    if (f->seen && f->offset == offset)
+      f->l.y += previous - *offset;
+  }
+  if (offset == &note.scroll || offset == &selection.vertical)
+    selection.manual = true;
   if (offset == &chat.offset)
     chat.follow = chat.offset >= chat.max_offset;
 }
@@ -803,6 +811,7 @@ static int library_source, shelf_source;
 static void go(int id) {
   forget_touches();
   list_reset();
+  text_forget();
   int source = page;
   int serial = covered ? foreground_serial() : 0;
   if (page == SWITCHER && id == SWITCHER && !serial) {
@@ -1386,6 +1395,7 @@ static void draw_end(void) {
 static void draw(cairo_surface_t *surface) {
   draw_start(surface);
   lists_start();
+  text_begin_frame();
   nh = 0;
   dirty = refreshing = false;
   if (panel || page == CONTROL || page == SEARCH) {
@@ -1501,6 +1511,8 @@ static void draw(cairo_surface_t *surface) {
       break;
     }
   lists_finish();
+  text_end_frame();
+  text_draw_cairo();
   if (pressed >= 0 && !menu_choice(pressed) &&
       !(pressed >= EDIT && pressed < K_LAST) &&
       !(page == HOME && desk.held >= 0) && pressed != TOUCH &&
@@ -1573,6 +1585,12 @@ static void begin(double x, double y) {
     return;
   pressed = at(x, y);
   list_down(x, y, ms());
+  if (text_press(x, y, ms())) {
+    key_focus = pressed = -1;
+    erased = false;
+    erase_at = 0;
+    return;
+  }
   preview_begin(pressed);
   erased = false;
   erase_at = pressed == EDIT + 31 ? ms() + 410 : 0;
@@ -1615,6 +1633,8 @@ static void motion(double x, double y) {
     navigation_move(x, y, ms());
     return;
   }
+  if (text_motion(x, y, ms()))
+    return;
   preview_motion_key(x, y);
   if (erase_at && at(x, y) != EDIT + 31)
     erase_at = 0;
@@ -1665,6 +1685,8 @@ static void end(double x, double y, bool cancel) {
     navigation_end(x, y, cancel, ms());
     return;
   }
+  if (text_release(x, y, cancel, ms()))
+    return;
   preview_lift(x, y, cancel);
   erase_at = 0;
   if (erased) {
@@ -1798,8 +1820,8 @@ static void keypress(xkb_keysym_t sym, const char *s) {
     return;
   }
   if (edit) {
-    if (writing_text() && (sym == XKB_KEY_Left || sym == XKB_KEY_Right))
-      notebook_action(sym == XKB_KEY_Left ? NOTE_LEFT : NOTE_RIGHT);
+    if (text_editing() && (sym == XKB_KEY_Left || sym == XKB_KEY_Right))
+      editor_move(sym == XKB_KEY_Left ? -1 : 1, false);
     else if (sym == XKB_KEY_BackSpace)
       edit_key(31);
     else if (sym == XKB_KEY_Return)

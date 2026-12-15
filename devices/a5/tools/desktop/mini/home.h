@@ -111,7 +111,20 @@ static void shelf_cell(const VelaCell *cell) {
 }
 static void library(void) {
   refresh_catalog();
-  paint_home_wall();
+  // Use the small, filtered Home backdrop while the library is open.
+  // Reopening a JPEG at the end of a gesture blocks the next touch.
+  if (cache.soft && cache.style == home_style() && cache.width == W &&
+      cache.height == H) {
+    cairo_save(g);
+    cairo_scale(g, W / (double)cairo_image_surface_get_width(cache.soft),
+                H / (double)cairo_image_surface_get_height(cache.soft));
+    cairo_set_source_surface(g, cache.soft, 0, 0);
+    cairo_pattern_set_filter(cairo_get_source(g), CAIRO_FILTER_BILINEAR);
+    cairo_pattern_set_extend(cairo_get_source(g), CAIRO_EXTEND_PAD);
+    cairo_paint(g);
+    cairo_restore(g);
+  } else
+    paint_home_wall();
   box(0, 0, W, H, 0, 0x080820, .47);
   txt(41, 53, 34, 730, WHITE, L, W - 270, "App Library");
   glass(38, 95, W - 235, 54, 27, .4);

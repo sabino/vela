@@ -103,11 +103,73 @@ static void contacts_check(void) {
   lua_close(vm);
   puts("PASS 10 Lua contacts, slot reuse, cancel, legacy single release");
 }
+static void component_checks(void) {
+  strcpy(source,
+         "title='Lists'\nselected=0; taps=0; calls=0; note='São Paulo'\n"
+         "function tap() taps=taps+1 end\n"
+         "function draw(w,h)\n"
+         " ui.list{id='items',x=10,y=10,width=300,height=330,count=50000,"
+         "rowHeight=55,"
+         "   revision=selected,displayCell=function(i,x,y,w,h) calls=calls+1;"
+         "      rect(x+1,y+1,w-2,h-2,13,ui.surface) end,"
+         "   didSelect=function(i) selected=i end}\n"
+         " ui.textView{id='entry',x=340,y=10,width=300,height=250,text=note,"
+         "    didChange=function(value) note=value end}\n"
+         "end");
+  prepare(strlen(source));
+  cairo_surface_t *surface =
+      cairo_image_surface_create(CAIRO_FORMAT_RGB24, 768, 926);
+  cairo_t *ctx = cairo_create(surface);
+  render(ctx, 768, 926, false);
+  evaluate("assert(calls==6 and selected==0 and taps==0)");
+  assert(control_input(1, true, false, 88, 90, 10));
+  assert(control_input(1, false, true, 88, 90, 35));
+  render(ctx, 768, 926, false);
+  evaluate("assert(calls==12 and selected==2 and taps==0)");
+  assert(control_input(1, true, false, 160, 280, 100));
+  assert(control_input(1, false, false, 160, 160, 200));
+  assert(control_input(1, false, true, 160, 160, 210));
+  assert(control_advance(260));
+  assert(control_input(1, true, false, 160, 180, 270));
+  assert(control_input(1, false, true, 160, 180, 300));
+  assert(!control_advance(345));
+  render(ctx, 768, 926, false);
+  evaluate("assert(calls<20 and selected==2 and taps==0)");
+  assert(!control_input(1, true, false, 400, 620, 400));
+  assert(!control_input(1, false, true, 400, 620, 445));
+  for (int i = 0; i < 2; i++) {
+    assert(control_input(2, true, false, 366, 32, 500 + i * 100));
+    assert(control_input(2, false, true, 366, 32, 542 + i * 100));
+  }
+  AppControl *c = focused_control();
+  assert(c && c->text.menu && vela_text_start(&c->text) == 0 &&
+         vela_text_end(&c->text) == (int)strlen("São"));
+  GdkEventKey key = {.keyval = GDK_KEY_a};
+  assert(control_key(NULL, &key, NULL));
+  evaluate("assert(note=='a Paulo')");
+  assert(control_input(2, true, false, 366, 32, 1100));
+  assert(vela_text_hold(&c->text, &c->layout, 1500));
+  assert(control_input(2, false, false, 402, 32, 1520));
+  assert(c->text.magnifying && !c->collection.scroll.drag);
+  render(ctx, 768, 926, false);
+  assert(control_input(2, false, true, 402, 32, 1540));
+  assert(!c->text.magnifying && c->text.menu);
+  controls_cancel();
+  assert(!focused_control());
+  controls_reset();
+  assert(!controls.views[0].collection.view.capacity);
+  cairo_destroy(ctx);
+  cairo_surface_destroy(surface);
+  lua_close(vm);
+  puts("PASS reusable Lua list with 50,000 records, gesture ownership and "
+       "editable UTF-8 selection");
+}
 int main(int argc, char **argv) {
   assert(geteuid() != 0);
   signal(SIGPIPE, SIG_IGN);
   alarm(45);
   contacts_check();
+  component_checks();
   int srv = socket(AF_INET, SOCK_STREAM, 0);
   assert(srv >= 0);
   struct sockaddr_in addr = {.sin_family = AF_INET,

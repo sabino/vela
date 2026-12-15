@@ -39,11 +39,13 @@ static void drop_texture(struct texture *t) {
 }
 static void drop_task_grid(void);
 static void drop_list_textures(void);
+static void drop_text_textures(void);
 static void gpu_suspend(void) {
   if (!gpu.win)
     return;
   drop_task_grid();
   drop_list_textures();
+  drop_text_textures();
   drop_texture(&gpu.plate);
   drop_texture(&gpu.atlas);
   drop_texture(&gpu.widgets);
@@ -492,16 +494,18 @@ static void gpu_home(int64_t now) {
   flush_batch(gpu.atlas, true);
 }
 // A short rounded triangle fan avoids a fragment mask or a full-screen blur.
-static void rounded_texture(struct texture image, double x, double y, double w,
-                            double h, double r) {
-  struct vertex middle = vertex(x + w / 2, y + h / 2, .5, .5), first = {0},
-                last = {0};
+static void rounded_region(struct texture image, double x, double y, double w,
+                           double h, double r, double u, double v, double du,
+                           double dv) {
+  struct vertex middle = vertex(x + w / 2, y + h / 2, u + du * .5, v + dv * .5),
+                first = {0}, last = {0};
   for (int j = 0; j < 4; j++) {
     double cx = j == 0 || j == 3 ? w - r : r, cy = j < 2 ? h - r : r;
     for (int i = 0; i <= 7; i++) {
       double angle = (j + i / 7.) * M_PI_2;
       double dx = cx + r * cos(angle), dy = cy + r * sin(angle);
-      struct vertex a = vertex(x + dx, y + dy, dx / w, dy / h);
+      struct vertex a =
+          vertex(x + dx, y + dy, u + du * dx / w, v + dv * dy / h);
       if (!i && !j)
         first = a;
       else
@@ -511,6 +515,10 @@ static void rounded_texture(struct texture image, double x, double y, double w,
   }
   triangle(middle, last, first);
   flush_batch(image, false);
+}
+static void rounded_texture(struct texture image, double x, double y, double w,
+                            double h, double r) {
+  rounded_region(image, x, y, w, h, r, 0, 0, 1, 1);
 }
 static void gpu_card(double extent) {
   rounded_texture(gpu.app, (animation.x - 37) * (1 - extent),
@@ -690,7 +698,9 @@ static void upload_view(void) {
   gpu.media = media_layer = layer;
   cairo_surface_t *view = cairo_image_surface_create(
       media_layer ? CAIRO_FORMAT_ARGB32 : CAIRO_FORMAT_RGB24, W, H);
+  selection.split = true;
   draw(view);
+  selection.split = false;
   media_layer = false;
   upload(&gpu.app, view);
   cairo_surface_destroy(view);
@@ -721,6 +731,7 @@ static void gpu_ink(void) {
 }
 #include "gpu-switcher.h"
 #include "gpu-list.h"
+#include "gpu-text.h"
 static bool gpu_render(int64_t now) {
   enum transition kind = choose_transition(current_scene());
   bool media_source = gpu.media;
@@ -759,6 +770,9 @@ static bool gpu_render(int64_t now) {
                 !entering && !animation.kind && gpu.app.id &&
                 !clock_app.ringing && key_focus < 0 &&
                 !(*notice && ms() < toast_until) && gpu_list_ready(true);
+  bool decorate = selection.only && !kind && !entering && !animation.kind &&
+                  gpu.app.id && !clock_app.ringing && !panel && !home && !video;
+  selection.only = false;
   lists.only = false;
   rail.only = false;
   if (!menu)
@@ -794,7 +808,7 @@ static bool gpu_render(int64_t now) {
       upload_preview(&gpu.app, reveal_preview());
       flight.reveal = false;
       dirty = false;
-    } else if (glide || scroll) {
+    } else if (glide || scroll || decorate) {
       dirty = false;
     } else if (moving_menu) {
       retarget_rail();
@@ -863,6 +877,8 @@ static bool gpu_render(int64_t now) {
     full(gpu.app);
     if (scroll)
       gpu_list_draw();
+    if (!clock_app.ringing)
+      gpu_text_draw();
     if (menu && rail.image && key_focus < 0)
       gpu_menu();
     if (press) {
@@ -870,11 +886,14 @@ static bool gpu_render(int64_t now) {
       flush_batch(gpu.atlas, true);
     }
   }
+  if (!text_current() && ink_text.atlas.id)
+    drop_text_textures();
   if (animation.kind && !home && !grid)
     warm_list();
   if (api.glGetError() != GL_NO_ERROR)
     return false;
-  bool animated = animation.kind || home_moving() || rail.physics.coast ||
+  bool animated = animation.kind || home_moving() ||
+                  selection.view.magnifying || rail.physics.coast ||
                   tasks.coast || tasks.dragging || pm.physics.coast ||
                   pm.physics.drag || lists.physics.coast || lists.physics.drag;
   if ((page == SKETCH && pressed == TOUCH) || board.down || animated ||

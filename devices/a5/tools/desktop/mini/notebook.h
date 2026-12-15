@@ -49,6 +49,7 @@ static void copy_text(const char *);
 static void start_edit(void);
 static void add(const char *);
 static void remember_key(void);
+#include "text-system.h"
 static bool note_in_bin(int i) { return note_flags[i] & 2; }
 static int free_note(void) {
   for (int i = 0; i < COUNT(notes); i++)
@@ -106,12 +107,20 @@ static PangoLayout *note_layout(cairo_t *cr, int w, const char *s,
 }
 static void draw_paper(int x, int y, int w, int h, const char *s,
                        bool writing) {
-  PangoLayout *p = note_layout(g, w, s, writing);
+  int key = writing ? FIELD_INPUT : FIELD_NOTE;
+  struct text_target *f = selection.fields + key;
+  PangoLayout *p = f->l.layout;
+  if (p && f->style == home_style() &&
+      pango_layout_get_width(p) == w * PANGO_SCALE &&
+      !strcmp(pango_layout_get_text(p), s))
+    g_object_ref(p);
+  else
+    p = note_layout(g, w, s, writing);
   int height = 0;
   pango_layout_get_pixel_size(p, NULL, &height);
   PangoRectangle pos = {0};
   note.max_scroll = MAX(0, height - h + 8);
-  if (writing && lists.focus.offset != &note.scroll) {
+  if (writing && !selection.manual && !selection.touching) {
     note.cursor = CLAMP(note.cursor, 0, (int)strlen(s));
     pango_layout_get_cursor_pos(p, note.cursor, &pos, NULL);
     int line = pos.y / PANGO_SCALE;
@@ -121,15 +130,13 @@ static void draw_paper(int x, int y, int w, int h, const char *s,
       note.scroll = line + pos.height / PANGO_SCALE - h + 4;
   }
   note.scroll = CLAMP(note.scroll, 0, note.max_scroll);
-  list_begin(&note.scroll, x - 7, y - 3, w + 19, h + 4, height + 12);
-  cairo_move_to(g, x, y - note.scroll);
-  src(lettering(INK), 1);
-  pango_cairo_show_layout(g, p);
+  text_bind(writing ? FIELD_INPUT : FIELD_NOTE, p,
+            (VelaRect){x - 4, y - 3, w + 9, h + 4}, x, y - note.scroll,
+            lettering(INK), lettering(WHITE),
+            page == NOTES ? (dark ? 0xffcc30 : 0xe49800) : lettering(BLUE),
+            &note.scroll, note.max_scroll, !writing && !note_in_bin(book));
+  text_body(key, (VelaRect){x - 7, y - 3, w + 19, h + 4}, height + 12);
   if (writing) {
-    double u = x + pos.x / (double)PANGO_SCALE,
-           v = y + pos.y / (double)PANGO_SCALE - note.scroll;
-    line(u, v, u, v + pos.height / (double)PANGO_SCALE, 2.4,
-         page == NOTES ? 0xe8a000 : lettering(BLUE), 1);
     hit(NOTE_BODY, x, y, w, h);
   } else if (!note_in_bin(book)) {
     hit(NAME, x, y, w, h);
@@ -152,7 +159,6 @@ static void draw_paper(int x, int y, int w, int h, const char *s,
         start++;
     }
   }
-  list_end();
   g_object_unref(p);
 }
 static void position_cursor(void) {
@@ -215,8 +221,35 @@ static int notes_order(int *ids) {
     ids[n++] = free;
   return n;
 }
+static int note_order[COUNT(notes)];
+static void note_cell(const VelaCell *cell) {
+  int i = note_order[cell->index], side = cell->bounds.width + 20,
+      y = cell->bounds.y;
+  bool pin = note_flags[i] & 1;
+  if (i == book)
+    box(23, y, side - 34, 71, 16, dark ? 0x634e17 : 0xffdf83, 1);
+  char *s = g_strdup(notes[i]), *body = strchr(s, '\n');
+  if (body)
+    *body++ = 0;
+  if (body) {
+    g_strstrip(body);
+    body[strcspn(body, "\r\n")] = 0;
+  }
+  if (pin)
+    dot(38, y + 24, 3.5, 0xe39800, 1);
+  txt(47, y + 23, 17, 640, INK, L, side - 75,
+      *s          ? s
+      : *notes[i] ? "Untitled"
+                  : "+  New note");
+  txt(47, y + 48, 14.5, 460, i == book ? INK : MUTED, L, side - 75,
+      body && *body ? body
+      : *notes[i]   ? "No additional text"
+                    : "Tap to start writing");
+  hit(BROWSE + i, 23, y, side - 34, 71);
+  g_free(s);
+}
 static void notes_view(void) {
-  int side = notes_side(), order[COUNT(notes)], n = notes_order(order);
+  int side = notes_side(), *order = note_order, n = notes_order(order);
   bool in_list = false;
   for (int i = 0; i < n; i++)
     if (book == order[i])
@@ -240,35 +273,14 @@ static void notes_view(void) {
         (const char *[]){"All", "Pinned", "Bin"}[j]);
     hit((int[]){NOTE_LIST, NOTE_PINNED, NOTE_BIN}[j], left, 153, tab, 42);
   }
-  list_begin(&note.start, 16, 211, side - 20, H - 292, n * 75);
-  for (int j = note.start / 75; j < n; j++) {
-    int i = order[j], y = 211 + 75 * j - note.start;
-    if (y >= H - 81)
-      break;
-    bool pin = note_flags[i] & 1;
-    if (i == book)
-      box(23, y, side - 34, 71, 16, dark ? 0x634e17 : 0xffdf83, 1);
-    char *s = g_strdup(notes[i]), *body = strchr(s, '\n');
-    if (body)
-      *body++ = 0;
-    if (body) {
-      g_strstrip(body);
-      body[strcspn(body, "\r\n")] = 0;
-    }
-    if (pin)
-      dot(38, y + 24, 3.5, 0xe39800, 1);
-    txt(47, y + 23, 17, 640, INK, L, side - 75,
-        *s          ? s
-        : *notes[i] ? "Untitled"
-                    : "+  New note");
-    txt(47, y + 48, 14.5, 460, i == book ? INK : MUTED, L, side - 75,
-        body && *body ? body
-        : *notes[i]   ? "No additional text"
-                      : "Tap to start writing");
-    hit(BROWSE + i, 23, y, side - 34, 71);
-    g_free(s);
+  uint64_t revision = book + 1;
+  for (int j = 0; j < n; j++) {
+    int k = order[j];
+    revision = (revision ^ (g_str_hash(notes[k]) + 131 * k + note_flags[k])) *
+               UINT64_C(0x100000001b3);
   }
-  list_end();
+  app_list(&note.start, (VelaRect){16, 211, side - 20, H - 292}, n, 1, 75,
+           revision, note_cell, false);
   txt(side / 2 + 6, H - 56, 14, 510, MUTED, C, 119,
       fmt("%d notes", n - (!note.filter && free_note() >= 0)));
   int x = side + 34;
@@ -306,14 +318,8 @@ static void notebook_action(int id) {
     position_cursor();
     return;
   }
-  if (id == NOTE_LEFT) {
-    if (note.cursor > 0)
-      note.cursor = g_utf8_prev_char(input + note.cursor) - input;
-    return;
-  }
-  if (id == NOTE_RIGHT) {
-    if (input[note.cursor])
-      note.cursor = g_utf8_next_char(input + note.cursor) - input;
+  if (id == NOTE_LEFT || id == NOTE_RIGHT) {
+    editor_move(id == NOTE_LEFT ? -1 : 1, false);
     return;
   }
   if (id == NOTE_BULLET || id == NOTE_CHECK) {
@@ -464,6 +470,39 @@ static void record_action(int id) {
     g_free(v);
   }
 }
+static int record_order[COUNT(records.text)];
+static void record_cell(const VelaCell *cell) {
+  bool reminders = page == REMINDERS, contacts = page == CONTACTS;
+  Color tint = contacts ? BLUE : reminders ? 0x1478f4 : 0x9850de;
+  int k = record_order[cell->index], left = cell->bounds.width + 14,
+      y = cell->bounds.y;
+  if (k == records.which)
+    box(18, y, left - 25, 65, 16, 0xdceaff, 1);
+  char *s = g_strdup(records.text[k]), *body = strchr(s, '\n');
+  if (body)
+    *body++ = 0;
+  if (body) {
+    g_strstrip(body);
+    body[strcspn(body, "\r\n")] = 0;
+  }
+  if (reminders) {
+    ring(48, y + 32, 13, 2, 1, records.done[k] ? tint : 0xacadb1, 1);
+    if (records.done[k])
+      dot(48, y + 32, 9, tint, 1);
+    hit(RECORD_CHECK + k, 22, y + 5, 51, 54);
+  } else {
+    dot(49, y + 32, 20, contacts ? 0x9ea8b4 : 0xb275dc, 1);
+    char *letter = g_utf8_substring(s, 0, *s ? 1 : 0);
+    txt(49, y + 32, 18, 620, WHITE, C, 32, letter);
+    g_free(letter);
+  }
+  txt(83, y + (body ? 23 : 32), 17, 600, records.done[k] ? MUTED : INK, L,
+      left - 105, *s ? s : "Untitled");
+  if (body)
+    txt(83, y + 45, 14, 460, MUTED, L, left - 107, body);
+  hit(RECORD_PICK + k, 75, y, left - 82, 65);
+  g_free(s);
+}
 static void record_view(void) {
   bool reminders = page == REMINDERS, contacts = page == CONTACTS;
   Color tint = contacts ? BLUE : reminders ? 0x1478f4 : 0x9850de;
@@ -471,7 +510,7 @@ static void record_view(void) {
   int left = MIN(362, W * .409);
   txt(36, 115, 31, 700, tint, L, left - 40, names[page]);
   button(RECORD_ADD, W - 162, 15, 135, 49, BLUE, WHITE, "+  Add");
-  int order[32], n = 0, done = 0;
+  int *order = record_order, n = 0, done = 0;
   for (int j = 0; j < 2; j++)
     for (int k = 0; k < COUNT(records.text); k++)
       if (*records.text[k] && records.done[k] == j) {
@@ -496,44 +535,22 @@ static void record_view(void) {
   }
   if (records.which < 0 || !*records.text[records.which])
     records.which = order[0];
-  list_begin(&records.start, 14, 169, left - 14, H - 265, n * 70);
-  for (int j = records.start / 70; j < n; j++) {
-    int k = order[j], y = 169 + 70 * j - records.start;
-    if (y >= H - 96)
-      break;
-    if (k == records.which)
-      box(18, y, left - 25, 65, 16, 0xdceaff, 1);
-    char *s = g_strdup(records.text[k]), *body = strchr(s, '\n');
-    if (body)
-      *body++ = 0;
-    if (body) {
-      g_strstrip(body);
-      body[strcspn(body, "\r\n")] = 0;
-    }
-    if (reminders) {
-      ring(48, y + 32, 13, 2, 1, records.done[k] ? tint : 0xacadb1, 1);
-      if (records.done[k])
-        dot(48, y + 32, 9, tint, 1);
-      hit(RECORD_CHECK + k, 22, y + 5, 51, 54);
-    } else {
-      dot(49, y + 32, 20, contacts ? 0x9ea8b4 : 0xb275dc, 1);
-      char *letter = g_utf8_substring(s, 0, *s ? 1 : 0);
-      txt(49, y + 32, 18, 620, WHITE, C, 32, letter);
-      g_free(letter);
-    }
-    txt(83, y + (body ? 23 : 32), 17, 600, records.done[k] ? MUTED : INK, L,
-        left - 105, *s ? s : "Untitled");
-    if (body)
-      txt(83, y + 45, 14, 460, MUTED, L, left - 107, body);
-    hit(RECORD_PICK + k, 75, y, left - 82, 65);
-    g_free(s);
+  uint64_t revision = records.which + 1;
+  for (int j = 0; j < n; j++) {
+    int k = order[j];
+    revision =
+        (revision ^ (g_str_hash(records.text[k]) + 131 * k + records.done[k])) *
+        UINT64_C(0x100000001b3);
   }
-  list_end();
+  app_list(&records.start, (VelaRect){14, 169, left - 14, H - 265}, n, 1, 70,
+           revision, record_cell, false);
   txt(left / 2, H - 68, 14, 490, MUTED, C, left - 146,
       reminders ? fmt("%d left", n - done) : fmt("%d saved", n));
   int x = left + 27, w = W - x - 28;
   box(x, 150, w, H - 279, 25, BG, 1);
-  paragraph(x + 26, 187, w - 52, H - 349, records.text[records.which], 20);
+  text_field(FIELD_RECORD, (VelaRect){x + 24, 187, w - 50, H - 349},
+             records.text[records.which], 20, 450, lettering(INK),
+             lettering(WHITE), true, false);
   button(RECORD_EDIT, x, H - 101, w * .29, 53, tint, WHITE, "Edit");
   button(RECORD_COPY, x + w * .31, H - 101, w * .29, 53, BG, tint, "Copy");
   button(RECORD_DELETE, x + w * .62, H - 101, w * .38, 53, 0xffeef2, 0xcd2d40,

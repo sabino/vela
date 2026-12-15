@@ -100,7 +100,7 @@ Use 0xRRGGBB colors. Layouts should adapt to available space. The two render pas
 
 Use a normal account with GTK 3, Lua 5.4, libcurl and json-c development packages, a C compiler and pkg-config. From the repository root run the following.
 
-    cc -Os -Isdk/touch native/touch.c -o "$HOME/.local/bin/vela-app" $(pkg-config --cflags --libs gtk+-3.0 lua5.4 libcurl json-c) -lm
+    cc -Os -Isdk/touch native/touch.c -o "$HOME/.local/bin/vela-app" $(pkg-config --cflags --libs gtk+-3.0 lua5.4 libcurl json-c fontconfig) -lm
     cd sdk/touch
     vela-app check week
     vela-app install week

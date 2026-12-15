@@ -16,6 +16,7 @@ struct win {
   struct win *next;
   cairo_surface_t *preview;
   bool minimized, browser, active, closing, sized, wants_keys;
+  int input_mode;
   int serial;
   int64_t used;
   char app_id[156], title[128], key[196];
