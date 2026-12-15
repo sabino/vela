@@ -96,8 +96,24 @@ static void gpu_task_grid(bool paint) {
     if (task_sprite(i, box, paint) && !paint)
       return;
   }
-  if (!paint)
+  if (!paint) {
+    // Cache the leading column of the next page first. A horizontal drag
+    // can then expose both rows without two simultaneous rasterizations.
+    // This uses the same two-page ring, at most one new tile per frame.
+    int batch = switch_count(), cols = switch_columns(),
+        first = tasks.first + batch;
+    bool backwards = first >= tasks.total;
+    if (backwards)
+      first = tasks.first - batch;
+    if (first >= 0)
+      for (int k = 0; k < batch; k++) {
+        int col = backwards ? cols - 1 - k / 2 : k / 2;
+        int i = first + col + (k % 2) * cols;
+        if (i < tasks.total && task_sprite(i, task_rect_at(i), false))
+          break;
+      }
     return;
+  }
   if (focused >= 0 && focused < tasks.total)
     task_sprite(focused, task_rect_at(focused), true);
   int n = task_pages();

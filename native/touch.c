@@ -294,6 +294,7 @@ static void show(void) {
   g_signal_connect(canvas, "motion-notify-event", G_CALLBACK(pointer_event),
                    NULL);
   g_signal_connect(canvas, "unmap", G_CALLBACK(hide_canvas), NULL);
+  g_signal_connect(canvas, "map", G_CALLBACK(map_canvas), NULL);
   g_signal_connect(win, "destroy", G_CALLBACK(gtk_main_quit), NULL);
   app_canvas = canvas;
   g_object_add_weak_pointer(G_OBJECT(canvas), (gpointer *)&app_canvas);

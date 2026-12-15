@@ -128,6 +128,13 @@ static gboolean pointer_event(GtkWidget *canvas, GdkEvent *event,
   gtk_widget_queue_draw(canvas);
   return TRUE;
 }
+static void map_canvas(GtkWidget *canvas, gpointer unused) {
+  // GTK may otherwise drop updates from one contact when two fingers
+  // move within one display interval. Drawing is still frame-coalesced.
+  GdkWindow *surface = gtk_widget_get_window(canvas);
+  if (surface && accepts_touch)
+    gdk_window_set_event_compression(surface, FALSE);
+}
 static void hide_canvas(GtkWidget *canvas, gpointer unused) {
   clear_contacts(gtk_widget_get_allocated_width(canvas),
                  gtk_widget_get_allocated_height(canvas));
