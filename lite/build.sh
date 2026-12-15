@@ -45,6 +45,9 @@ compiler=${LITE_CC:-cc}
 stripper=${STRIP:-strip}
 make -C netsurf -j1 HOST=Linux TARGET=gtk3 PREFIX=/usr/local CC="$compiler" STRIP="$stripper"
 "$stripper" --strip-unneeded netsurf/nsgtk3 -o "$work/vela-lite"
+# LLD hashes the debug sections before strip, including the temporary
+# extraction path. Identify the distributed file by its final SHA-256.
+"$stripper" --remove-section=.note.gnu.build-id "$work/vela-lite" -o "$work/reader"
 python3 "$base/resources.py" "$out/lite"
 for lib in netsurf "${libs[@]}"; do
     license=$lib/COPYING
@@ -53,7 +56,7 @@ for lib in netsurf "${libs[@]}"; do
     printf '\n%s\n\n' "$lib"
     cat "$license"
 done > "$out/lite/COPYING"
-install -m 755 "$work/vela-lite" "$out/vela-lite"
+install -m 755 "$work/reader" "$out/vela-lite"
 file "$out/vela-lite"
 wc -c "$out/vela-lite"
 sha256sum "$out/vela-lite"
